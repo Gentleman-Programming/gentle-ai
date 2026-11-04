@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	opencodeadapter "github.com/gentleman-programming/gentle-ai/v4/internal/agents/opencode"
+	opencodeadapter "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 )
 
 // TestOpenCodeNativeDocumentsUseOrderedPermissions proves the permission
