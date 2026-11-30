@@ -366,7 +366,10 @@ func TestUserWindowsInventoryCarriedAdmitsHomeAndStateData(t *testing.T) {
 	if err := os.Truncate(userWindowsInventoryFile(t, root, "config/app/storage.db"), 40<<20); err != nil {
 		t.Fatal(err)
 	}
-	if err := userWindowsInventory(root, userWindowsInventoryCarried); err != nil {
-		t.Fatalf("carried home/config/state data refused: %v", err)
+	// The update stage before publication and the launch verification after it.
+	for _, mode := range []userWindowsInventoryMode{userWindowsInventoryCarried, userWindowsInventoryLaunch} {
+		if err := userWindowsInventory(root, mode); err != nil {
+			t.Fatalf("mode %d: carried home/config/state data refused: %v", mode, err)
+		}
 	}
 }

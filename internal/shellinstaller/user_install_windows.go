@@ -365,8 +365,9 @@ func userWindowsProvision(ctx context.Context, root, action string, stdout, stde
 // Runtime state written after publication by the owned Go, npm, Node and Pi
 // processes: GOPATH/GOMODCACHE, GOCACHE, TEMP, the npm cache, the agent's own
 // npm package tree written when the user installs Pi extensions, and Pi
-// sessions named after the caller CWD. None of it is an installed artefact.
-var userWindowsMutableState = []string{"home", "state", "tmp", "runtime/cache", "agent/sessions", "agent/npm"}
+// sessions named after the caller CWD, plus the operator config an update
+// carries. None of it is an installed artefact.
+var userWindowsMutableState = []string{"home", "config", "state", "tmp", "runtime/cache", "agent/sessions", "agent/npm"}
 
 type userWindowsInventoryMode int
 
