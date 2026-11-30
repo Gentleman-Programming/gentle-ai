@@ -251,7 +251,7 @@ func TestOpenCodeFamilyWorkerUpgradeAndUninstallPreserveOwnership(t *testing.T) 
 				}
 			}
 			if tc.upgrade {
-				if changed, err := installOpenCodeFamilyParityAgents(path, tc.agent); err != nil || !changed {
+				if changed, err := installOpenCodeFamilyParityAgents(path, home, tc.agent); err != nil || !changed {
 					t.Fatalf("parity upgrade: changed=%v, err=%v", changed, err)
 				}
 				upgraded := readAgents(true)
