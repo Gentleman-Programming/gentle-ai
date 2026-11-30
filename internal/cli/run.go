@@ -2425,6 +2425,7 @@ func installOpenCodeReviewProviderRoles(settingsPath, homeDir string, agent mode
 		return false, err
 	}
 	legacyAgents, _ := root["agent"].(map[string]any)
+	useNative := opencodeactivation.NativeConfig(root)
 	orchestrator, _ := legacyAgents["gentle-orchestrator"].(map[string]any)
 	current, _ := orchestrator["permission"].(map[string]any)
 	task := map[string]any{}
@@ -2452,9 +2453,16 @@ func installOpenCodeReviewProviderRoles(settingsPath, homeDir string, agent mode
 	roles := map[string]any{
 		"gentle-orchestrator": map[string]any{"permission": permission},
 	}
-	shipAgentFiles := agent == model.AgentOpenCode
-	if !shipAgentFiles && model.SupportsReceiptDrivenDevelopment(agent) {
+	// Native documents receive the refuter and validator as individual agent
+	// files (see the parity writer), so no settings entry is written for them;
+	// legacy documents still need the V1-shaped entries because a V1 host
+	// cannot load agent files.
+	shipAgentFiles := agent == model.AgentOpenCode && useNative
+	if model.SupportsReceiptDrivenDevelopment(agent) && !shipAgentFiles {
 		roles["review-refuter"] = opencodeagents.Refuter()
+	}
+	if agent == model.AgentOpenCode && !shipAgentFiles {
+		roles["review-validator"] = opencodeagents.Validator()
 	}
 	overlay, err := json.Marshal(map[string]any{"agent": roles})
 	if err != nil {
@@ -2516,16 +2524,6 @@ func installOpenCodeODDParityAgents(settingsPath, homeDir string) (bool, error) 
 }
 
 func installOpenCodeFamilyParityAgents(settingsPath, homeDir string, agent model.AgentID) (bool, error) {
-	if agent == model.AgentOpenCode {
-		// OpenCode ships managed subagents as individual V2 agent files; the
-		// emitter also migrates older installs by removing the settings
-		// entries. User-authored files under managed names are preserved.
-		result, err := opencodeagentfiles.Install(homeDir, opencodeagent.NewAdapter(), settingsPath)
-		if err != nil {
-			return false, err
-		}
-		return result.SettingsChanged, nil
-	}
 	raw, err := os.ReadFile(settingsPath)
 	if err != nil {
 		return false, err
@@ -2535,6 +2533,20 @@ func installOpenCodeFamilyParityAgents(settingsPath, homeDir string, agent model
 		return false, err
 	}
 	useNative := opencodeactivation.NativeConfig(root)
+	if agent == model.AgentOpenCode && useNative {
+		// OpenCode ships managed subagents as individual V2 agent files; the
+		// emitter also migrates older installs by removing the settings
+		// entries. User-authored files under managed names are preserved.
+		// Legacy documents keep the settings-map writers below: a V1 host
+		// cannot load agent files, so removing its settings entries would
+		// leave it without the managed subagents (#5182 keeps V2 shapes away
+		// from V1 hosts).
+		result, err := opencodeagentfiles.Install(homeDir, opencodeagent.NewAdapter(), settingsPath)
+		if err != nil {
+			return false, err
+		}
+		return result.SettingsChanged, nil
+	}
 	specs := opencodeagents.Parity(agent)
 	agentsOverlay := make(map[string]any, len(specs))
 	for _, spec := range specs {
