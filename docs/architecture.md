@@ -32,6 +32,7 @@ internal/
     telemetryruntime/      Native runtime telemetry event adapters and managed hooks
     reviewassets/          Runtime review contract rendering for each agent
     communitytool/         Community tool install/guidance/config orchestration
+    opencodeagentfiles/    OpenCode V2 file-based managed subagents (ownership ledger, settings migration)
     opencodeagents/        OpenCode-compatible agents owned by gentle-ai
     opencodedefault/       OpenCode default_agent ownership and custom agent discovery
     opencodeplugin/        OpenCode TUI plugin registration/local plugin helpers
