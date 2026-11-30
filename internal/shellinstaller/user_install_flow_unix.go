@@ -556,6 +556,15 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 			}
 		}
 	}
+	if req.Mode == "separate" {
+		// The isolated home, config and state hold the operator's logins,
+		// links to the real home, model profiles and hook state.
+		if _, ok := userRecordedAgent(req.Destination, existing); ok {
+			if err = userCarryInstallState(ctx, req.Destination, root, os.Stderr, req.Destination+".replaced-<UTC timestamp>"); err != nil {
+				return result, fmt.Errorf("operator home/config/state carry: %w", err)
+			}
+		}
+	}
 	userShellDetail(ctx, 4, 5, "Recording supervisor provenance")
 	self, err := userExecutable()
 	if err != nil {

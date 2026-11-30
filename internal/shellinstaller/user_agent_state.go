@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // The installer owns exactly four agent entries (userAgentTouchFiles): the
@@ -70,6 +72,24 @@ func userCarryAgentStateEntries(ctx context.Context, from, to string) error {
 }
 
 func userCarryTree(from, to string) error {
+	return userCarryTreeFiltered(from, to, "", nil)
+}
+
+// userCarryPolicy makes a carry tolerant for the install-state trees: skipped
+// paths are not carried, a stage entry that already exists is kept and an entry
+// the carry cannot recreate is left behind, each with one warning line naming
+// the path and the retired backup that still holds it. A nil policy refuses.
+type userCarryPolicy struct {
+	skip   map[string]bool
+	warn   io.Writer
+	backup string
+}
+
+func (p *userCarryPolicy) left(path, reason string) {
+	fmt.Fprintf(p.warn, "Carry left %s behind (%s); the retired copy remains in %s\n", path, reason, p.backup)
+}
+
+func userCarryTreeFiltered(from, to, rel string, policy *userCarryPolicy) error {
 	entries, err := os.ReadDir(from)
 	if err != nil {
 		return fmt.Errorf("carry read %q: %w", from, err)
@@ -79,13 +99,34 @@ func userCarryTree(from, to string) error {
 	}
 	for _, entry := range entries {
 		source, target := filepath.Join(from, entry.Name()), filepath.Join(to, entry.Name())
+		entryRel := entry.Name()
+		if rel != "" {
+			entryRel = rel + "/" + entry.Name()
+		}
+		if policy != nil && policy.skip[entryRel] {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			return fmt.Errorf("carry stat %q: %w", source, err)
 		}
-		switch kind := info.Mode().Type(); {
+		kind := info.Mode().Type()
+		if policy != nil {
+			existing, statErr := os.Lstat(target)
+			switch {
+			case statErr == nil && !(kind.IsDir() && existing.IsDir()):
+				policy.left(entryRel, "the fresh stage copy wins")
+				continue
+			case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
+				return fmt.Errorf("carry stat %q: %w", target, statErr)
+			case !kind.IsDir() && !kind.IsRegular() && kind&fs.ModeSymlink == 0:
+				policy.left(entryRel, fmt.Sprintf("non-regular entry %#x", kind))
+				continue
+			}
+		}
+		switch {
 		case kind.IsDir():
-			if err := userCarryTree(source, target); err != nil {
+			if err := userCarryTreeFiltered(source, target, entryRel, policy); err != nil {
 				return err
 			}
 		case kind.IsRegular():
@@ -93,11 +134,19 @@ func userCarryTree(from, to string) error {
 				return err
 			}
 		case kind&fs.ModeSymlink != 0:
+			if policy != nil && runtime.GOOS == "windows" {
+				policy.left(entryRel, "links are not carried on Windows: the inventory refuses reparse points")
+				continue
+			}
 			link, err := os.Readlink(source)
 			if err != nil {
 				return fmt.Errorf("carry link %q: %w", source, err)
 			}
 			if err := os.Symlink(link, target); err != nil {
+				if policy != nil {
+					policy.left(entryRel, "link cannot be recreated: "+err.Error())
+					continue
+				}
 				return fmt.Errorf("carry link %q: %w", target, err)
 			}
 		default:
@@ -220,4 +269,37 @@ func userCarryWrite(path string, data []byte) error {
 		return fmt.Errorf("carry write %q: %w", path, err)
 	}
 	return os.Chmod(path, 0600)
+}
+
+// The isolated home, config and state trees of a separate installation hold
+// operator data (provider logins, links to the real home, model profiles, hook
+// state) next to caches the installer can rebuild and files it writes itself.
+var userCarriedTreeRoots = []string{"home", "config", "state"}
+
+// userCarrySkipped are the rebuildable caches of the worker environment: the Go
+// GOPATH/GOMODCACHE below home and GOCACHE below state. They are never carried.
+// The npm cache (runtime/cache) lies outside the carried roots.
+var userCarrySkipped = map[string]bool{"home/go": true, "state/go-build": true}
+
+// userCarryInstallState carries the operator's home, config and state from a
+// retired installation root into the stage root. The fresh stage copy always
+// wins a collision; every left-behind path is reported on warn, naming backup.
+func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer, backup string) error {
+	if ctx == nil || ctx.Err() != nil {
+		return privateError("canceled", context.Canceled)
+	}
+	policy := &userCarryPolicy{skip: userCarrySkipped, warn: warn, backup: backup}
+	for _, name := range userCarriedTreeRoots {
+		source, target := filepath.Join(from, name), filepath.Join(to, name)
+		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := userCarryCustody(source, target); err != nil {
+			return err
+		}
+		if err := userCarryTreeFiltered(source, target, name, policy); err != nil {
+			return err
+		}
+	}
+	return nil
 }
