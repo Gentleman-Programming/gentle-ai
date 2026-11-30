@@ -12,12 +12,12 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/shellinstaller"
 )
 
-// runShellLimits shows or changes the Gentle Shell unit budget (#6055). The
-// setting is per user and applies from the next launch; flags left out keep
-// their saved value.
+// runShellLimits shows or changes the Gentle Shell session budget: the Linux
+// transient unit (#6055) or the Windows Job Object (#6150). The setting is per
+// user and applies from the next launch; flags left out keep their saved value.
 func runShellLimits(args []string, stdout io.Writer) error {
-	if runtime.GOOS != "linux" {
-		return errors.New("gentle-ai shell limits applies to the Linux transient unit only")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		return errors.New("gentle-ai shell limits applies to the Linux and Windows Gentle Shell only")
 	}
 	flags := flag.NewFlagSet("gentle-ai shell limits", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -31,6 +31,9 @@ func runShellLimits(args []string, stdout io.Writer) error {
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q; run gentle-ai shell --help", flags.Arg(0))
+	}
+	if runtime.GOOS == "windows" && *swap != "" {
+		return errors.New("--swap is not available on Windows: the session job limits committed memory and has no separate swap budget; run gentle-ai shell limits --memory SIZE instead")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

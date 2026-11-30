@@ -8,14 +8,15 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
 
-// UserUnitLimits is the resource budget of the transient Gentle Shell unit.
-// The defaults are the historical fixed budget; a user may raise or lower it
-// with `gentle-ai shell limits` (#6055). Every value stays finite, so the
-// exact leaf-limit check keeps enforcing upper bounds.
+// UserUnitLimits is the resource budget of a Gentle Shell session: the Linux
+// transient unit or the Windows Job Object. A user may raise or lower it with
+// `gentle-ai shell limits` (#6055, #6150). Every value stays finite, so the
+// exact limit checks keep enforcing upper bounds.
 type UserUnitLimits struct {
 	MemoryMaxBytes uint64 `json:"memory_max_bytes"`
 	SwapMaxBytes   uint64 `json:"swap_max_bytes"`
@@ -31,7 +32,10 @@ const (
 	userUnitMaxBytes       uint64 = 1 << 40
 	userUnitMaxCPUs        uint64 = 1024
 	userUnitMaxTasks       uint64 = 1 << 16
-	userUnitCPUPeriodUSec  uint64 = 100000
+	// The Windows job ran with 64 processes before the budget was a setting;
+	// it stays the Windows floor.
+	userWindowsMinTasks   uint64 = 64
+	userUnitCPUPeriodUSec uint64 = 100000
 	// The kernel rounds memory.max and memory.swap.max down to a page, and
 	// the leaf check compares exactly: sizes stay whole MiB, a multiple of
 	// every page size.
@@ -40,10 +44,23 @@ const (
 
 // DefaultUserUnitLimits returns the budget used when no setting exists.
 func DefaultUserUnitLimits() UserUnitLimits {
-	return UserUnitLimits{MemoryMaxBytes: userUnitMemoryMaxBytes, SwapMaxBytes: 0, CPUs: 1, TasksMax: userUnitTasksMax}
+	return UserUnitLimits{MemoryMaxBytes: userUnitMemoryMaxBytes, SwapMaxBytes: 0, CPUs: userUnitCPUs, TasksMax: userUnitTasksMax}
 }
 
 func (l UserUnitLimits) validate() error {
+	return l.validateFor(runtime.GOOS)
+}
+
+// validateFor applies the rules of one platform. Windows has no swap budget
+// (its job limits committed memory) and a lower process floor.
+func (l UserUnitLimits) validateFor(goos string) error {
+	minTasks := userUnitTasksMax
+	if goos == "windows" {
+		if l.SwapMaxBytes != 0 {
+			return fmt.Errorf("swap must be 0 on Windows, where the job limits committed memory; got %d bytes", l.SwapMaxBytes)
+		}
+		minTasks = userWindowsMinTasks
+	}
 	switch {
 	case l.MemoryMaxBytes < userUnitMinMemoryBytes || l.MemoryMaxBytes > userUnitMaxBytes:
 		return fmt.Errorf("memory must be between 1G and 1T, got %d bytes", l.MemoryMaxBytes)
@@ -53,9 +70,9 @@ func (l UserUnitLimits) validate() error {
 		return fmt.Errorf("memory and swap must be whole MiB, got %d and %d bytes", l.MemoryMaxBytes, l.SwapMaxBytes)
 	case l.CPUs < 1 || l.CPUs > userUnitMaxCPUs:
 		return fmt.Errorf("cpus must be between 1 and %d, got %d", userUnitMaxCPUs, l.CPUs)
-	case l.TasksMax < userUnitTasksMax || l.TasksMax > userUnitMaxTasks:
-		// Below the default the managed runtime cannot fork (#5815).
-		return fmt.Errorf("tasks must be between %d and %d, got %d", userUnitTasksMax, userUnitMaxTasks, l.TasksMax)
+	case l.TasksMax < minTasks || l.TasksMax > userUnitMaxTasks:
+		// Below 512 the managed runtime cannot fork inside the Linux unit (#5815).
+		return fmt.Errorf("tasks must be between %d and %d, got %d", minTasks, userUnitMaxTasks, l.TasksMax)
 	}
 	return nil
 }

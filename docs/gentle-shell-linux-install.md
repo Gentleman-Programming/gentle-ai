@@ -9,7 +9,7 @@ Other platforms: [macOS](gentle-shell-macos-install.md) and [Windows](gentle-she
 - Non-root Linux amd64; an already-qualified execution boundary or an existing delegated **systemd user manager >=254**. No sudo, new-delegation or container fallback. Other architectures (for example arm64) are refused at inspect, before any download, with `unsupported host: Linux <arch>; supported: Linux amd64 ...`.
 - The target parent must be on a mount that allows execution. A `noexec` mount is refused at inspect, before any download; choose a target under your home directory or remount without `noexec`.
 - **Root opt-in**: root installs refuse by default with a full explanation. A root operator may accept the risk explicitly — `--accept-root-risk` on the CLI, or typing `I accept the risk` on the installer TUI warning screen — and every accepted root run then uses the same sandbox properties through a transient **system** unit, records `rootRisk` in the manifest, and prints a sandbox-disabled warning on every launch. Delegated operations refuse with named causes where root has no support (for example the fresh native slice); the private-sandbox guarantees never silently pretend to hold for root.
-- Physical execution checks: cgroup2, capabilities **0**, NoNewPrivs **1**, memory **3 GiB**, swap **0**, CPU **1**, tasks **512** by default ([adjustable](#unit-limits)). Missing prerequisites refuse before package JavaScript runs.
+- Physical execution checks: cgroup2, capabilities **0**, NoNewPrivs **1**, memory **8 GiB**, swap **0**, CPU **4**, tasks **512** by default ([adjustable](#unit-limits)). Missing prerequisites refuse before package JavaScript runs.
 - The manager route requires a physically trusted stock `/usr/bin/setpriv` (util-linux). It clears inherited/ambient capabilities and sets NoNewPrivs before the supervisor starts; the supervisor still verifies all four active capability sets, UID and exact cgroup limits. The manager and its bounding set are not reconfigured; this is not full Guest qualification.
 - Selected roots and target parent: owned, private and on one filesystem. Use absolute paths containing only ASCII letters, digits, `/`, `_`, `.` and `-`, including parents; aliases/collisions refuse. TARGET, selected prefix and agent must be mutually disjoint (none contains another).
 - Supervisor executable and ancestors: current-user or root owned, not group/other writable; only root-owned sticky `/tmp` is excepted. Refusals name the unsafe ancestor. Use a qualifying location, not permission changes to an unrelated shared prefix.
@@ -161,7 +161,7 @@ The pinned fd, ripgrep and CodeGraph archives have no whole-download deadline. A
 
 ## Unit limits
 
-Each launch runs in a transient user unit with an exact budget. The default is 1 CPU, 3 GiB memory, no swap and 512 tasks. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or killed by the memory limit:
+Each launch runs in a transient user unit with an exact budget. The default is 4 CPUs, 8 GiB memory, no swap and 512 tasks. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or killed by the memory limit:
 
 ```bash
 gentle-ai shell limits                                   # show the current budget

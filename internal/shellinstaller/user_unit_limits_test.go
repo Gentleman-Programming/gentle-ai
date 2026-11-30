@@ -3,6 +3,7 @@ package shellinstaller
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ func TestUserUnitLimitsDefaultWithoutSetting(t *testing.T) {
 	if limits != DefaultUserUnitLimits() {
 		t.Fatalf("missing setting = %+v, want defaults %+v", limits, DefaultUserUnitLimits())
 	}
-	want := UserUnitLimits{MemoryMaxBytes: 3221225472, SwapMaxBytes: 0, CPUs: 1, TasksMax: 512}
+	want := UserUnitLimits{MemoryMaxBytes: 8 << 30, SwapMaxBytes: 0, CPUs: 4, TasksMax: 512}
 	if DefaultUserUnitLimits() != want {
 		t.Fatalf("defaults changed: %+v, want %+v", DefaultUserUnitLimits(), want)
 	}
@@ -24,12 +25,14 @@ func TestUserUnitLimitsDefaultWithoutSetting(t *testing.T) {
 
 func TestUserUnitLimitsSaveLoadReset(t *testing.T) {
 	home := t.TempDir()
-	set := UserUnitLimits{MemoryMaxBytes: 12 << 30, SwapMaxBytes: 8 << 30, CPUs: 1, TasksMax: 2048}
+	set := UserUnitLimits{MemoryMaxBytes: 12 << 30, SwapMaxBytes: 0, CPUs: 1, TasksMax: 2048}
 	if err := SaveUserUnitLimits(home, set); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	info, err := os.Stat(UserUnitLimitsPath(home))
-	if err != nil || info.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits: Go reports 0666 for any writable
+	// file, and the profile directory ACL protects the setting.
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("setting file mode = %v (%v), want 0600", info, err)
 	}
 	got, err := LoadUserUnitLimits(home)
@@ -54,7 +57,7 @@ func TestUserUnitLimitsRejectsInvalidSetting(t *testing.T) {
 		"zero memory":   `{"memory_max_bytes":0,"swap_max_bytes":0,"cpus":1,"tasks_max":512}`,
 		"below memory":  `{"memory_max_bytes":1048576,"swap_max_bytes":0,"cpus":1,"tasks_max":512}`,
 		"zero cpus":     `{"memory_max_bytes":3221225472,"swap_max_bytes":0,"cpus":0,"tasks_max":512}`,
-		"tasks too low": `{"memory_max_bytes":3221225472,"swap_max_bytes":0,"cpus":1,"tasks_max":64}`,
+		"tasks too low": `{"memory_max_bytes":3221225472,"swap_max_bytes":0,"cpus":1,"tasks_max":63}`,
 		"unaligned mem": `{"memory_max_bytes":1395864371,"swap_max_bytes":0,"cpus":1,"tasks_max":512}`,
 		"unaligned swp": `{"memory_max_bytes":3221225472,"swap_max_bytes":4097,"cpus":1,"tasks_max":512}`,
 		"unknown field": `{"memory_max_bytes":3221225472,"swap_max_bytes":0,"cpus":1,"tasks_max":512,"x":1}`,
@@ -76,9 +79,9 @@ func TestUserUnitLimitsRejectsInvalidSetting(t *testing.T) {
 }
 
 func TestUserUnitLimitsEnvironmentRoundTrip(t *testing.T) {
-	set := UserUnitLimits{MemoryMaxBytes: 12 << 30, SwapMaxBytes: 8 << 30, CPUs: 6, TasksMax: 2048}
+	set := UserUnitLimits{MemoryMaxBytes: 12 << 30, SwapMaxBytes: 0, CPUs: 6, TasksMax: 2048}
 	entry := set.environment()
-	if entry != "GENTLE_SHELL_UNIT_LIMITS=12884901888/8589934592/6/2048" {
+	if entry != "GENTLE_SHELL_UNIT_LIMITS=12884901888/0/6/2048" {
 		t.Fatalf("environment entry = %q", entry)
 	}
 	got, err := userUnitLimitsFromEnv([]string{"HOME=/h", entry})
@@ -89,13 +92,59 @@ func TestUserUnitLimitsEnvironmentRoundTrip(t *testing.T) {
 	if err != nil || got != DefaultUserUnitLimits() {
 		t.Fatalf("absent entry = %+v (%v), want defaults", got, err)
 	}
-	for _, bad := range []string{"1395864371/0/1/512", "max/0/1/512", "3221225472/0/1", "3221225472/0/0/512", "3221225472/0/1/64", ""} {
+	for _, bad := range []string{"1395864371/0/1/512", "max/0/1/512", "3221225472/0/1", "3221225472/0/0/512", "3221225472/0/1/63", ""} {
 		if _, err := userUnitLimitsFromEnv([]string{"GENTLE_SHELL_UNIT_LIMITS=" + bad}); err == nil {
 			t.Fatalf("invalid entry %q accepted", bad)
 		}
 	}
-	if set.cpuMax() != "600000 100000" || DefaultUserUnitLimits().cpuMax() != "100000 100000" {
+	if set.cpuMax() != "600000 100000" || DefaultUserUnitLimits().cpuMax() != "400000 100000" {
 		t.Fatalf("cpu.max = %q / %q", set.cpuMax(), DefaultUserUnitLimits().cpuMax())
+	}
+}
+
+// Linux and Windows share the memory and CPU rules; Windows has no swap
+// budget (its job limits committed memory) and keeps its historical floor of
+// 64 processes, while Linux keeps 512 tasks (#5815, #6150).
+func TestUserUnitLimitsValidateByPlatform(t *testing.T) {
+	base := UserUnitLimits{MemoryMaxBytes: 8 << 30, SwapMaxBytes: 0, CPUs: 4, TasksMax: 512}
+	with := func(change func(*UserUnitLimits)) UserUnitLimits {
+		l := base
+		change(&l)
+		return l
+	}
+	for _, tc := range []struct {
+		name   string
+		goos   string
+		limits UserUnitLimits
+		valid  bool
+	}{
+		{"linux defaults", "linux", base, true},
+		{"windows defaults", "windows", base, true},
+		{"linux swap", "linux", with(func(l *UserUnitLimits) { l.SwapMaxBytes = 8 << 30 }), true},
+		{"windows swap", "windows", with(func(l *UserUnitLimits) { l.SwapMaxBytes = 8 << 30 }), false},
+		{"linux 64 tasks", "linux", with(func(l *UserUnitLimits) { l.TasksMax = 64 }), false},
+		{"linux 511 tasks", "linux", with(func(l *UserUnitLimits) { l.TasksMax = 511 }), false},
+		{"windows 64 tasks", "windows", with(func(l *UserUnitLimits) { l.TasksMax = 64 }), true},
+		{"windows 63 tasks", "windows", with(func(l *UserUnitLimits) { l.TasksMax = 63 }), false},
+		{"windows 65536 tasks", "windows", with(func(l *UserUnitLimits) { l.TasksMax = 65536 }), true},
+		{"windows 65537 tasks", "windows", with(func(l *UserUnitLimits) { l.TasksMax = 65537 }), false},
+		{"windows below 1G", "windows", with(func(l *UserUnitLimits) { l.MemoryMaxBytes = 512 << 20 }), false},
+		{"windows above 1T", "windows", with(func(l *UserUnitLimits) { l.MemoryMaxBytes = 2 << 40 }), false},
+		{"windows unaligned memory", "windows", with(func(l *UserUnitLimits) { l.MemoryMaxBytes = 1395864371 }), false},
+		{"windows zero cpus", "windows", with(func(l *UserUnitLimits) { l.CPUs = 0 }), false},
+		{"windows 1025 cpus", "windows", with(func(l *UserUnitLimits) { l.CPUs = 1025 }), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.limits.validateFor(tc.goos); (err == nil) != tc.valid {
+				t.Fatalf("validateFor(%s, %+v) = %v, want valid %v", tc.goos, tc.limits, err, tc.valid)
+			}
+		})
+	}
+	if err := with(func(l *UserUnitLimits) { l.SwapMaxBytes = 1 << 30 }).validateFor("windows"); err == nil || err.Error() != "swap must be 0 on Windows, where the job limits committed memory; got 1073741824 bytes" {
+		t.Fatalf("Windows swap refusal = %v", err)
+	}
+	if err := with(func(l *UserUnitLimits) { l.TasksMax = 63 }).validateFor("windows"); err == nil || err.Error() != "tasks must be between 64 and 65536, got 63" {
+		t.Fatalf("Windows tasks refusal = %v", err)
 	}
 }
 

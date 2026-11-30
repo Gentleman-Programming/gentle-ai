@@ -25,7 +25,7 @@ func TestUserServiceArgsApplyConfiguredLimits(t *testing.T) {
 				t.Errorf("%s: missing %q", name, literal)
 			}
 		}
-		if strings.Contains(joined, "MemoryMax=3221225472") || strings.Contains(joined, "CPUQuota=100%") {
+		if strings.Contains(joined, "--property=MemoryMax=8589934592") || strings.Contains(joined, "CPUQuota=400%") {
 			t.Errorf("%s: default limits leaked into a configured unit", name)
 		}
 	}
@@ -34,7 +34,7 @@ func TestUserServiceArgsApplyConfiguredLimits(t *testing.T) {
 func TestPrivateKernelDataUsesConfiguredLimits(t *testing.T) {
 	mount := "1 0 0:1 / /sys/fs/cgroup ro - cgroup2 cgroup rw\n"
 	configured := []string{"12884901888", "8589934592", "600000 100000", "2048"}
-	defaults := []string{"3221225472", "0", "100000 100000", "512"}
+	defaults := []string{"8589934592", "0", "400000 100000", "512"}
 
 	t.Setenv(userUnitLimitsEnv, "12884901888/8589934592/6/2048")
 	if err := privateKernelData("0::/\n", mount, configured); err != nil {

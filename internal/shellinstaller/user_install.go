@@ -63,14 +63,17 @@ func userGraphRepairError(root, mode string, err error) error {
 	return err
 }
 
-// userUnitMemoryMaxBytes and userUnitTasksMax are the shared transient unit
-// budget: the systemd-run property path, the native D-Bus slice path and the
-// exact leaf-limit check must all agree on these values (#5815). TasksMax 64
-// sat below the managed runtime's own footprint (~61 tasks with the default
-// components), so any further fork inside the unit failed with EAGAIN; 512
-// restores real headroom while the unit stays a bounded sandbox.
+// userUnitMemoryMaxBytes, userUnitCPUs and userUnitTasksMax are the default
+// session budget (DefaultUserUnitLimits): the systemd-run property path, the
+// native D-Bus slice path, the exact leaf-limit check and the Windows job
+// must all agree on these values (#5815). TasksMax 64 sat below the managed
+// runtime's own footprint (~61 tasks with the default components), so any
+// further fork inside the unit failed with EAGAIN; 512 restores real headroom
+// while the unit stays a bounded sandbox. 8 GiB and 4 CPUs leave room for the
+// builds and test suites an agent runs (#6055, #6150).
 const (
-	userUnitMemoryMaxBytes uint64 = 3221225472
+	userUnitMemoryMaxBytes uint64 = 8 << 30
+	userUnitCPUs           uint64 = 4
 	userUnitTasksMax       uint64 = 512
 )
 
