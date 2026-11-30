@@ -560,7 +560,7 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		// The isolated home, config and state hold the operator's logins,
 		// links to the real home, model profiles and hook state.
 		if _, ok := userRecordedAgent(req.Destination, existing); ok {
-			if err = userCarryInstallState(ctx, req.Destination, root, os.Stderr); err != nil {
+			if err = userCarryInstallState(ctx, req.Destination, root, os.Stderr, req.Destination+".replaced-<UTC timestamp>"); err != nil {
 				return result, fmt.Errorf("operator home/config/state carry: %w", err)
 			}
 		}

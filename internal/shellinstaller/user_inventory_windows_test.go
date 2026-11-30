@@ -287,7 +287,7 @@ func TestUserWindowsInventoryCarriedAdmitsOperatorStateOnly(t *testing.T) {
 	if err := userWindowsInventory(root, userWindowsInventoryCarried); err != nil {
 		t.Fatalf("carried operator state refused before publication: %v", err)
 	}
-	for _, artefact := range []string{"tmp/giant.bin", "runtime/cache/giant.bin", "config/giant.bin", "prefix/node_modules/giant-pi/blob"} {
+	for _, artefact := range []string{"tmp/giant.bin", "runtime/cache/giant.bin", "prefix/node_modules/giant-pi/blob"} {
 		blob := userWindowsInventoryFile(t, root, artefact)
 		if err := os.Truncate(blob, 33<<20); err != nil {
 			t.Fatal(err)
@@ -299,7 +299,7 @@ func TestUserWindowsInventoryCarriedAdmitsOperatorStateOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	userWindowsInventoryFile(t, root, "config/100%^done/file")
+	userWindowsInventoryFile(t, root, "tmp/100%^done/file")
 	if err := userWindowsInventory(root, userWindowsInventoryCarried); err == nil {
 		t.Fatal("selection-unsafe name outside carried operator state admitted")
 	}
@@ -326,8 +326,7 @@ func TestUserWindowsInventoryCarriedAdmitsSessionDataNames(t *testing.T) {
 	}
 }
 
-// The tmp root is fresh installer output in an update stage; home and state
-// carry the operator data (S3-S5) and so keep the launch treatment.
+// The tmp root is fresh installer output; home, config and state carry operator data.
 func TestUserWindowsInventoryCarriedKeepsOtherStateRootsStrict(t *testing.T) {
 	for _, entry := range []struct {
 		label, name string
@@ -357,14 +356,17 @@ func TestUserWindowsInventoryCarriedKeepsSessionGuards(t *testing.T) {
 	}
 }
 
-// Carried home and state data may use data names and exceed the artefact bounds.
+// Carried home, config and state data may use data names and exceed artefact bounds.
 func TestUserWindowsInventoryCarriedAdmitsHomeAndStateData(t *testing.T) {
 	root := userWindowsInventoryFixture(t)
 	if err := os.Truncate(userWindowsInventoryFile(t, root, "home/.claude/big.bin"), 33<<20); err != nil {
 		t.Fatal(err)
 	}
 	userWindowsInventoryFile(t, root, "state/100%^done/f")
+	if err := os.Truncate(userWindowsInventoryFile(t, root, "config/app/storage.db"), 40<<20); err != nil {
+		t.Fatal(err)
+	}
 	if err := userWindowsInventory(root, userWindowsInventoryCarried); err != nil {
-		t.Fatalf("carried home/state data refused: %v", err)
+		t.Fatalf("carried home/config/state data refused: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // The installer owns exactly four agent entries (userAgentTouchFiles): the
@@ -133,6 +134,10 @@ func userCarryTreeFiltered(from, to, rel string, policy *userCarryPolicy) error 
 				return err
 			}
 		case kind&fs.ModeSymlink != 0:
+			if policy != nil && runtime.GOOS == "windows" {
+				policy.left(entryRel, "links are not carried on Windows: the inventory refuses reparse points")
+				continue
+			}
 			link, err := os.Readlink(source)
 			if err != nil {
 				return fmt.Errorf("carry link %q: %w", source, err)
@@ -278,12 +283,12 @@ var userCarrySkipped = map[string]bool{"home/go": true, "state/go-build": true}
 
 // userCarryInstallState carries the operator's home, config and state from a
 // retired installation root into the stage root. The fresh stage copy always
-// wins a collision; every left-behind path is reported on warn.
-func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer) error {
+// wins a collision; every left-behind path is reported on warn, naming backup.
+func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer, backup string) error {
 	if ctx == nil || ctx.Err() != nil {
 		return privateError("canceled", context.Canceled)
 	}
-	policy := &userCarryPolicy{skip: userCarrySkipped, warn: warn, backup: from}
+	policy := &userCarryPolicy{skip: userCarrySkipped, warn: warn, backup: backup}
 	for _, name := range userCarriedTreeRoots {
 		source, target := filepath.Join(from, name), filepath.Join(to, name)
 		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
