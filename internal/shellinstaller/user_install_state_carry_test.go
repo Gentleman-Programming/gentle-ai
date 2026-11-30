@@ -76,16 +76,6 @@ func TestUserCarryInstallStateKeepsHomeSymlink(t *testing.T) {
 	if err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "windows" {
-		// The replacement inventory refuses reparse points, so Windows leaves links behind with a warning.
-		if _, err := os.Lstat(filepath.Join(stage, "home/.engram")); !os.IsNotExist(err) {
-			t.Fatalf("windows link carried: %v", err)
-		}
-		if !strings.Contains(warn.String(), ".engram") {
-			t.Fatalf("no warning for the left-behind link: %q", warn.String())
-		}
-		return
-	}
 	if link, err := os.Readlink(filepath.Join(stage, "home/.engram")); err != nil || link != target {
 		t.Fatalf("link lost: %q %v", link, err)
 	}

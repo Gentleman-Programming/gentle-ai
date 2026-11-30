@@ -400,6 +400,27 @@ func userWindowsPublicationInventory(installed *userWindowsManifest) userWindows
 	return userWindowsInventoryInstalled
 }
 
+// userWindowsUserSymlink reports whether entry is a symlink reparse point
+// (Go reports junctions, mount points and other tags as irregular) strictly
+// below home, config or state of a carried or launch inventory. The rebuildable
+// caches the carry skips (userCarrySkipped) keep the artefact guards.
+func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindowsInventoryMode) bool {
+	if entry.Type()&os.ModeSymlink == 0 || (mode != userWindowsInventoryLaunch && mode != userWindowsInventoryCarried) {
+		return false
+	}
+	for cache := range userCarrySkipped {
+		if strings.HasPrefix(path, filepath.Join(root, filepath.FromSlash(cache))+string(filepath.Separator)) {
+			return false
+		}
+	}
+	for _, name := range []string{"home", "config", "state"} {
+		if strings.HasPrefix(path, filepath.Join(root, name)+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
 	// Runtime state is not an installed artefact: caches and sessions written
 	// after publication legitimately grow past the artefact byte bounds. Only
@@ -452,6 +473,12 @@ func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
 		count++
 		if count > 250000 {
 			return errors.New("Windows inventory file-count bound")
+		}
+		if userWindowsUserSymlink(root, path, entry, mode) {
+			// A user symlink strictly below home, config or state is admitted
+			// without being followed or counted; its parent keeps every guard.
+			_, err := userWindowsIdentityBelow(filepath.Dir(path), true, dataRoot(filepath.Dir(path)))
+			return err
 		}
 		if _, err := userWindowsIdentityBelow(path, true, dataRoot(path)); err != nil {
 			return err

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 // The installer owns exactly four agent entries (userAgentTouchFiles): the
@@ -134,10 +133,6 @@ func userCarryTreeFiltered(from, to, rel string, policy *userCarryPolicy) error 
 				return err
 			}
 		case kind&fs.ModeSymlink != 0:
-			if policy != nil && runtime.GOOS == "windows" {
-				policy.left(entryRel, "links are not carried on Windows: the inventory refuses reparse points")
-				continue
-			}
 			link, err := os.Readlink(source)
 			if err != nil {
 				return fmt.Errorf("carry link %q: %w", source, err)
