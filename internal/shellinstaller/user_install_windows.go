@@ -409,7 +409,8 @@ func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindo
 		return false
 	}
 	for cache := range userCarrySkipped {
-		if strings.HasPrefix(path, filepath.Join(root, filepath.FromSlash(cache))+string(filepath.Separator)) {
+		cachePath := filepath.Join(root, filepath.FromSlash(cache))
+		if path == cachePath || strings.HasPrefix(path, cachePath+string(filepath.Separator)) {
 			return false
 		}
 	}

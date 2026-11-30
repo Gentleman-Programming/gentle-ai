@@ -33,9 +33,10 @@ func TestUserCarryInstallStateCarriesWindowsSymlink(t *testing.T) {
 	}
 }
 
-// Only symlinks strictly below home, config or state are admitted.
+// Only symlinks strictly below home, config or state are admitted; the skipped
+// caches, including their roots, keep the artefact guards.
 func TestUserWindowsInventoryRefusesSymlinkOutsideCarriedRoots(t *testing.T) {
-	for _, relative := range []string{"agent/sessions/link", "tmp/link", "agent/link", "runtime/link"} {
+	for _, relative := range []string{"agent/sessions/link", "tmp/link", "agent/link", "runtime/link", "home/go", "state/go-build", "home/go/link"} {
 		t.Run(relative, func(t *testing.T) {
 			_, stage := stateCarryRoots(t)
 			link := filepath.Join(stage, filepath.FromSlash(relative))
