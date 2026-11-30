@@ -545,24 +545,15 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	if err = userTools(ctx, root, agent, !scope.reused[UserComponentSDK]); err != nil {
 		return result, privateError("source", err)
 	}
-	if req.Mode == "separate" && !scope.reused[UserComponentSDK] {
+	var carryWindow *userCarryWindow
+	if req.Mode == "separate" {
 		// A rebuilt agent must not look like a fresh installation to the
 		// operator: provider logins, sessions, project state and user models
-		// survive every update through the recorded installation's agent.
-		if recorded, ok := userRecordedAgent(req.Destination, existing); ok {
-			userShellDetail(ctx, 4, 5, "Carrying the installation's operator state")
-			if err = userCarryAgentState(ctx, recorded, agent); err != nil {
-				return result, fmt.Errorf("operator state carry: %w", err)
-			}
-		}
-	}
-	if req.Mode == "separate" {
-		// The isolated home, config and state hold the operator's logins,
-		// links to the real home, model profiles and hook state.
-		if _, ok := userRecordedAgent(req.Destination, existing); ok {
-			if err = userCarryInstallState(ctx, req.Destination, root, os.Stderr, req.Destination+".replaced-<UTC timestamp>"); err != nil {
-				return result, fmt.Errorf("operator home/config/state carry: %w", err)
-			}
+		// survive every update through the recorded installation's agent; the
+		// isolated home, config and state hold the logins, links to the real
+		// home, model profiles and hook state.
+		if carryWindow, err = userCarryOperatorState(ctx, req.Destination, existing, !scope.reused[UserComponentSDK], root, agent, os.Stderr); err != nil {
+			return result, err
 		}
 	}
 	userShellDetail(ctx, 4, 5, "Recording supervisor provenance")
@@ -628,6 +619,13 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	userShellStepBegin(ctx, 5, 5, "Publish, verify and register the installation")
 	userShellDetail(ctx, 5, 5, "Publishing the staged installation")
 	result, err = userPublishManifest(ctx, root, prefix, agent, manifest)
+	if err == nil && carryWindow != nil {
+		backup := req.Destination + ".replaced-<UTC timestamp>"
+		if published, readErr := userReadInstallationManifest(req.Destination); readErr == nil && published.Replaced != "" {
+			backup = published.Replaced
+		}
+		carryWindow.report(backup, os.Stderr)
+	}
 	if err == nil {
 		userShellDetail(ctx, 5, 5, "Registering the published installation")
 		userShellStep(ctx, 5, 5, "Published, verified and registered")

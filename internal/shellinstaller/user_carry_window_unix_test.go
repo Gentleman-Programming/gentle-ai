@@ -1,0 +1,117 @@
+//go:build linux || darwin
+
+package shellinstaller
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// carryWindowFixture builds a retired separate installation with one carried
+// entry in agent/ and one in home/, carries it into a stage, and returns the
+// window plus the retired root.
+func carryWindowFixture(t *testing.T) (window *userCarryWindow, retired string) {
+	t.Helper()
+	retired, stage := stateCarryRoots(t)
+	for _, root := range []string{retired, stage} {
+		if err := os.MkdirAll(filepath.Join(root, "agent"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stateCarryWrite(t, filepath.Join(retired, "agent", "auth.json"), "old", 0600)
+	stateCarryWrite(t, filepath.Join(retired, "home", "note"), "old", 0600)
+	stateCarryWrite(t, filepath.Join(retired, "home", "go", "cache"), "cache", 0600)
+	window, err := userCarryOperatorState(context.Background(), retired, nil, true, stage, filepath.Join(stage, "agent"), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return window, retired
+}
+
+func TestUserCarryWindowReportsWritesAfterTheCarry(t *testing.T) {
+	window, retired := carryWindowFixture(t)
+	later := time.Now().Add(time.Hour)
+	for _, name := range []string{"agent/auth.json", "home/note"} {
+		path := filepath.Join(retired, name)
+		if err := os.WriteFile(path, []byte("newer value"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stateCarryWrite(t, filepath.Join(retired, "state", "created-later"), "x", 0600)
+	stateCarryWrite(t, filepath.Join(retired, "home", "go", "cache"), "rebuilt cache", 0600)
+	backup := retired + ".replaced-20260101T000000Z"
+	if err := os.Rename(retired, backup); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	window.report(backup, &warn)
+	for _, name := range []string{"agent/auth.json", "home/note", "state/created-later"} {
+		want := filepath.Join(backup, name)
+		if !strings.Contains(warn.String(), want) {
+			t.Fatalf("warning does not name %s:\n%s", want, warn.String())
+		}
+	}
+	if strings.Contains(warn.String(), "home/go") {
+		t.Fatalf("a skipped cache was reported:\n%s", warn.String())
+	}
+}
+
+func TestUserCarryWindowIsSilentWhenNothingChanged(t *testing.T) {
+	window, retired := carryWindowFixture(t)
+	backup := retired + ".replaced-20260101T000000Z"
+	if err := os.Rename(retired, backup); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	window.report(backup, &warn)
+	if warn.Len() != 0 {
+		t.Fatalf("an unchanged carry warned:\n%s", warn.String())
+	}
+}
+
+// A reused SDK copies the agent before provisioning; the window still covers
+// it, so a write made after that copy is reported.
+func TestUserCarryWindowCoversTheReusedAgent(t *testing.T) {
+	retired, stage := stateCarryRoots(t)
+	stateCarryWrite(t, filepath.Join(retired, "agent", "auth.json"), "old", 0600)
+	window, err := userCarryOperatorState(context.Background(), retired, nil, false, stage, filepath.Join(stage, "agent"), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateCarryWrite(t, filepath.Join(retired, "agent", "auth.json"), "newer value", 0600)
+	backup := retired + ".replaced-20260101T000000Z"
+	if err := os.Rename(retired, backup); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	window.report(backup, &warn)
+	if want := filepath.Join(backup, "agent/auth.json"); !strings.Contains(warn.String(), want) {
+		t.Fatalf("reused agent write not reported (want %s):\n%s", want, warn.String())
+	}
+}
+
+func TestUserCarryWindowWithoutRecordedAgentReportsNothing(t *testing.T) {
+	retired, stage := stateCarryRoots(t)
+	window, err := userCarryOperatorState(context.Background(), retired, nil, true, stage, filepath.Join(stage, "agent"), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateCarryWrite(t, filepath.Join(retired, "home", "note"), "x", 0600)
+	backup := retired + ".replaced-20260101T000000Z"
+	if err := os.Rename(retired, backup); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+	window.report(backup, &warn)
+	if warn.Len() != 0 {
+		t.Fatalf("nothing was carried, yet the report says:\n%s", warn.String())
+	}
+}

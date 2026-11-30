@@ -5,6 +5,11 @@ package shellinstaller
 import (
 	"context"
 	"fmt"
+	"io"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
 // userCarryAgentState carries the operator state of a retired installation's
@@ -29,4 +34,110 @@ func userCarryCustody(from, to string) error {
 		return privateError("refused", fmt.Errorf("stage agent %q is absent or not owned: %w", to, err))
 	}
 	return nil
+}
+
+// userCarryStamp is what the carry saw of one entry of the retired tree.
+type userCarryStamp struct {
+	mode  fs.FileMode
+	size  int64
+	mtime time.Time
+}
+
+// userCarryWindow remembers what the carry copied out of the retired
+// installation so a write made after the carry can be reported. Detection
+// needs no lock: it compares the retired copy, after publication, with what
+// was carried.
+type userCarryWindow struct {
+	destination string
+	roots       []string
+	stamps      map[string]userCarryStamp
+	excluded    map[string]bool
+}
+
+// userCarryOperatorState carries the retired separate installation's agent
+// (when carryAgent) and home, config and state into the stage root, then
+// returns the window to check after publication.
+func userCarryOperatorState(ctx context.Context, destination string, existing *userManifest, carryAgent bool, root, agent string, warn io.Writer) (*userCarryWindow, error) {
+	window := &userCarryWindow{destination: destination, roots: userCarriedTreeRoots, stamps: map[string]userCarryStamp{}, excluded: map[string]bool{}}
+	recorded, ok := userRecordedAgent(destination, existing)
+	if !ok {
+		return nil, nil // Nothing is carried, so nothing can be lost.
+	}
+	if carryAgent {
+		userShellDetail(ctx, 4, 5, "Carrying the installation's operator state")
+		if err := userCarryAgentState(ctx, recorded, agent); err != nil {
+			return nil, fmt.Errorf("operator state carry: %w", err)
+		}
+	}
+	// A reused SDK copied the agent into the stage earlier; the window covers it
+	// too, snapshotted here, the nearest point after that copy.
+	if rel, err := filepath.Rel(destination, recorded); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+		window.roots = append([]string{rel}, window.roots...)
+		window.excluded[rel+"/bin"] = true // Installer-owned, never carried.
+	}
+	left, err := userCarryInstallStateLeft(ctx, destination, root, warn, destination+".replaced-<UTC timestamp>")
+	if err != nil {
+		return nil, fmt.Errorf("operator home/config/state carry: %w", err)
+	}
+	for path := range left {
+		window.excluded[path] = true
+	}
+	for path := range userCarrySkipped {
+		window.excluded[path] = true
+	}
+	window.walk(destination, func(rel string, stamp userCarryStamp) { window.stamps[rel] = stamp })
+	return window, nil
+}
+
+// walk visits every carried entry below base, skipping what the carry did not
+// copy.
+func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCarryStamp)) {
+	for _, name := range w.roots {
+		_ = filepath.WalkDir(filepath.Join(base, name), func(path string, entry fs.DirEntry, err error) error {
+			rel, relErr := filepath.Rel(base, path)
+			if err != nil || relErr != nil {
+				return nil
+			}
+			if w.excluded[filepath.ToSlash(rel)] {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if info, infoErr := entry.Info(); infoErr == nil {
+				stamp := userCarryStamp{mode: info.Mode().Type()}
+				if !info.IsDir() { // A directory's own size and mtime follow its entries.
+					stamp.size, stamp.mtime = info.Size(), info.ModTime()
+				}
+				visit(filepath.ToSlash(rel), stamp)
+			}
+			return nil
+		})
+	}
+}
+
+// report prints one line per carried entry of the published backup that
+// differs from what was carried: changed, created or removed after the carry.
+// The update has already succeeded; the lines only name where the newer copy
+// lives.
+func (w *userCarryWindow) report(backup string, warn io.Writer) {
+	if w == nil {
+		return
+	}
+	seen := map[string]bool{}
+	w.walk(backup, func(rel string, now userCarryStamp) {
+		seen[rel] = true
+		then, carried := w.stamps[rel]
+		switch {
+		case !carried:
+			fmt.Fprintf(warn, "Created after the carry: %s is not in the published installation; the copy remains in %s\n", rel, filepath.Join(backup, rel))
+		case then.mode != now.mode || then.size != now.size || !then.mtime.Equal(now.mtime):
+			fmt.Fprintf(warn, "Changed after the carry: %s in the published installation is older; the newer copy remains in %s\n", rel, filepath.Join(backup, rel))
+		}
+	})
+	for rel := range w.stamps {
+		if !seen[rel] {
+			fmt.Fprintf(warn, "Removed after the carry: %s is still in the published installation; the removal is only in %s\n", rel, backup)
+		}
+	}
 }
