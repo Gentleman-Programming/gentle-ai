@@ -386,9 +386,9 @@ const (
 	userWindowsInventoryCarried
 )
 
-// Operator state an update stage carries from the retired agent; the subset of
-// userWindowsMutableState that the installer never writes into a fresh stage.
-var userWindowsCarriedState = []string{"agent/sessions", "agent/npm"}
+// Operator state an update stage carries from the retired installation: the agent
+// sessions and npm tree plus the isolated home and state (config stays an artefact).
+var userWindowsCarriedState = []string{"agent/sessions", "agent/npm", "home", "state"}
 
 // An update stage holds the retired operator state, either carried after a
 // rebuilt SDK or moved in with the reused agent tree; a fresh stage holds none.
@@ -956,6 +956,14 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		fmt.Fprintln(os.Stderr, "Windows install phase: carry-operator-state")
 		if err := userCarryAgentState(ctx, filepath.Join(backup, "agent"), filepath.Join(stage, "agent")); err != nil {
 			return result, fmt.Errorf("operator state carry: %w", err)
+		}
+	}
+	if installed != nil {
+		// The isolated home, config and state hold the operator's logins,
+		// model profiles and hook state; every replacement keeps them.
+		fmt.Fprintln(os.Stderr, "Windows install phase: carry-home-config-state")
+		if err := userCarryInstallState(ctx, backup, stage, os.Stderr); err != nil {
+			return result, fmt.Errorf("operator home/config/state carry: %w", err)
 		}
 	}
 	for _, product := range []string{"pi", "gentle-shell"} {
