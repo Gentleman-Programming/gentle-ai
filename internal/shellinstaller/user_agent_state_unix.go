@@ -4,6 +4,7 @@ package shellinstaller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -85,17 +86,24 @@ func userCarryOperatorState(ctx context.Context, destination string, existing *u
 	for path := range userCarrySkipped {
 		window.excluded[path] = true
 	}
-	window.walk(destination, func(rel string, stamp userCarryStamp) { window.stamps[rel] = stamp })
+	window.walk(destination, func(rel string, stamp userCarryStamp) { window.stamps[rel] = stamp }, nil)
 	return window, nil
 }
 
 // walk visits every carried entry below base, skipping what the carry did not
-// copy.
-func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCarryStamp)) {
+// copy. A path that cannot be read goes to failed (when set) instead of being
+// skipped silently; a missing carried root is not a failure.
+func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCarryStamp), failed func(rel string, err error)) {
 	for _, name := range w.roots {
 		_ = filepath.WalkDir(filepath.Join(base, name), func(path string, entry fs.DirEntry, err error) error {
 			rel, relErr := filepath.Rel(base, path)
-			if err != nil || relErr != nil {
+			if relErr != nil {
+				return nil
+			}
+			if err != nil {
+				if failed != nil && !(rel == name && errors.Is(err, fs.ErrNotExist)) {
+					failed(filepath.ToSlash(rel), err)
+				}
 				return nil
 			}
 			if w.excluded[filepath.ToSlash(rel)] {
@@ -125,6 +133,7 @@ func (w *userCarryWindow) report(backup string, warn io.Writer) {
 		return
 	}
 	seen := map[string]bool{}
+	var unchecked []string
 	w.walk(backup, func(rel string, now userCarryStamp) {
 		seen[rel] = true
 		then, carried := w.stamps[rel]
@@ -134,10 +143,39 @@ func (w *userCarryWindow) report(backup string, warn io.Writer) {
 		case then.mode != now.mode || then.size != now.size || !then.mtime.Equal(now.mtime):
 			fmt.Fprintf(warn, "Changed after the carry: %s in the published installation is older; the newer copy remains in %s\n", rel, filepath.Join(backup, rel))
 		}
+	}, func(rel string, err error) {
+		unchecked = append(unchecked, rel)
+		fmt.Fprintf(warn, "Could not check %s for changes after the carry (%v); compare it with %s\n", rel, err, filepath.Join(backup, rel))
 	})
 	for rel := range w.stamps {
-		if !seen[rel] {
+		if !seen[rel] && !userCarryBelowAny(rel, unchecked) {
 			fmt.Fprintf(warn, "Removed after the carry: %s is still in the published installation; the removal is only in %s\n", rel, backup)
 		}
 	}
+}
+
+// userReportCarryWindow compares the carried state with the backup the
+// publication actually retired.
+func userReportCarryWindow(window *userCarryWindow, destination string, warn io.Writer) {
+	if window == nil {
+		return
+	}
+	// Without the backup the publication retired there is nothing to compare
+	// with: warn instead of comparing against a path that does not exist.
+	published, err := userReadInstallationManifest(destination)
+	if err != nil || published.Replaced == "" {
+		fmt.Fprintf(warn, "Could not check the carried state for changes after the carry: the replaced installation is unknown (%v); compare it with the newest %s.replaced-* backup\n", err, destination)
+		return
+	}
+	window.report(published.Replaced, warn)
+}
+
+// userCarryBelowAny reports whether rel is one of roots or below one of them.
+func userCarryBelowAny(rel string, roots []string) bool {
+	for _, root := range roots {
+		if rel == root || strings.HasPrefix(rel, root+"/") {
+			return true
+		}
+	}
+	return false
 }

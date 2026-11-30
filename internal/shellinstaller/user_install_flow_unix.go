@@ -619,12 +619,8 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	userShellStepBegin(ctx, 5, 5, "Publish, verify and register the installation")
 	userShellDetail(ctx, 5, 5, "Publishing the staged installation")
 	result, err = userPublishManifest(ctx, root, prefix, agent, manifest)
-	if err == nil && carryWindow != nil {
-		backup := req.Destination + ".replaced-<UTC timestamp>"
-		if published, readErr := userReadInstallationManifest(req.Destination); readErr == nil && published.Replaced != "" {
-			backup = published.Replaced
-		}
-		carryWindow.report(backup, os.Stderr)
+	if err == nil {
+		userReportCarryWindow(carryWindow, req.Destination, os.Stderr)
 	}
 	if err == nil {
 		userShellDetail(ctx, 5, 5, "Registering the published installation")

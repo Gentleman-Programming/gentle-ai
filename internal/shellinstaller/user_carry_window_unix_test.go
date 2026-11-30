@@ -115,3 +115,41 @@ func TestUserCarryWindowWithoutRecordedAgentReportsNothing(t *testing.T) {
 		t.Fatalf("nothing was carried, yet the report says:\n%s", warn.String())
 	}
 }
+
+// An unreadable backup directory is reported as unchecked, not silently
+// skipped, and its carried entries are not claimed as removed.
+func TestUserCarryWindowReportsUnreadableBackupSubtree(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads directories without read permission")
+	}
+	window, retired := carryWindowFixture(t)
+	stateCarryWrite(t, filepath.Join(retired, "agent", "created-later"), "x", 0600)
+	backup := retired + ".replaced-20260101T000000Z"
+	if err := os.Rename(retired, backup); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(backup, "agent")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
+	var warn bytes.Buffer
+	window.report(backup, &warn)
+	if !strings.Contains(warn.String(), "Could not check agent") {
+		t.Fatalf("unreadable subtree not reported:\n%s", warn.String())
+	}
+	if strings.Contains(warn.String(), "Removed after the carry: agent/auth.json") {
+		t.Fatalf("unchecked entry claimed as removed:\n%s", warn.String())
+	}
+}
+
+// Without the replaced path from the published manifest the comparison is not
+// run against a placeholder backup; one warning says it could not be checked.
+func TestUserCarryWindowWithoutPublishedBackupWarnsOnce(t *testing.T) {
+	window, retired := carryWindowFixture(t)
+	var warn bytes.Buffer
+	userReportCarryWindow(window, retired, &warn)
+	if strings.Contains(warn.String(), "Removed after the carry") || !strings.Contains(warn.String(), "Could not check the carried state") {
+		t.Fatalf("want one comparison-failure warning:\n%s", warn.String())
+	}
+}
