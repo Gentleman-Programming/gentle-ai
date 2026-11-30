@@ -113,7 +113,7 @@ def kernel():
     # The physical leaf budget mirrors the shared transient unit budget (#5815,
     # internal/shellinstaller/user_install.go userUnitTasksMax); the exact leaf
     # check refuses the stale 64-task budget.
-    expected = {'memory.max': '3221225472', 'memory.swap.max': '0', 'cpu.max': '100000 100000', 'pids.max': '512'}
+    expected = {'memory.max': '8589934592', 'memory.swap.max': '0', 'cpu.max': '400000 100000', 'pids.max': '512'}
     for name, value in expected.items():
         require((group / name).read_text().strip() == value, 'physical cgroup limit differs')
     require(' - cgroup2 ' in pathlib.Path('/proc/self/mountinfo').read_text(), 'cgroup2 mount missing')
