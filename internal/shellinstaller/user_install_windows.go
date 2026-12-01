@@ -408,6 +408,8 @@ func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindo
 	if entry.Type()&os.ModeSymlink == 0 || (mode != userWindowsInventoryLaunch && mode != userWindowsInventoryCarried) {
 		return false
 	}
+	// Windows names are case-insensitive: homeGO is the homego cache.
+	path, root = strings.ToLower(path), strings.ToLower(root)
 	for cache := range userCarrySkipped {
 		cachePath := filepath.Join(root, filepath.FromSlash(cache))
 		if path == cachePath || strings.HasPrefix(path, cachePath+string(filepath.Separator)) {
