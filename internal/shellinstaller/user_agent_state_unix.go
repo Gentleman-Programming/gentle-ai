@@ -111,6 +111,11 @@ func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCar
 				if failed != nil && !(rel == name && errors.Is(err, fs.ErrNotExist)) {
 					failed(filepath.ToSlash(rel), err)
 				}
+				// A directory read can fail after returning some entries; do not
+				// visit them below a path that was just reported as failed.
+				if entry != nil && entry.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			if w.excluded[filepath.ToSlash(rel)] {
@@ -119,13 +124,18 @@ func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCar
 				}
 				return nil
 			}
-			if info, infoErr := entry.Info(); infoErr == nil {
-				stamp := userCarryStamp{mode: info.Mode().Type()}
-				if !info.IsDir() { // A directory's own size and mtime follow its entries.
-					stamp.size, stamp.mtime = info.Size(), info.ModTime()
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				if failed != nil {
+					failed(filepath.ToSlash(rel), infoErr)
 				}
-				visit(filepath.ToSlash(rel), stamp)
+				return nil
 			}
+			stamp := userCarryStamp{mode: info.Mode().Type()}
+			if !info.IsDir() { // A directory's own size and mtime follow its entries.
+				stamp.size, stamp.mtime = info.Size(), info.ModTime()
+			}
+			visit(filepath.ToSlash(rel), stamp)
 			return nil
 		})
 	}

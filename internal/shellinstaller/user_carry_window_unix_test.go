@@ -187,3 +187,25 @@ func TestUserCarryWindowMissingBackupWarnsOnce(t *testing.T) {
 		t.Fatalf("want one comparison-failure warning:\n%s", warn.String())
 	}
 }
+
+// Entries whose metadata cannot be read while the baseline is taken (a
+// listable but unsearchable directory) are reported, not silently dropped.
+func TestUserCarryWindowReportsUnreadableBaselineMetadata(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads metadata without search permission")
+	}
+	retired, stage := stateCarryRoots(t)
+	stateCarryWrite(t, filepath.Join(retired, "agent", "sessions", "one.jsonl"), "x", 0600)
+	unsearchable := filepath.Join(retired, "agent", "sessions")
+	if err := os.Chmod(unsearchable, 0400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(unsearchable, 0700) })
+	var warn bytes.Buffer
+	if _, err := userCarryOperatorState(context.Background(), retired, nil, false, stage, filepath.Join(stage, "agent"), &warn); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warn.String(), "agent/sessions/one.jsonl") {
+		t.Fatalf("unreadable baseline metadata not reported:\n%s", warn.String())
+	}
+}
