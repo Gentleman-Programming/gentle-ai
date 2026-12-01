@@ -408,8 +408,10 @@ func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindo
 	if entry.Type()&os.ModeSymlink == 0 || (mode != userWindowsInventoryLaunch && mode != userWindowsInventoryCarried) {
 		return false
 	}
-	// Windows names are case-insensitive: homeGO is the homego cache.
-	path, root = strings.ToLower(path), strings.ToLower(root)
+	// Windows names are case-insensitive: homeGO is the homego cache. Only
+	// ASCII letters fold, as the roots are ASCII; Unicode folding would turn
+	// a directory such as confİg into config.
+	path, root = userWindowsASCIILower(path), userWindowsASCIILower(root)
 	for cache := range userCarrySkipped {
 		cachePath := filepath.Join(root, filepath.FromSlash(cache))
 		if path == cachePath || strings.HasPrefix(path, cachePath+string(filepath.Separator)) {
@@ -422,6 +424,15 @@ func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindo
 		}
 	}
 	return false
+}
+
+func userWindowsASCIILower(text string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, text)
 }
 
 func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
