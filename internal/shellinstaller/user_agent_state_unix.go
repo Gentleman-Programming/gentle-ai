@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -86,7 +87,13 @@ func userCarryOperatorState(ctx context.Context, destination string, existing *u
 	for path := range userCarrySkipped {
 		window.excluded[path] = true
 	}
-	window.walk(destination, func(rel string, stamp userCarryStamp) { window.stamps[rel] = stamp }, nil)
+	window.walk(destination, func(rel string, stamp userCarryStamp) { window.stamps[rel] = stamp }, func(rel string, err error) {
+		// Without a baseline below rel, a later change there cannot be told
+		// apart: say so now and leave rel out of the comparison.
+		window.excluded[rel] = true
+		delete(window.stamps, rel)
+		fmt.Fprintf(warn, "Could not record %s before publication (%v); changes below it after the carry will not be reported\n", rel, err)
+	})
 	return window, nil
 }
 
@@ -130,6 +137,12 @@ func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCar
 // lives.
 func (w *userCarryWindow) report(backup string, warn io.Writer) {
 	if w == nil {
+		return
+	}
+	// A carried root missing from an existing backup is a removal; a missing
+	// backup is not, it only means nothing can be compared.
+	if info, err := os.Stat(backup); err != nil || !info.IsDir() {
+		fmt.Fprintf(warn, "Could not check the carried state for changes after the carry: the replaced installation %s is unavailable (%v)\n", backup, err)
 		return
 	}
 	seen := map[string]bool{}

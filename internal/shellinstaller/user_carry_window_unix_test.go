@@ -153,3 +153,37 @@ func TestUserCarryWindowWithoutPublishedBackupWarnsOnce(t *testing.T) {
 		t.Fatalf("want one comparison-failure warning:\n%s", warn.String())
 	}
 }
+
+// A carried path that cannot be read while the baseline is taken is reported,
+// so a later change below it is not silently missed.
+func TestUserCarryWindowReportsUnreadableBaselinePath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads directories without read permission")
+	}
+	retired, stage := stateCarryRoots(t)
+	stateCarryWrite(t, filepath.Join(retired, "agent", "sessions", "one.jsonl"), "x", 0600)
+	locked := filepath.Join(retired, "agent", "sessions")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
+	var warn bytes.Buffer
+	// A reused SDK: the agent was copied earlier, so only the baseline reads it.
+	if _, err := userCarryOperatorState(context.Background(), retired, nil, false, stage, filepath.Join(stage, "agent"), &warn); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warn.String(), "agent/sessions") {
+		t.Fatalf("unreadable baseline path not reported:\n%s", warn.String())
+	}
+}
+
+// A backup that no longer exists is one comparison failure, not a removal of
+// every carried entry.
+func TestUserCarryWindowMissingBackupWarnsOnce(t *testing.T) {
+	window, retired := carryWindowFixture(t)
+	var warn bytes.Buffer
+	window.report(retired+".replaced-gone", &warn)
+	if strings.Contains(warn.String(), "Removed after the carry") || !strings.Contains(warn.String(), "Could not check the carried state") {
+		t.Fatalf("want one comparison-failure warning:\n%s", warn.String())
+	}
+}
