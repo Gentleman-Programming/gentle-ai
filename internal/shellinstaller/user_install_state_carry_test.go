@@ -50,7 +50,7 @@ func stateCarryWrite(t *testing.T, path, data string, mode os.FileMode) {
 func TestUserCarryInstallStateKeepsHomeFileAndMode(t *testing.T) {
 	retired, stage := stateCarryRoots(t)
 	stateCarryWrite(t, filepath.Join(retired, "home/.claude/.credentials.json"), `{"token":"secret"}`, 0600)
-	if err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(stage, "home/.claude/.credentials.json")
@@ -73,7 +73,7 @@ func TestUserCarryInstallStateKeepsHomeSymlink(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	var warn bytes.Buffer
-	if err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
 		t.Fatal(err)
 	}
 	if link, err := os.Readlink(filepath.Join(stage, "home/.engram")); err != nil || link != target {
@@ -84,7 +84,7 @@ func TestUserCarryInstallStateKeepsHomeSymlink(t *testing.T) {
 func TestUserCarryInstallStateKeepsConfigProfiles(t *testing.T) {
 	retired, stage := stateCarryRoots(t)
 	stateCarryWrite(t, filepath.Join(retired, "config/profiles.json"), `{"active":"work"}`, 0600)
-	if err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(stage, "config/profiles.json")); err != nil || string(data) != `{"active":"work"}` {
@@ -95,7 +95,7 @@ func TestUserCarryInstallStateKeepsConfigProfiles(t *testing.T) {
 func TestUserCarryInstallStateKeepsStateFile(t *testing.T) {
 	retired, stage := stateCarryRoots(t)
 	stateCarryWrite(t, filepath.Join(retired, "state/moshi/hook.json"), `{"hook":1}`, 0600)
-	if err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(stage, "state/moshi/hook.json")); err != nil || string(data) != `{"hook":1}` {
@@ -108,7 +108,7 @@ func TestUserCarryInstallStateSkipsRebuildableCaches(t *testing.T) {
 	stateCarryWrite(t, filepath.Join(retired, "home/go/pkg/mod/m.txt"), "cache", 0600)
 	stateCarryWrite(t, filepath.Join(retired, "state/go-build/ab/x"), "cache", 0600)
 	stateCarryWrite(t, filepath.Join(retired, "home/gopher.txt"), "user", 0600)
-	if err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, io.Discard, retired); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"home/go", "state/go-build"} {
@@ -132,7 +132,7 @@ func TestUserCarryInstallStateFreshCopyWinsCollisions(t *testing.T) {
 			backup := retired + ".replaced-<UTC>"
 			stateCarryWrite(t, filepath.Join(retired, "config/profiles.json"), "profiles", 0600)
 			var warn bytes.Buffer
-			if err := userCarryInstallState(context.Background(), retired, stage, &warn, backup); err != nil {
+			if _, err := userCarryInstallState(context.Background(), retired, stage, &warn, backup); err != nil {
 				t.Fatalf("collision aborted the carry: %v", err)
 			}
 			if data, _ := os.ReadFile(filepath.Join(stage, filepath.FromSlash(name))); string(data) != "fresh" {
@@ -153,7 +153,7 @@ func TestUserCarryInstallStateSkipsNonRegularEntry(t *testing.T) {
 	stateCarryMakeNonRegular(t, filepath.Join(retired, "home/odd"))
 	stateCarryWrite(t, filepath.Join(retired, "home/kept.txt"), "kept", 0600)
 	var warn bytes.Buffer
-	if err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
 		t.Fatalf("non-regular entry aborted the carry: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(stage, "home/odd")); !os.IsNotExist(err) {

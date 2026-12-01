@@ -17,7 +17,7 @@ func TestUserCarryInstallStateCarriesWindowsSymlink(t *testing.T) {
 	target := t.TempDir()
 	userWindowsSymlinkOrSkip(t, target, filepath.Join(retired, "home", ".engram"))
 	var warn bytes.Buffer
-	if err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
+	if _, err := userCarryInstallState(context.Background(), retired, stage, &warn, retired); err != nil {
 		t.Fatal(err)
 	}
 	if link, err := os.Readlink(filepath.Join(stage, "home", ".engram")); err != nil || link != target {

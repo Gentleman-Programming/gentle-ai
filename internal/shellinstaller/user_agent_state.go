@@ -82,9 +82,13 @@ type userCarryPolicy struct {
 	skip   map[string]bool
 	warn   io.Writer
 	backup string
+	// skipped records every path the carry left behind, so a later check does
+	// not report it a second time.
+	skipped map[string]bool
 }
 
 func (p *userCarryPolicy) left(path, reason string) {
+	p.skipped[path] = true
 	fmt.Fprintf(p.warn, "Carry left %s behind (%s); the retired copy remains in %s\n", path, reason, p.backup)
 }
 
@@ -278,23 +282,24 @@ var userCarrySkipped = map[string]bool{"home/go": true, "state/go-build": true}
 
 // userCarryInstallState carries the operator's home, config and state from a
 // retired installation root into the stage root. The fresh stage copy always
-// wins a collision; every left-behind path is reported on warn, naming backup.
-func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer, backup string) error {
+// wins a collision; every left-behind path is reported on warn, naming backup,
+// and returned relative to the installation root.
+func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer, backup string) (map[string]bool, error) {
 	if ctx == nil || ctx.Err() != nil {
-		return privateError("canceled", context.Canceled)
+		return nil, privateError("canceled", context.Canceled)
 	}
-	policy := &userCarryPolicy{skip: userCarrySkipped, warn: warn, backup: backup}
+	policy := &userCarryPolicy{skip: userCarrySkipped, warn: warn, backup: backup, skipped: map[string]bool{}}
 	for _, name := range userCarriedTreeRoots {
 		source, target := filepath.Join(from, name), filepath.Join(to, name)
 		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err := userCarryCustody(source, target); err != nil {
-			return err
+			return nil, err
 		}
 		if err := userCarryTreeFiltered(source, target, name, policy); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return policy.skipped, nil
 }
