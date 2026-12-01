@@ -282,15 +282,9 @@ var userCarrySkipped = map[string]bool{"home/go": true, "state/go-build": true}
 
 // userCarryInstallState carries the operator's home, config and state from a
 // retired installation root into the stage root. The fresh stage copy always
-// wins a collision; every left-behind path is reported on warn, naming backup.
-func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer, backup string) error {
-	_, err := userCarryInstallStateLeft(ctx, from, to, warn, backup)
-	return err
-}
-
-// userCarryInstallStateLeft is userCarryInstallState that also returns the
-// paths (relative to the installation root) the carry left behind.
-func userCarryInstallStateLeft(ctx context.Context, from, to string, warn io.Writer, backup string) (map[string]bool, error) {
+// wins a collision; every left-behind path is reported on warn, naming backup,
+// and returned relative to the installation root.
+func userCarryInstallState(ctx context.Context, from, to string, warn io.Writer, backup string) (map[string]bool, error) {
 	if ctx == nil || ctx.Err() != nil {
 		return nil, privateError("canceled", context.Canceled)
 	}

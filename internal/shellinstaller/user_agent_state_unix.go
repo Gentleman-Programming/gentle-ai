@@ -76,7 +76,7 @@ func userCarryOperatorState(ctx context.Context, destination string, existing *u
 		window.roots = append([]string{rel}, window.roots...)
 		window.excluded[rel+"/bin"] = true // Installer-owned, never carried.
 	}
-	left, err := userCarryInstallStateLeft(ctx, destination, root, warn, destination+".replaced-<UTC timestamp>")
+	left, err := userCarryInstallState(ctx, destination, root, warn, destination+".replaced-<UTC timestamp>")
 	if err != nil {
 		return nil, fmt.Errorf("operator home/config/state carry: %w", err)
 	}

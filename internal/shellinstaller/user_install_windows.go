@@ -1004,7 +1004,7 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		// The isolated home, config and state hold the operator's logins,
 		// model profiles and hook state; every replacement keeps them.
 		fmt.Fprintln(os.Stderr, "Windows install phase: carry-home-config-state")
-		if err := userCarryInstallState(ctx, backup, stage, os.Stderr, backup); err != nil {
+		if _, err := userCarryInstallState(ctx, backup, stage, os.Stderr, backup); err != nil {
 			return result, fmt.Errorf("operator home/config/state carry: %w", err)
 		}
 	}
