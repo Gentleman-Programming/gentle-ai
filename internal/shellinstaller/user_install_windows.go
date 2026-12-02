@@ -73,23 +73,31 @@ func userWindowsWorkerCheck() error {
 	if err := UserKernelCheck(); err != nil {
 		return err
 	}
-	return userWindowsJobOwned()
+	_, err := userWindowsJobOwned()
+	return err
 }
 
-// The current process runs in the exact job the owned supervisor created.
-func userWindowsJobOwned() error {
+// The current process runs in the exact job the owned supervisor created
+// for the budget its GENTLE_SHELL_UNIT_LIMITS entry names (absent: the
+// defaults). It returns that budget.
+func userWindowsJobOwned() (UserUnitLimits, error) {
+	budget, err := userUnitLimitsFromEnv(os.Environ())
+	if err != nil {
+		return UserUnitLimits{}, err
+	}
+	want, wantCPU := userWindowsLimits(budget)
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
-		return err
+		return UserUnitLimits{}, err
 	}
 	var cpu userWindowsCPU
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
-		return err
+		return UserUnitLimits{}, err
 	}
-	if limits.BasicLimitInformation.LimitFlags != userWindowsJobFlags || limits.BasicLimitInformation.ActiveProcessLimit != 64 || limits.JobMemoryLimit != 3221225472 || cpu != (userWindowsCPU{Flags: 5, Rate: uint32(10000 / runtime.NumCPU())}) {
-		return errors.New("physical Windows worker Job Object limits differ")
+	if limits.BasicLimitInformation.LimitFlags != want.BasicLimitInformation.LimitFlags || limits.BasicLimitInformation.ActiveProcessLimit != want.BasicLimitInformation.ActiveProcessLimit || limits.JobMemoryLimit != want.JobMemoryLimit || cpu != wantCPU {
+		return UserUnitLimits{}, errors.New("physical Windows worker Job Object limits differ")
 	}
-	return nil
+	return budget, nil
 }
 
 func InspectUserInstall(req UserInstallRequest) (string, error) {

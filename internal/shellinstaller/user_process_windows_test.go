@@ -18,24 +18,104 @@ import (
 )
 
 func TestUserWindowsJobPhysicalLimits(t *testing.T) {
-	job, err := userWindowsJob()
+	for name, tc := range map[string]struct {
+		budget    UserUnitLimits
+		processes uint32
+		memory    uintptr
+		cpus      uint64
+	}{
+		"defaults":   {DefaultUserUnitLimits(), 512, 8 << 30, 4},
+		"configured": {UserUnitLimits{MemoryMaxBytes: 2 << 30, CPUs: 2, TasksMax: 128}, 128, 2 << 30, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			job, err := userWindowsJob(tc.budget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = windows.CloseHandle(job) })
+			var memory windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+			if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory)), nil); err != nil {
+				t.Fatal(err)
+			}
+			if memory.BasicLimitInformation.LimitFlags != userWindowsJobFlags || memory.BasicLimitInformation.ActiveProcessLimit != tc.processes || memory.JobMemoryLimit != tc.memory {
+				t.Fatalf("physical job limits differ: %#v", memory)
+			}
+			var cpu userWindowsCPU
+			if err := windows.QueryInformationJobObject(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
+				t.Fatal(err)
+			}
+			if cpu.Flags != 5 || cpu.Rate != uint32(min(10000, tc.cpus*10000/uint64(runtime.NumCPU()))) {
+				t.Fatalf("physical CPU hard cap differs: %#v", cpu)
+			}
+		})
+	}
+}
+
+// The rate is the configured CPUs' share of the machine, in 1/100 percent,
+// clamped to the whole machine.
+func TestUserWindowsCPURate(t *testing.T) {
+	for _, tc := range []struct {
+		cpus uint64
+		host int
+		want uint32
+	}{{1, 1, 10000}, {1, 4, 2500}, {4, 4, 10000}, {4, 16, 2500}, {4, 32, 1250}, {8, 4, 10000}, {4, 3, 10000}, {1, 3, 3333}, {1024, 2, 10000}} {
+		if got := userWindowsCPURate(tc.cpus, tc.host); got != tc.want {
+			t.Errorf("userWindowsCPURate(%d, %d) = %d, want %d", tc.cpus, tc.host, got, tc.want)
+		}
+	}
+}
+
+// Owned-job fixture worker: records whether it sees itself inside the exact
+// job its own GENTLE_SHELL_UNIT_LIMITS entry names, and how many members its
+// job lists (the list buffer must hold the configured process limit).
+func TestUserWindowsOwnedFixture(t *testing.T) {
+	marker := os.Getenv("GENTLE_WINDOWS_OWNED_MARKER")
+	if marker == "" {
+		return
+	}
+	result := "owned"
+	if _, err := userWindowsJobOwned(); err != nil {
+		result = err.Error()
+	}
+	_ = os.WriteFile(marker, []byte(result), 0600)
+	os.Exit(0)
+}
+
+func TestUserWindowsJobOwnedUsesConfiguredBudget(t *testing.T) {
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = windows.CloseHandle(job) })
-	var memory windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory)), nil); err != nil {
-		t.Fatal(err)
-	}
-	if memory.BasicLimitInformation.LimitFlags != userWindowsJobFlags || memory.BasicLimitInformation.ActiveProcessLimit != 64 || memory.JobMemoryLimit != 3221225472 {
-		t.Fatalf("physical job limits differ: %#v", memory)
-	}
-	var cpu userWindowsCPU
-	if err := windows.QueryInformationJobObject(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
-		t.Fatal(err)
-	}
-	if cpu.Flags != 5 || cpu.Rate != uint32(10000/runtime.NumCPU()) {
-		t.Fatalf("physical CPU hard cap differs: %#v", cpu)
+	configured := UserUnitLimits{MemoryMaxBytes: 2 << 30, CPUs: 2, TasksMax: 128}
+	for _, tc := range []struct {
+		name   string
+		job    UserUnitLimits
+		env    []string
+		result string
+	}{
+		{"configured job and entry", configured, []string{configured.environment()}, "owned"},
+		{"default job without entry", DefaultUserUnitLimits(), nil, "owned"},
+		{"configured job without entry", configured, nil, "physical Windows worker Job Object limits differ"},
+		{"default job with configured entry", DefaultUserUnitLimits(), []string{configured.environment()}, "physical Windows worker Job Object limits differ"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "owned.txt")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, self, "-test.run=^TestUserWindowsOwnedFixture$")
+			command.Env = append([]string{"GENTLE_WINDOWS_OWNED_MARKER=" + marker, "SystemRoot=" + os.Getenv("SystemRoot")}, tc.env...)
+			release, err := userWindowsStart(command, tc.job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitErr := command.Wait()
+			if err := release(); err != nil {
+				t.Error(err)
+			}
+			if got, err := os.ReadFile(marker); err != nil || string(got) != tc.result {
+				t.Fatalf("owned check = %q (%v, %v), want %q", got, err, waitErr, tc.result)
+			}
+		})
 	}
 }
 
@@ -74,7 +154,7 @@ func TestUserWindowsProcessStartsAfterBindingAndPreservesCWD(t *testing.T) {
 	command, marker := userWindowsProcessFixture(t)
 	var output bytes.Buffer
 	command.Stdout = &output
-	release, err := userWindowsStart(command)
+	release, err := userWindowsStart(command, DefaultUserUnitLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +236,7 @@ func TestUserWindowsCancellationIsCooperative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := userWindowsStart(command)
+	release, err := userWindowsStart(command, DefaultUserUnitLimits())
 	if err != nil {
 		t.Fatal(errors.Join(err, closeChannel()))
 	}
@@ -186,22 +266,32 @@ func TestUserWindowsCancelWatchRefusesForeignChannels(t *testing.T) {
 }
 
 func TestUserWindowsJobQuiesceStopsOwnedDescendants(t *testing.T) {
-	if userWindowsJobOwned() == nil {
+	if _, err := userWindowsJobOwned(); err == nil {
 		t.Skip("already inside an owned-profile Windows job (e.g. a live Gentle Shell session): running the quiesce fixture here would terminate the session's own process tree")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	command, marker := userWindowsCancelFixture(t, ctx, "quiesce")
-	release, err := userWindowsStart(command)
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitErr := command.Wait()
-	if err := release(); err != nil {
-		t.Error(err)
-	}
-	if got, err := os.ReadFile(marker); err != nil || string(got) != "quiesced" {
-		t.Fatalf("owned descendants not quiesced: %q %v %v", got, err, waitErr)
+	// The configured budget lists its members with a buffer sized for its
+	// own process limit, not the historical 64.
+	configured := UserUnitLimits{MemoryMaxBytes: 2 << 30, CPUs: 1, TasksMax: 1024}
+	for name, budget := range map[string]UserUnitLimits{"defaults": DefaultUserUnitLimits(), "configured": configured} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			command, marker := userWindowsCancelFixture(t, ctx, "quiesce")
+			if budget != DefaultUserUnitLimits() {
+				command.Env = append(command.Env, budget.environment())
+			}
+			release, err := userWindowsStart(command, budget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitErr := command.Wait()
+			if err := release(); err != nil {
+				t.Error(err)
+			}
+			if got, err := os.ReadFile(marker); err != nil || string(got) != "quiesced" {
+				t.Fatalf("owned descendants not quiesced: %q %v %v", got, err, waitErr)
+			}
+		})
 	}
 	if err := userWindowsJobQuiesce(time.Second); err == nil {
 		t.Fatal("quiescence claimed outside an owned worker job")
@@ -214,7 +304,7 @@ func TestUserWindowsProcessCannotRunBeforeJobBinding(t *testing.T) {
 	assignUserWindowsProcessToJob = func(windows.Handle, windows.Handle) error { return failure }
 	t.Cleanup(func() { assignUserWindowsProcessToJob = previous })
 	command, marker := userWindowsProcessFixture(t)
-	release, err := userWindowsStart(command)
+	release, err := userWindowsStart(command, DefaultUserUnitLimits())
 	if release != nil || !errors.Is(err, failure) {
 		t.Fatalf("binding failure = (%v, %v)", release != nil, err)
 	}
