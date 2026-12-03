@@ -38,6 +38,11 @@ func TestUserWindowsCacheOverlaps(t *testing.T) {
 		// and on the drive letter alike, or the cache recreates the destination
 		// whenever the operator's casing differs from the resolved cache path.
 		{name: "destination differs only by casing", destination: `C:\Users\fixture\AppData\Local\GENTLE-SHELL`, want: true},
+		// A destination on another volume cannot contain or be contained by the
+		// cache: filepath.Rel fails across volumes, which must not disable the
+		// cache for every destination on that volume.
+		{name: "destination on another volume", destination: `D:\gentle-shell`, want: false},
+		{name: "destination on another volume with the same relative path", destination: `D:\Users\fixture\AppData\Local\gentle-shell`, want: false},
 		{name: "destination differs only in drive-letter casing", destination: `c:\Users\fixture\AppData\local\gentle-shell`, want: true},
 	}
 	for _, testCase := range cases {

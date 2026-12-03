@@ -154,11 +154,25 @@ func userWindowsCacheOverlaps(destination, cache string) bool {
 // userWindowsPathWithin reports whether child is parent or lives below it. An
 // unrepresentable relationship is reported as containment: an uncertain cache
 // path is refused rather than allowed to touch the destination.
+//
+// Paths on different volumes are the one exception: filepath.Rel fails for
+// them, but they provably cannot contain each other, and treating that failure
+// as containment would disable the cache for every destination off the cache's
+// drive. Volume names are compared case-insensitively (C: and c: are the same
+// drive). A UNC path's volume is its \\server\share prefix, so two different
+// shares count as different volumes, while a drive-letter path and a UNC path
+// differ as well; \\?\ forms keep their prefix in the volume name and so
+// only compare equal to the same spelling. Any other Rel error still fails
+// closed.
 func userWindowsPathWithin(parent, child string) bool {
 	if parent == "" || child == "" {
 		return false
 	}
-	relative, err := filepath.Rel(filepath.Clean(parent), filepath.Clean(child))
+	parent, child = filepath.Clean(parent), filepath.Clean(child)
+	if !strings.EqualFold(filepath.VolumeName(parent), filepath.VolumeName(child)) {
+		return false
+	}
+	relative, err := filepath.Rel(parent, child)
 	if err != nil {
 		return true
 	}
