@@ -9,9 +9,9 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/gentleman-programming/gentle-ai/v4/internal/agents/capabilitymanifest"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/catalog"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/capabilitymanifest"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/catalog"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
 func TestRoutingIncludesApplicableTestFirstPolicy(t *testing.T) {
@@ -170,12 +170,17 @@ func TestRenderRoutingSucceedsForEverySupportedAgent(t *testing.T) {
 			}
 
 			// The rendered thresholds must come from the canonical manifest, not
-			// from prose invented by the renderer.
+			// from prose invented by the renderer. Pi names its measured lookup
+			// gate instead (TestRenderRoutingNamesPiMeasuredExplorationGate).
+			lookups := fmt.Sprintf("more than approximately %d sequential lookups", routing.DelegatedDirect.ApproxSequentialLookupLimit)
+			if agent.ID == model.AgentPi {
+				lookups = "more than 3 lookups (the runtime's exploration notice fires past 3 lookups or 40,000 output bytes)"
+			}
 			for _, want := range []string{
 				fmt.Sprintf("one parallel batch (%d maximum)", routing.DirectInline.MaxEvidenceBatches),
 				fmt.Sprintf("at most %d calls", routing.DirectInline.MaxEvidenceCalls),
 				fmt.Sprintf("approximately %dk tokens", routing.DirectInline.ApproxEvidenceTokens/1000),
-				fmt.Sprintf("more than approximately %d sequential lookups", routing.DelegatedDirect.ApproxSequentialLookupLimit),
+				lookups,
 				fmt.Sprintf("at most approximately %dk tokens", routing.DelegatedDirect.ApproxHandoffTokens/1000),
 				fmt.Sprintf("one parent spot check (%d maximum)", routing.DelegatedDirect.MaxParentSpotChecks),
 				fmt.Sprintf("approximately %dk parent-context tokens", routing.DelegatedDirect.ApproxParentContextTokens/1000),
@@ -435,7 +440,8 @@ func TestRenderRoutingClosesEachTaskWithAWorkUnitCommitAndReviewsIt(t *testing.T
 			"forecast authored changed lines (additions plus deletions, generated files excluded) from the task list",
 			"keep a running count from work-unit commits",
 			"`ask-on-risk` (default), `auto-chain`, `single-pr`, or `exception-ok`",
-			"apply the chosen strategy before the next commit",
+			// harness-continuity S7: the menu belongs to publishing.
+			"apply the chosen strategy only when the user asks to publish (push or PR), never before a local work-unit commit",
 			"`ask-on-risk` asks once for the chain strategy, `stacked-to-main` or `feature-branch-chain`",
 			"`auto-chain` asks only for a missing chain strategy and slices automatically",
 			"record slice boundaries, which commits each pull request holds, in the feature document",
@@ -462,7 +468,7 @@ func TestRenderRoutingClosesEachTaskWithAWorkUnitCommitAndReviewsIt(t *testing.T
 		}},
 		{"a non-due assessment records its reason and continues", []string{
 			"When `review_due` is false, record `review_due_reason` and continue: `passive` needs no review and the boundary advances",
-			"`under_budget` stays pending in the slice until a later commit reaches the budget",
+			"`under_budget` (medium risk, not a size cap) is not auto-reviewed and stays pending until a high-risk commit or the user asks",
 			"`already_reviewed` means this exact range is already covered by terminal authority",
 		}},
 		// A task boundary must preserve the provider's due decision and must not
@@ -474,9 +480,9 @@ func TestRenderRoutingClosesEachTaskWithAWorkUnitCommitAndReviewsIt(t *testing.T
 		// so the assessment outcome is recorded per commit.
 		{"boundaries advance and outcomes are recorded per commit", []string{
 			"The first boundary is the branch point, and every reviewed boundary becomes the next base",
-			"Record per commit the assessed tier and outcome: granted, declined, passive, under budget, already reviewed, or unavailable",
+			"Record per commit the assessed tier and outcome: granted, declined, passive, medium, already reviewed, or unavailable",
 			"An unavailable or failed assessment never lowers the tier: report the missing assessment proof; never infer `review_due` or construct a preflight transition",
-			"Never infer low risk from a failed assessment",
+			"Keep existing risk, consent, and authority unchanged",
 		}},
 	}
 	// Runtimes without receipt-driven development verify each work unit by
@@ -746,7 +752,7 @@ func TestRenderRoutingOpensWithTheODDProtocol(t *testing.T) {
 				"4. **Classify.**",
 				"5. **Track before the first write.**",
 				"6. **Implement task by task.**",
-				"7. **Close.**",
+				"7. **Close.** Close only when no runnable authorized step remains. Then report the verified outcome, every failed, skipped, or pending check, and the next step.",
 				"**Direct inline:**",
 			}
 			previous := -1
@@ -1009,8 +1015,26 @@ func TestRenderRoutingDelegatesForReason(t *testing.T) {
 		}},
 		{"S4 no self-pause", []string{
 			"Hedged wording is not a stop",
-			"A tracked task ends pending only with the user's explicit stop or one **Needs your decision** result naming the open blockers or missing proof",
-		}, nil},
+			// harness-continuity S3: an authorized outcome continues; a pending
+			// child is a wait event that resumes on completion, never a synthetic
+			// human decision, and waiting on launched work never licenses
+			// abandonment or a fake final delivery.
+			"A pending child is a wait: completion resumes the turn without asking.",
+			"A tracked task ends the turn pending only for launched work still running",
+			// A decided denial or an exhausted limit is its own boundary;
+			// neither stops independent work.
+			"denial, missing consent, explicit stop, or exhausted limit",
+			"Continue independent authorized work",
+			"never abandon runnable work or present an unverified outcome as final",
+			// An explicit stop bounds the affected work even when untracked.
+			"Only a real human decision, explicit user stop, denial, missing consent, exhausted limit, or failure without a permitted route stops only affected work.",
+			// Missing proof does not stop required checks still within budget.
+			"not independent authorized work or required authorized checks in budget",
+			"Stop checks only at an exhausted or denied boundary or with no permitted route.",
+		}, []string{
+			"**Needs your decision**",
+			"never more verification",
+		}},
 		{"S5 explore only to decide or route", []string{
 			"Explore only for a map you need to decide or route, never to read files you will read anyway before writing inline",
 			"when the Writer trigger delegates a write, reading that prepares it",
@@ -1133,8 +1157,7 @@ func TestRenderRoutingGivesPiItsOwnODDSteps(t *testing.T) {
 	piClauses := []string{
 		"then create or rebuild the visible `todo` list from the reconciled feature tasks",
 		"Route each task through the orchestrator's Mechanisms",
-		"update the file, mirror, and visible `todo` projection after every task transition and material plan change",
-		"Never end with a tracked task pending unless you quote the user's explicit stop.",
+		"mirror the file and project the visible `todo` at each task transition",
 		"native review runs only under the user-owned RDD switch.",
 		"Phase reporting: the Gentle Shell prompt label is inferred automatically",
 		"Detail for steps 3–7: `orchestrator-delegation.md` and `orchestrator-memory.md`.",
@@ -1163,15 +1186,13 @@ func TestRenderRoutingGivesPiItsOwnODDSteps(t *testing.T) {
 // rule in Pi's own steps (piODDSteps), so the clause tests above hold every
 // runtime to the rule while Pi keeps Gentle Shell's phrasing.
 var piStepWording = map[string]string{
-	"1. **Authorize.** First establish whether the requested outcome explicitly authorizes a change.":                      "1. **Authorize.** Investigation, explanation, review, comparison, and proposal-only requests stay read-only",
-	"First establish whether the requested outcome explicitly authorizes a change.":                                        "Investigation, explanation, review, comparison, and proposal-only requests stay read-only",
-	"Investigation, explanation, review, audit, comparison, and solution-proposal or planning-only requests are read-only": "Investigation, explanation, review, comparison, and proposal-only requests stay read-only",
-	"must not write or edit files, delegate a writer, invoke apply, or create implementation artifacts":                    "no writer, apply, or implementation artifacts",
-	"If change intent is ambiguous or conditional, ask one clarification and remain read-only until answered.":             "Ambiguous or conditional change intent (unclear whether a change is authorized at all) gets one clarification; stop and wait.",
-	"Size the task by the Task Size section below":                                                                         "Size the task by the orchestrator's Task Size section",
-	"push, pull request creation, and merge remain the user's decisions under ordinary repository policy":                  "push, pull request creation, and merge remain the user's decisions.",
-	"Hedged wording is not a stop": "that result is a valid stop, hedged wording is not",
-	"A tracked task ends pending only with the user's explicit stop or one **Needs your decision** result naming the open blockers or missing proof":                           "Never end with a tracked task pending unless you quote the user's explicit stop. An applicable quick check runs once; an unavailable verifier or subagent is reported as unavailable, never retried or escalated into extra ceremony. Partial, blocked, unavailable, or exhausted proof becomes one **Needs your decision** result naming the open blockers or missing proof",
+	"1. **Authorize.** First establish whether the requested outcome explicitly authorizes a change.":                                                                          "1. **Authorize.** Investigation, explanation, review, comparison, and proposal-only requests stay read-only",
+	"First establish whether the requested outcome explicitly authorizes a change.":                                                                                            "Investigation, explanation, review, comparison, and proposal-only requests stay read-only",
+	"Investigation, explanation, review, audit, comparison, and solution-proposal or planning-only requests are read-only":                                                     "Investigation, explanation, review, comparison, and proposal-only requests stay read-only",
+	"must not write or edit files, delegate a writer, invoke apply, or create implementation artifacts":                                                                        "no writer, apply, or implementation artifacts",
+	"If change intent is ambiguous or conditional, ask one clarification and remain read-only until answered.":                                                                 "Ambiguous or conditional change intent (unclear whether a change is authorized at all) gets one clarification; stop and wait.",
+	"Size the task by the Task Size section below":                                                                                                                             "Size the task by the orchestrator's Task Size section",
+	"push, pull request creation, and merge remain the user's decisions under ordinary repository policy":                                                                      "push, pull request creation, and merge remain the user's decisions.",
 	"Explore only for a map you need to decide or route, never to read files you will read anyway before writing inline":                                                       "Do not delegate exploration of files you will read anyway to work inline; explore only for a map you need to decide or route.",
 	"Each test asserts every observable effect of the rule (output, exit code, persisted data), covers the cases the rule itself names, and goes through the public interface": "Each test asserts every observable effect of the rule it covers (exit code, exact stdout and stderr, and that rejected input leaves stored data and counters unchanged), covers the cases the rule itself names (its examples, boundaries, and errors), and checks through the public interface, never internal storage.",
 }
