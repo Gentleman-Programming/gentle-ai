@@ -789,37 +789,25 @@ func TestReviewCaptureResultCompletedStatusWithAlarmingEvidenceProseIsAdmitted(t
 	}
 }
 
-// TestReviewCaptureResultCompletedStatusWithReadFailureEvidenceIsRefusedByBackstop
-// is issue #4256's defense-in-depth backstop (finding
-// R4-false-completion-backstop-removed): a reviewer result whose typed
-// inspection.status is "completed" but whose evidence squarely names a
-// read/access failure in the narrow phrase family
-// evidenceReportsUnavailableInspection recognizes must still be refused as
-// incomplete through the real non-preflight capture path, since Status is
-// produced by a non-deterministic model and a reviewer can leave it at
-// "completed" -- the schema's own first example -- by mistake.
-func TestReviewCaptureResultCompletedStatusWithReadFailureEvidenceIsRefusedByBackstop(t *testing.T) {
+// TestReviewCaptureResultCompletedStatusWithReadFailureEvidenceIsAdmitted is
+// issue #4308: a reviewer result whose typed inspection.status is "completed"
+// is admitted even when its evidence prose mentions access/permission errors;
+// the typed field is the only admission-incomplete signal.
+func TestReviewCaptureResultCompletedStatusWithReadFailureEvidenceIsAdmitted(t *testing.T) {
 	reviewEnabledHome(t)
 	repo, started, _, record := newArtifactReview(t, false)
 	lens := record.State.SelectedLenses[0]
 	payload := admittedReviewerPayloadForTest(t, repo, record, lens, 0,
-		"inspection blocked: read "+"access "+"denied for the candidate diff")
+		"the revoked role now gets permission denied; base files could not be inspected under the review scope")
 	input := filepath.Join(t.TempDir(), "read-failure.json")
 	if err := os.WriteFile(input, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := RunReviewCaptureResult([]string{
+	if err := RunReviewCaptureResult([]string{
 		"--cwd", repo, "--lineage", started.LineageID, "--target", record.State.InitialSnapshot.Identity,
 		"--lens", lens, "--order", "0", "--input", input,
-	}, io.Discard)
-	if err == nil {
-		t.Fatal("completed status with read-failure evidence was admitted")
-	}
-	if !strings.Contains(err.Error(), "reviewer artifact admission incomplete") ||
-		!strings.Contains(err.Error(), "could not be "+"inspected") ||
-		!strings.Contains(err.Error(), "inspection.status: \"unavailable\"") ||
-		!strings.Contains(err.Error(), "gentle-ai review capture-result") {
-		t.Fatalf("read-failure backstop rejection = %v", err)
+	}, io.Discard); err != nil {
+		t.Fatalf("completed status with read-failure prose was refused: %v", err)
 	}
 }
 

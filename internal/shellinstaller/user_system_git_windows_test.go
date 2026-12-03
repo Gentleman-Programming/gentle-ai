@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,47 @@ func userWindowsEnvValue(env []string, name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// userWindowsWithPowerShellPath returns env with the stock Windows PowerShell
+// directory inserted just before the final (System32) PATH entry.
+func userWindowsWithPowerShellPath(env []string) []string {
+	system, _ := userWindowsEnvValue(env, "SystemRoot")
+	out := append([]string{}, env...)
+	for i, entry := range out {
+		if path, found := strings.CutPrefix(entry, "PATH="); found {
+			entries := strings.Split(path, string(os.PathListSeparator))
+			last := len(entries) - 1
+			entries = append(append(append([]string{}, entries[:last]...), filepath.Join(system, "System32", "WindowsPowerShell", "v1.0")), entries[last])
+			out[i] = "PATH=" + strings.Join(entries, string(os.PathListSeparator))
+		}
+	}
+	return out
+}
+
+// The launch PATH carries Windows PowerShell derived from SystemRoot; the
+// provision and bare worker environments are unchanged (issue 6369).
+func TestUserWindowsLaunchEnvironmentHasPowerShell(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(userWindowsSystemGitCandidateEnv, "")
+	userWindowsProgramFilesStub(t, "", errors.New("fixture known-folder failure"))
+	provision, err := userWindowsEnvironment(root)
+	if err != nil {
+		t.Skip(err)
+	}
+	env, err := userWindowsLaunchEnvironment(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system, _ := userWindowsEnvValue(env, "SystemRoot")
+	path, _ := userWindowsEnvValue(env, "PATH")
+	want := filepath.Join(system, "System32", "WindowsPowerShell", "v1.0")
+	if !slices.Contains(strings.Split(path, string(os.PathListSeparator)), want) {
+		t.Fatalf("launch PATH lacks %q: %q", want, path)
+	}
+	if base, _ := userWindowsEnvValue(provision, "PATH"); strings.Contains(base, want) {
+		t.Fatalf("provision PATH gained PowerShell: %q", base)
+	}
 }
 
 func TestUserWindowsSystemGitBinAcceptsValidatedCandidate(t *testing.T) {
@@ -191,7 +233,8 @@ func TestUserWindowsEnvironmentAddsOnlyValidatedGitAndProgramFiles(t *testing.T)
 		}
 	}
 	entries := strings.Split(basePath, string(os.PathListSeparator))
-	want := append(append(append([]string{}, entries[:len(entries)-1]...), filepath.Dir(gitExe)), entries[len(entries)-1])
+	system, _ := userWindowsEnvValue(env, "SystemRoot")
+	want := append(append(append([]string{}, entries[:len(entries)-1]...), filepath.Dir(gitExe), userWindowsPowerShellDir(system)), entries[len(entries)-1])
 	if path, _ := userWindowsEnvValue(env, "PATH"); path != strings.Join(want, string(os.PathListSeparator)) {
 		t.Fatalf("PATH = %q; want %q", path, strings.Join(want, string(os.PathListSeparator)))
 	}

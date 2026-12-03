@@ -1031,6 +1031,24 @@ func runReviewStatus(ctx context.Context, args []string, stdout io.Writer) error
 					return fmt.Errorf("load explicit review lineage: %w", loadErr)
 				}
 			}
+			if !intendedScope.Declared && requestedLineageOccupied && committedRange && untrackedDeclared &&
+				untrackedScope.value == "exclude" && len(intendedUntracked) == 0 {
+				// Issue #6285: a committed-only lineage that froze an empty untracked
+				// selection reviews a committed range, so later drift of the live
+				// untracked inventory cannot change its target. Replaying the frozen
+				// exclusion must not be refused for a stale inventory digest.
+				store, storeErr := reviewtransaction.CompactAuthoritativeStore(ctx, root, requestedLineage)
+				if storeErr != nil {
+					return fmt.Errorf("open explicit review lineage: %w", storeErr)
+				}
+				record, loadErr := store.LoadContext(ctx)
+				if loadErr == nil && record.State.InitialSnapshot.Kind == reviewtransaction.TargetBaseDiff &&
+					len(record.State.InitialSnapshot.IntendedUntracked) == 0 {
+					intendedScope = reviewIntendedUntrackedScope{Intended: []string{}, Declared: true}
+				} else if reviewtransaction.IsCompactAuthorityOperationalFailure(loadErr) {
+					return fmt.Errorf("load explicit review lineage: %w", loadErr)
+				}
+			}
 			if !intendedScope.Declared {
 				intendedScope, err = reviewIntendedUntrackedScopeForTarget(ctx, builder, untrackedScope, intendedUntracked, expectedUntrackedInventory)
 				if err != nil {

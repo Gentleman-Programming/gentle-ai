@@ -784,6 +784,13 @@ func reviewLensContextBlock(
 		}
 		payload, err := deps.inspect(ctx, inspector, "patch", index, "")
 		if err != nil {
+			// A patch that cannot be read within the Git output limit is over
+			// the lens context budget by definition (both bounds are the same
+			// constant), so it is a deterministic verdict about the candidate
+			// rather than a transient failure to refresh and retry (#3389).
+			if errors.Is(err, reviewtransaction.ErrGitOutputLimit) {
+				return nil, reviewLensContextRefusal("lens_context_budget_exceeded", reviewLensContextBudgetAction)
+			}
 			return nil, reviewLensContextInspectionFailure(ctx, err)
 		}
 		// An empty patch for a path that is neither mode-only nor deleted is
