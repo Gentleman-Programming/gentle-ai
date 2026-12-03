@@ -34,7 +34,7 @@ func (store CompactStore) ReserveOpenCodeLensDispatch(ctx context.Context, subje
 	if store.Dir != filepath.Join(common, lineage) {
 		return ErrOpenCodeLensDispatchStale
 	}
-	if err := ensureRARDirectoryChain(common, store.Dir, lineage, 4, false); err != nil {
+	if err := ensureRARDirectoryChain(common, store.Dir, lineage, 4, false, validateRARRepositoryParent); err != nil {
 		return err
 	}
 
