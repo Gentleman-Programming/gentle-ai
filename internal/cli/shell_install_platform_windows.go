@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/shellinstaller"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/shellinstaller"
 )
 
 const shellInstallHelp = `gentle-ai shell install --target C:\owned\shell --mode separate
@@ -20,6 +20,10 @@ const shellInstallHelp = `gentle-ai shell install --target C:\owned\shell --mode
 No flags: existing installer TUI. Owned commands live in TARGET\bin; personal PATH stays unchanged.
 Requires Windows 10 22H2 (build 19045) or Windows 11 x64, a normal unelevated account and a private local NTFS directory.
 Separate only. No Shared, update, force, recovery, Windows Server or ARM64 qualification.
+gentle-ai shell limits [--cpus N] [--memory SIZE] [--tasks N] [--reset]
+  Show or set the session Job Object budget for the next launch (SIZE: 512M, 12G).
+  Flags left out keep their value; --reset restores 4 CPUs, 8G, 512 processes.
+  Memory is committed memory: there is no --swap on Windows. Processes: 64 to 65536.
 `
 
 func shellInstallPlatformFlags(flags *flag.FlagSet, req *shellinstaller.UserInstallRequest) func() error {

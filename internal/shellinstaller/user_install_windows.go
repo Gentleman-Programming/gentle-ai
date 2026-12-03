@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	assets "github.com/gentleman-programming/gentle-ai/v4/scripts"
+	assets "github.com/gentleman-programming/gentle-ai/v5/scripts"
 	"golang.org/x/sys/windows"
 )
 
@@ -73,23 +73,31 @@ func userWindowsWorkerCheck() error {
 	if err := UserKernelCheck(); err != nil {
 		return err
 	}
-	return userWindowsJobOwned()
+	_, err := userWindowsJobOwned()
+	return err
 }
 
-// The current process runs in the exact job the owned supervisor created.
-func userWindowsJobOwned() error {
+// The current process runs in the exact job the owned supervisor created
+// for the budget its GENTLE_SHELL_UNIT_LIMITS entry names (absent: the
+// defaults). It returns that budget.
+func userWindowsJobOwned() (UserUnitLimits, error) {
+	budget, err := userUnitLimitsFromEnv(os.Environ())
+	if err != nil {
+		return UserUnitLimits{}, err
+	}
+	want, wantCPU := userWindowsLimits(budget)
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
-		return err
+		return UserUnitLimits{}, err
 	}
 	var cpu userWindowsCPU
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
-		return err
+		return UserUnitLimits{}, err
 	}
-	if limits.BasicLimitInformation.LimitFlags != userWindowsJobFlags || limits.BasicLimitInformation.ActiveProcessLimit != 64 || limits.JobMemoryLimit != 3221225472 || cpu != (userWindowsCPU{Flags: 5, Rate: uint32(10000 / runtime.NumCPU())}) {
-		return errors.New("physical Windows worker Job Object limits differ")
+	if limits.BasicLimitInformation.LimitFlags != want.BasicLimitInformation.LimitFlags || limits.BasicLimitInformation.ActiveProcessLimit != want.BasicLimitInformation.ActiveProcessLimit || limits.JobMemoryLimit != want.JobMemoryLimit || cpu != wantCPU {
+		return UserUnitLimits{}, errors.New("physical Windows worker Job Object limits differ")
 	}
-	return nil
+	return budget, nil
 }
 
 func InspectUserInstall(req UserInstallRequest) (string, error) {
@@ -365,8 +373,9 @@ func userWindowsProvision(ctx context.Context, root, action string, stdout, stde
 // Runtime state written after publication by the owned Go, npm, Node and Pi
 // processes: GOPATH/GOMODCACHE, GOCACHE, TEMP, the npm cache, the agent's own
 // npm package tree written when the user installs Pi extensions, and Pi
-// sessions named after the caller CWD. None of it is an installed artefact.
-var userWindowsMutableState = []string{"home", "state", "tmp", "runtime/cache", "agent/sessions", "agent/npm"}
+// sessions named after the caller CWD, plus the operator config an update
+// carries. None of it is an installed artefact.
+var userWindowsMutableState = []string{"home", "config", "state", "tmp", "runtime/cache", "agent/sessions", "agent/npm"}
 
 type userWindowsInventoryMode int
 
@@ -379,21 +388,80 @@ const (
 	userWindowsInventoryLaunch
 	// Complete owned stage before removal; data names permitted below the stage.
 	userWindowsInventoryCleanup
+	// Complete update stage before publication: installer artefacts stay as
+	// strict as a fresh stage, but the operator state carried from the retired
+	// installation (sessions and the agent's own npm tree) keeps the launch
+	// treatment, so a grown session or extension never blocks an update.
+	userWindowsInventoryCarried
 )
+
+// Operator state an update stage carries from the retired installation: the agent
+// sessions and npm tree plus the isolated home, config and state.
+var userWindowsCarriedState = []string{"agent/sessions", "agent/npm", "home", "config", "state"}
+
+// An update stage holds the retired operator state, either carried after a
+// rebuilt SDK or moved in with the reused agent tree; a fresh stage holds none.
+func userWindowsPublicationInventory(installed *userWindowsManifest) userWindowsInventoryMode {
+	if installed != nil {
+		return userWindowsInventoryCarried
+	}
+	return userWindowsInventoryInstalled
+}
+
+// userWindowsUserSymlink reports whether entry is a symlink reparse point
+// (Go reports junctions, mount points and other tags as irregular) strictly
+// below home, config or state of a carried or launch inventory. The rebuildable
+// caches the carry skips (userCarrySkipped) keep the artefact guards.
+func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindowsInventoryMode) bool {
+	if entry.Type()&os.ModeSymlink == 0 || (mode != userWindowsInventoryLaunch && mode != userWindowsInventoryCarried) {
+		return false
+	}
+	// Windows names are case-insensitive: homeGO is the homego cache. Only
+	// ASCII letters fold, as the roots are ASCII; Unicode folding would turn
+	// a directory such as confİg into config.
+	path, root = userWindowsASCIILower(path), userWindowsASCIILower(root)
+	for cache := range userCarrySkipped {
+		cachePath := filepath.Join(root, filepath.FromSlash(cache))
+		if path == cachePath || strings.HasPrefix(path, cachePath+string(filepath.Separator)) {
+			return false
+		}
+	}
+	for _, name := range []string{"home", "config", "state"} {
+		if strings.HasPrefix(path, filepath.Join(root, name)+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func userWindowsASCIILower(text string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, text)
+}
 
 func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
 	// Runtime state is not an installed artefact: caches and sessions written
 	// after publication legitimately grow past the artefact byte bounds. Only
 	// the fresh pre-publication stage keeps every one of its bytes bounded.
 	state := map[string]bool{}
-	if mode != userWindowsInventoryInstalled {
-		for _, relative := range userWindowsMutableState {
-			state[filepath.Join(root, filepath.FromSlash(relative))] = true
-		}
+	roots := userWindowsMutableState
+	switch mode {
+	case userWindowsInventoryInstalled:
+		roots = nil
+	case userWindowsInventoryCarried:
+		roots = userWindowsCarriedState
 	}
-	// Launch additionally treats names below these roots as data names.
+	for _, relative := range roots {
+		state[filepath.Join(root, filepath.FromSlash(relative))] = true
+	}
+	// Launch and carried operator state additionally treat names below these
+	// roots as data names.
 	mutable := map[string]bool{}
-	if mode == userWindowsInventoryLaunch {
+	if mode == userWindowsInventoryLaunch || mode == userWindowsInventoryCarried {
 		mutable = state
 	}
 	stateDescendant := func(path string) bool {
@@ -427,6 +495,12 @@ func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
 		count++
 		if count > 250000 {
 			return errors.New("Windows inventory file-count bound")
+		}
+		if userWindowsUserSymlink(root, path, entry, mode) {
+			// A user symlink strictly below home, config or state is admitted
+			// without being followed or counted; its parent keeps every guard.
+			_, err := userWindowsIdentityBelow(filepath.Dir(path), true, dataRoot(filepath.Dir(path)))
+			return err
 		}
 		if _, err := userWindowsIdentityBelow(path, true, dataRoot(path)); err != nil {
 			return err
@@ -653,9 +727,7 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 				return result, fmt.Errorf("component update requires a recorded installation: %w", manifestErr)
 			}
 			installed = &recorded
-			if pin, pinErr := userWindowsGoPinSHA(); pinErr == nil && scope.reused[UserComponentNode] && installed.GoSHA == pin {
-				goReuse = true
-			}
+			goReuse = userWindowsGoReusable(req.Destination, installed, scope)
 		} else if recorded, manifestErr := userWindowsManifestRead(req.Destination); manifestErr == nil {
 			// A full reconfigure of a recorded installation still rebuilds a
 			// fresh stage, so the operator state is carried from the recorded
@@ -834,11 +906,7 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	}
 	fmt.Fprintln(os.Stderr, "Windows install phase: codegraph-ready")
 	if channel == "main" {
-		metadata, _ := json.Marshal(mainArtifact)
-		if err := userWindowsWrite(filepath.Join(stage, "main.json"), metadata); err != nil {
-			return result, err
-		}
-		if err := userWindowsWrite(filepath.Join(stage, "runtime/archives/main.zip"), mainData); err != nil {
+		if err := userWindowsStageMainMetadata(stage, scope.reused[UserComponentSDK], mainArtifact, mainData); err != nil {
 			return result, err
 		}
 	}
@@ -940,12 +1008,20 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 			return result, fmt.Errorf("operator state carry: %w", err)
 		}
 	}
+	if installed != nil {
+		// The isolated home, config and state hold the operator's logins,
+		// model profiles and hook state; every replacement keeps them.
+		fmt.Fprintln(os.Stderr, "Windows install phase: carry-home-config-state")
+		if _, err := userCarryInstallState(ctx, backup, stage, os.Stderr, backup); err != nil {
+			return result, fmt.Errorf("operator home/config/state carry: %w", err)
+		}
+	}
 	for _, product := range []string{"pi", "gentle-shell"} {
 		if err := userWindowsWrite(filepath.Join(stage, "bin", product+".cmd"), userWindowsBinding(req.Destination, product)); err != nil {
 			return result, err
 		}
 	}
-	if err := userWindowsInventory(stage, userWindowsInventoryInstalled); err != nil {
+	if err := userWindowsInventory(stage, userWindowsPublicationInventory(installed)); err != nil {
 		return result, err
 	}
 	observed, err := InspectUserInstall(req)
@@ -1072,3 +1148,21 @@ func userWindowsLocalAppData() (string, error) {
 // probe (#5713): Windows supervises the runtime through its own cooperative
 // worker, so there is no transient-unit precondition to prove here.
 func RunUserLaunchProbe(context.Context, string) error { return nil }
+
+// userWindowsStageMainMetadata stages the acquired Main snapshot descriptor
+// and archive. A component update that reuses the SDK already carried both
+// from the retired installation and never acquired a snapshot, so it keeps
+// the reused pair (#6239).
+func userWindowsStageMainMetadata(stage string, reusedSDK bool, artifact userWindowsArtifact, data []byte) error {
+	if reusedSDK {
+		return nil
+	}
+	metadata, err := json.Marshal(artifact)
+	if err != nil {
+		return err
+	}
+	if err := userWindowsWrite(filepath.Join(stage, "main.json"), metadata); err != nil {
+		return err
+	}
+	return userWindowsWrite(filepath.Join(stage, "runtime/archives/main.zip"), data)
+}

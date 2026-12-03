@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	opencode "github.com/gentleman-programming/gentle-ai/v4/internal/agents/opencode"
-	opencodeactivation "github.com/gentleman-programming/gentle-ai/v4/internal/opencode"
+	opencode "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
+	opencodeactivation "github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
 )
 
 // sdkRangeConfig prepares a V2 runtime whose OpenCode package directory is
 // owned by manifest and, when version is non-empty, already holds that SDK.
 func sdkRangeConfig(t *testing.T, manifest, version string) (string, string) {
 	t.Helper()
-	home := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home with spaces")
 	setOpenCodeTestHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	oldVersion := opencodeactivation.VersionRunnerOverride

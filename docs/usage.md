@@ -255,7 +255,7 @@ Matcher fixtures follow OpenCode [v1.2.27 wildcard matching](https://github.com/
 
 For OpenClaw, sync reads the active workspace from `~/.openclaw/openclaw.json` (`agents.defaults.workspace`). It writes `AGENTS.md` / `SOUL.md` into that workspace, while MCP servers stay in the global OpenClaw config under `mcp.servers`.
 
-For Hermes, gentle-ai is detect-only: it cannot install Hermes. Install Hermes manually first. Detection is driven by the `~/.hermes` config directory (the binary being on `PATH` is reported separately). Once Hermes is detected, `gentle-ai install --agent hermes` injects context7 and Engram™ MCP blocks into `~/.hermes/config.yaml`, writes ODD guidance and persona into `~/.hermes/SOUL.md`, and copies skills to `~/.hermes/skills/`. Use `gentle-ai sync --agent hermes` to update the managed configuration after upgrades.
+For Hermes, gentle-ai is detect-only: it cannot install Hermes. Install Hermes manually first. Detection is driven by the Hermes home directory (the binary being on `PATH` is reported separately), resolved the same way Hermes resolves it: `HERMES_HOME` when set, otherwise `%LOCALAPPDATA%\hermes` on native Windows and `~/.hermes` on Linux and macOS. Once Hermes is detected, `gentle-ai install --agent hermes` injects context7 and Engram™ MCP blocks into `config.yaml`, writes ODD guidance and persona into `SOUL.md`, and copies skills to `skills/`, all inside that home. Install, sync, doctor, verification and uninstall use the same resolved directory. Use `gentle-ai sync --agent hermes` to update the managed configuration after upgrades.
 
 ### uninstall
 
@@ -299,7 +299,7 @@ gentle-ai update
 gentle-ai upgrade
 ```
 
-A failed check for one tool does not block results or upgrades for the other managed tools. Both commands show failed checks as `[!!]` and keep the partial-check warning visible; `upgrade` only attempts tools with a confirmed available update. Unknown versions are not treated as up to date.
+A failed check for one tool does not block results or upgrades for the other managed tools. Both commands show failed checks as `[!!]` and keep the partial-check warning visible; `upgrade` only attempts tools with a confirmed available update. When `update` shows an unknown version as `[??]`, the summary says the update state could not be determined instead of claiming everything is up to date. On beta, an unresolved installed release tag shows the same pinned manual install command in `update` and `upgrade`. If `main` is behind the resolved release, has diverged, or cannot be verified to advance it, neither command recommends replacing the installed binary.
 
 Partial checks return exit code `0` when the remaining work succeeds. If every tool check fails, or an attempted upgrade fails, the command returns a non-zero exit code. `upgrade --dry-run` follows the same check policy without executing upgrades.
 

@@ -63,23 +63,33 @@ func userGraphRepairError(root, mode string, err error) error {
 	return err
 }
 
-// userUnitMemoryMaxBytes and userUnitTasksMax are the shared transient unit
-// budget: the systemd-run property path, the native D-Bus slice path and the
-// exact leaf-limit check must all agree on these values (#5815). TasksMax 64
-// sat below the managed runtime's own footprint (~61 tasks with the default
-// components), so any further fork inside the unit failed with EAGAIN; 512
-// restores real headroom while the unit stays a bounded sandbox.
+// userUnitMemoryMaxBytes, userUnitCPUs and userUnitTasksMax are the default
+// session budget (DefaultUserUnitLimits): the systemd-run property path, the
+// native D-Bus slice path, the exact leaf-limit check and the Windows job
+// must all agree on these values (#5815). TasksMax 64 sat below the managed
+// runtime's own footprint (~61 tasks with the default components), so any
+// further fork inside the unit failed with EAGAIN; 512 restores real headroom
+// while the unit stays a bounded sandbox. 8 GiB and 4 CPUs leave room for the
+// builds and test suites an agent runs (#6055, #6150).
 const (
-	userUnitMemoryMaxBytes uint64 = 3221225472
+	userUnitMemoryMaxBytes uint64 = 8 << 30
+	userUnitCPUs           uint64 = 4
 	userUnitTasksMax       uint64 = 512
 )
 
 // userServicePropertyBase holds the identical sandbox properties for the user
 // and system delegation paths: both create the same bounded transient unit.
-func userServicePropertyBase(unit string, interactive bool, cwd string) []string {
+// The unit budget comes from the GENTLE_SHELL_UNIT_LIMITS entry of env, the
+// same entry the inner leaf check reads; without it the defaults apply. An
+// invalid entry also builds the default unit, which the inner check refuses.
+func userServicePropertyBase(unit string, interactive bool, cwd string, env []string) []string {
+	limits, err := userUnitLimitsFromEnv(env)
+	if err != nil {
+		limits = DefaultUserUnitLimits()
+	}
 	result := []string{"--quiet", "--wait", "--collect", "--service-type=exec", "--expand-environment=no", "--description=Gentle Shell owned runtime", "--unit=" + unit, "--working-directory=" + cwd,
-		fmt.Sprintf("--property=MemoryMax=%d", userUnitMemoryMaxBytes), "--property=MemorySwapMax=0", "--property=CPUQuota=100%", "--property=CPUQuotaPeriodSec=100ms",
-		fmt.Sprintf("--property=TasksMax=%d", userUnitTasksMax), "--property=NoNewPrivileges=yes", "--property=UMask=0077", "--property=KillMode=control-group", "--property=TimeoutStopSec=2s",
+		fmt.Sprintf("--property=MemoryMax=%d", limits.MemoryMaxBytes), fmt.Sprintf("--property=MemorySwapMax=%d", limits.SwapMaxBytes), fmt.Sprintf("--property=CPUQuota=%d%%", limits.CPUs*100), "--property=CPUQuotaPeriodSec=100ms",
+		fmt.Sprintf("--property=TasksMax=%d", limits.TasksMax), "--property=NoNewPrivileges=yes", "--property=UMask=0077", "--property=KillMode=control-group", "--property=TimeoutStopSec=2s",
 		"--property=UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT NODE_OPTIONS NODE_PATH"}
 	if interactive {
 		result = append(result, "--pty")
@@ -98,7 +108,7 @@ func userProgramIdentityEnv() []string {
 }
 
 func userServiceArgs(unit string, interactive bool, self, cwd string, args, env []string) []string {
-	result := append([]string{"--user"}, userServicePropertyBase(unit, interactive, cwd)...)
+	result := append([]string{"--user"}, userServicePropertyBase(unit, interactive, cwd, env)...)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
 	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
@@ -108,7 +118,7 @@ func userServiceArgs(unit string, interactive bool, self, cwd string, args, env 
 // user manager to inherit, and none is created, so the identical sandbox
 // properties are applied by a transient system unit instead.
 func rootServiceArgs(unit string, interactive bool, self, cwd string, args, env []string) []string {
-	result := userServicePropertyBase(unit, interactive, cwd)
+	result := userServicePropertyBase(unit, interactive, cwd, env)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
 	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)

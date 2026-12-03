@@ -18,43 +18,43 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gentleman-programming/gentle-ai/v4/internal/agents"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/agents/claude"
-	codexagent "github.com/gentleman-programming/gentle-ai/v4/internal/agents/codex"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/agents/cursor"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/agents/kimi"
-	opencodeagent "github.com/gentleman-programming/gentle-ai/v4/internal/agents/opencode"
-	piagent "github.com/gentleman-programming/gentle-ai/v4/internal/agents/pi"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/assets"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/backup"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/agentguidance"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/agenthooks"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/antigravityrules"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/communitytool"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/engram"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/filemerge"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/geminimodules"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/gga"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/legacyassets"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/mcp"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/opencodeagents"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/opencodedefault"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/opencodeplugin"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/opencoderuntimeplugins"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/permissions"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/persona"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/reviewassets"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/skills"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/telemetryruntime"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/components/theme"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/installcmd"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/model"
-	opencodeactivation "github.com/gentleman-programming/gentle-ai/v4/internal/opencode"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/pipeline"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/planner"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/state"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/system"
-	"github.com/gentleman-programming/gentle-ai/v4/internal/verify"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/claude"
+	codexagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/codex"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/cursor"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/kimi"
+	opencodeagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
+	piagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/pi"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agenthooks"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/antigravityrules"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/communitytool"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/engram"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/geminimodules"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/gga"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/legacyassets"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/mcp"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeplugin"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencoderuntimeplugins"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/permissions"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/persona"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/skills"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/telemetryruntime"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/theme"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/installcmd"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	opencodeactivation "github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/pipeline"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/planner"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/verify"
 )
 
 type InstallResult struct {
@@ -340,13 +340,12 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if backgroundActivation != nil {
 		result.Background.Activation = backgroundActivation.Report()
 	}
+	var verificationErr error
 	if !result.Verify.Ready {
-		verificationErr := fmt.Errorf("post-apply verification failed:\n%s", verify.RenderReport(result.Verify))
-		rollback := orchestrator.Rollback(result.Execution)
-		if rollback.Err != nil {
-			verificationErr = errors.Join(verificationErr, rollback.Err)
+		verificationErr = fmt.Errorf("post-apply verification failed:\n%s", verify.RenderReport(result.Verify))
+		if result.Verify.RollbackRequired {
+			return result, rollbackPostApplyError(orchestrator, result.Execution, verificationErr)
 		}
-		return result, verificationErr
 	}
 
 	// Persist the user's agent selection and model assignments so that future
@@ -401,8 +400,10 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 		return result, persistErr
 	}
 
-	TelemetryTrigger(homeDir)
-	return result, nil
+	if verificationErr == nil {
+		TelemetryTrigger(homeDir)
+	}
+	return result, verificationErr
 }
 
 func rollbackPostApplyError(orchestrator *pipeline.Orchestrator, execution pipeline.ExecutionResult, cause error) error {
@@ -1046,6 +1047,8 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 			codexPhaseModels: r.selection.CodexPhaseModelAssignments,
 			codexEfforts:     r.selection.CodexModelAssignments,
 			codexCarrils:     r.selection.CodexCarrilModelAssignments,
+			claudeModels:     r.selection.ClaudeModelAssignments,
+			claudePhases:     r.selection.ClaudePhaseAssignments,
 			backgroundPolicy: r.backgroundActivation != nil && r.backgroundActivation.Capability().Ready() && r.background.Effective == model.OpenCodeBackgroundOn,
 			legacySDD:        false,
 			id:               "agent-guidance:" + string(agent),
@@ -1438,14 +1441,14 @@ var openCodeSDKInstallTimeout = 2 * time.Minute
 // OpenCodeSDKInstallProposal returns nil when no SDK operation is needed.
 // A conflicting or unavailable package manager is never guessed.
 func OpenCodeSDKInstallProposal(homeDir string) (*OpenCodeSDKConsent, error) {
-	major, err := openCodeRuntimeMajorForManagedAssets()
+	needed, err := openCodeNeedsLocalPluginSDK()
 	if err != nil {
 		return nil, err
 	}
-	if major != opencodeactivation.RuntimeV2 {
+	if !needed {
 		return nil, nil
 	}
-	dependency, err := major.PluginDependency()
+	dependency, err := opencodeactivation.RuntimeV2.PluginDependency()
 	if err != nil {
 		return nil, err
 	}
@@ -1697,14 +1700,14 @@ func openCodeSDKDisplayVersion(version string) string {
 func (s openCodePluginDependencyPreflightStep) ID() string { return s.id }
 
 func (s openCodePluginDependencyPreflightStep) Run() error {
-	major, err := openCodeRuntimeMajorForManagedAssets()
+	needed, err := openCodeNeedsLocalPluginSDK()
 	if err != nil {
 		return err
 	}
-	if major != opencodeactivation.RuntimeV2 {
+	if !needed {
 		return nil
 	}
-	dependency, err := major.PluginDependency()
+	dependency, err := opencodeactivation.RuntimeV2.PluginDependency()
 	if err != nil {
 		return err
 	}
@@ -2024,8 +2027,11 @@ type agentRoutingGuidanceStep struct {
 	codexPhaseModels map[string]string
 	codexEfforts     map[string]model.CodexEffort
 	codexCarrils     map[string]string
+	claudeModels     map[string]model.ClaudeModelAlias
+	claudePhases     map[string]model.ClaudePhaseAssignment
 	backgroundPolicy bool
 	legacySDD        bool
+	promptOnly       bool // refresh prompt guidance only, installing no hooks
 	id               string
 	agent            model.AgentID
 	homeDir          string
@@ -2055,6 +2061,10 @@ func (s agentRoutingGuidanceStep) Run() error {
 		return err
 	}
 
+	if s.promptOnly {
+		return s.applyGuidance(adapter, options)
+	}
+
 	// Claude loads both global and project settings. Keep its hooks within
 	// the selected scope without changing Codex's home-level hook delivery.
 	hookRoot := s.homeDir
@@ -2082,7 +2092,10 @@ func (s agentRoutingGuidanceStep) Run() error {
 	if s.changedFiles != nil && hooks.Changed {
 		*s.changedFiles = append(*s.changedFiles, hooks.Files...)
 	}
+	return s.applyGuidance(adapter, options)
+}
 
+func (s agentRoutingGuidanceStep) applyGuidance(adapter agents.Adapter, options agentguidance.RoutingOptions) error {
 	// Pi owns its prompt delivery, but old installs left only allowlisted
 	// Gentle AI sections in APPEND_SYSTEM.md. Retire those before skipping prompt
 	// injection so install and every sync path converge without recreating routing.
@@ -2107,6 +2120,7 @@ func (s agentRoutingGuidanceStep) Run() error {
 		settingsPath := routingGuidanceOptions(s.homeDir, s.workspaceDir, adapter).SettingsPath
 		// The default-agent plan must observe settings before the managed
 		// orchestrator is merged below; see opencodedefault.PrepareInstall.
+		var err error
 		defaultAgentPlan, err = opencodedefault.PrepareInstall(settingsPath)
 		if err != nil {
 			return fmt.Errorf("prepare OpenCode default agent: %w", err)
@@ -2148,6 +2162,10 @@ func (s agentRoutingGuidanceStep) Run() error {
 		options.CodexPhaseModelAssignments = s.codexPhaseModels
 		options.CodexModelAssignments = s.codexEfforts
 		options.CodexCarrilModelAssignments = s.codexCarrils
+	}
+	if s.agent == model.AgentClaudeCode {
+		options.ClaudeModelAssignments = s.claudeModels
+		options.ClaudePhaseAssignments = s.claudePhases
 	}
 	injected, err := agentguidance.InjectRoutingWithOptions(targetDir, s.agent, options)
 	if err != nil {
@@ -2500,6 +2518,34 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 	specs := opencodeagents.Parity(agent)
 	agentsOverlay := make(map[string]any, len(specs))
 	for _, spec := range specs {
+		if spec.Name == "gentle-ai-worker" {
+			// Use the merge's view of the config. For malformed input, leave
+			// recovery or refusal to the existing JSON/JSONC merge policy.
+			root, _ := filemerge.UnmarshalJSONObject(raw)
+			agents, _ := root["agent"].(map[string]any)
+			if existing, present := agents[spec.Name]; present {
+				entry, ok := existing.(map[string]any)
+				if !ok {
+					continue
+				}
+				owned, err := opencodeagents.Shape(spec.Name, entry)
+				if err != nil {
+					return false, err
+				}
+				if !owned {
+					// A pins-only stub opts into the shipped worker with overrides.
+					pins := 0
+					for _, key := range [...]string{"model", "variant"} {
+						if _, ok := entry[key].(string); ok {
+							pins++
+						}
+					}
+					if pins == 0 || len(entry) != pins {
+						continue
+					}
+				}
+			}
+		}
 		entry, err := opencodeagents.Entry(spec)
 		if err != nil {
 			return false, err
@@ -4871,7 +4917,22 @@ func runPostApplyVerification(input postApplyVerificationInput) verify.Report {
 	checks = append(checks, antigravityCollisionCheck(input.Resolved.Agents)...)
 	checks = append(checks, openCodeConfigChecks(input.HomeDir, input.WorkspaceDir, input.Resolved.Agents)...)
 
-	return verify.BuildReport(verify.RunChecks(context.Background(), checks))
+	results := verify.RunChecks(context.Background(), checks)
+	return verify.BuildReport(withPiEngramCompatibility(results, input.Resolved.Agents, input.Resolved.OrderedComponents))
+}
+
+// Only add a result for a confirmed incompatibility, keeping the normal
+// verification output unchanged. Existing hard failures still roll back.
+func withPiEngramCompatibility(results []verify.CheckResult, agents []model.AgentID, components []model.ComponentID) []verify.CheckResult {
+	if !containsAgent(agents, model.AgentPi) || !hasComponent(components, model.ComponentEngram) {
+		return results
+	}
+	if err := engram.VerifyPiInstanceIdentity(context.Background()); err != nil {
+		return append(results, verify.CheckResult{
+			ID: "verify:pi:engram:instance-id", Status: verify.CheckStatusFailed, Error: err.Error(), NoRollback: true,
+		})
+	}
+	return results
 }
 
 func openCodeConfigChecks(homeDir, workspaceDir string, agentIDs []model.AgentID) []verify.Check {

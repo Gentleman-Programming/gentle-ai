@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gentleman-programming/gentle-ai/v4/internal/shellinstaller"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/shellinstaller"
 )
 
 var (
@@ -93,6 +93,9 @@ func RunShell(args []string, stdout io.Writer) (resultErr error) {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
 		_, err := io.WriteString(stdout, shellInstallHelp)
 		return err
+	}
+	if args[0] == "limits" {
+		return runShellLimits(args[1:], stdout)
 	}
 	switch args[0] {
 	case "install", "launch-pnpm", "internal-launch-pnpm", "launch", "recover", "internal-check", "internal-install", "internal-install-direct", "internal-launch", "internal-recover", "internal-native-produce", "internal-native-coordinate", "internal-native-own":
