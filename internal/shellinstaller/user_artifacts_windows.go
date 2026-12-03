@@ -155,21 +155,19 @@ func userWindowsCacheOverlaps(destination, cache string) bool {
 // unrepresentable relationship is reported as containment: an uncertain cache
 // path is refused rather than allowed to touch the destination.
 //
-// Paths on different volumes are the one exception: filepath.Rel fails for
+// Two different drive letters are the one exception: filepath.Rel fails for
 // them, but they provably cannot contain each other, and treating that failure
 // as containment would disable the cache for every destination off the cache's
-// drive. Volume names are compared case-insensitively (C: and c: are the same
-// drive). A UNC path's volume is its \\server\share prefix, so two different
-// shares count as different volumes, while a drive-letter path and a UNC path
-// differ as well; \\?\ forms keep their prefix in the volume name and so
-// only compare equal to the same spelling. Any other Rel error still fails
-// closed.
+// drive. Only plain drive-letter volumes (C: vs d:, compared
+// case-insensitively) qualify: a UNC share or a \\?\ spelling can name the
+// same storage as a drive letter, so those keep failing closed.
 func userWindowsPathWithin(parent, child string) bool {
 	if parent == "" || child == "" {
 		return false
 	}
 	parent, child = filepath.Clean(parent), filepath.Clean(child)
-	if !strings.EqualFold(filepath.VolumeName(parent), filepath.VolumeName(child)) {
+	parentVolume, childVolume := filepath.VolumeName(parent), filepath.VolumeName(child)
+	if userWindowsDriveLetter(parentVolume) && userWindowsDriveLetter(childVolume) && !strings.EqualFold(parentVolume, childVolume) {
 		return false
 	}
 	relative, err := filepath.Rel(parent, child)
@@ -380,4 +378,9 @@ func userWindowsZIP(ctx context.Context, data []byte, artifact userWindowsArtifa
 		return nil, fmt.Errorf("Windows archive member missing: %s", member)
 	}
 	return selected, nil
+}
+
+// userWindowsDriveLetter reports whether volume is a plain drive letter such as C:.
+func userWindowsDriveLetter(volume string) bool {
+	return len(volume) == 2 && volume[1] == ':' && (volume[0]|0x20) >= 'a' && (volume[0]|0x20) <= 'z'
 }

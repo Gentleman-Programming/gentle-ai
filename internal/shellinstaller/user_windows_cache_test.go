@@ -44,6 +44,10 @@ func TestUserWindowsCacheOverlaps(t *testing.T) {
 		{name: "destination on another volume", destination: `D:\gentle-shell`, want: false},
 		{name: "destination on another volume with the same relative path", destination: `D:\Users\fixture\AppData\Local\gentle-shell`, want: false},
 		{name: "destination differs only in drive-letter casing", destination: `c:\Users\fixture\AppData\local\gentle-shell`, want: true},
+		// A \\?\ or UNC spelling can name the same storage as a drive letter, so an
+		// undecidable relationship keeps failing closed.
+		{name: "extended-length spelling of the same drive fails closed", destination: `\\?\C:\Users\fixture\AppData\Local\gentle-shell`, want: true},
+		{name: "UNC destination fails closed", destination: `\\server\share\gentle-shell`, want: true},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
