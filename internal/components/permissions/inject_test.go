@@ -324,7 +324,7 @@ func TestOpenCodePermissionsMirrorPiSafetyModel(t *testing.T) {
 // legacy "git push *": "ask" still governs a force push. Nothing destructive
 // may resolve to allow, and secret-bearing paths become uneditable.
 func TestOpenCodePermissionsUpgradeFromPreviousOverlay(t *testing.T) {
-	previous := `{"permission":{"bash":{"*":"allow","git commit *":"ask","git push *":"ask","git push":"ask","git push --force *":"ask","git rebase *":"ask","git reset --hard *":"ask","ssh":"ask","ssh *":"ask"},"read":{"*":"allow","*.env":"deny","**/*.pem":"deny"}}}`
+	previous := `{"permission":{"bash":{"*":"allow","git commit *":"ask","git push *":"ask","git push":"ask","git push --force *":"ask","git rebase *":"ask","git reset --hard *":"ask","ssh":"ask","ssh *":"ask","scp":"ask","scp *":"ask","sftp":"ask","sftp *":"ask","rsync":"ask","rsync *":"ask"},"read":{"*":"allow","*.env":"deny","**/*.pem":"deny"}}}`
 	home := t.TempDir()
 	adapter, _ := agents.NewAdapter(model.AgentOpenCode)
 	path := adapter.SettingsPath(home)
@@ -344,6 +344,12 @@ func TestOpenCodePermissionsUpgradeFromPreviousOverlay(t *testing.T) {
 	for _, command := range []string{"git push --force", "git push -f origin main", "git reset --hard HEAD~1", "rm -rf ~", "git clean -fd", "chown -R me:me ."} {
 		if got := permissionAction(t, raw, "bash", command); got == "allow" {
 			t.Errorf("upgraded bash %q resolved to allow", command)
+		}
+	}
+	// The untouched v5.1.0 remote-command "ask" overlay migrates to deny.
+	for _, command := range []string{"ssh", "ssh host", "scp", "scp a b", "sftp", "sftp host", "rsync", "rsync a b"} {
+		if got := remoteAction(t, raw, command); got != "deny" {
+			t.Errorf("upgraded %q = %s, want deny", command, got)
 		}
 	}
 	for _, path := range []string{".env", "server.pem", "/home/u/.ssh/id_ed25519"} {
