@@ -751,13 +751,21 @@ class LoopbackNetworkTests(unittest.TestCase):
 
     def test_catalog_is_fixture_only(self):
         from opencode_v2_loopback import local_provider
+        import urllib.error
         import urllib.request
         with local_provider() as (url, requests, failures):
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(url + "/catalog/api.json", timeout=2) as response:
-                self.assertEqual(response.read(), b"{}")
+            catalog = "/catalog/experimental/v2.0/api.json?type=chat,decision,image,video,realtime&include=openai-codex,openai-chatgpt"
+            for path in ("/catalog/api.json", catalog):
+                with opener.open(url + path, timeout=2) as response:
+                    self.assertEqual((response.status, response.read()), (200, b"{}"))
+            unexpected = catalog + "&extra=1"
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                opener.open(url + unexpected, timeout=2)
+            self.assertEqual(caught.exception.code, 400)
+            caught.exception.close()
             self.assertEqual(requests, [])
-            self.assertEqual(failures, [])
+            self.assertEqual(failures, ["unexpected GET target: " + unexpected])
 
 
 HEADER = "GENTLE_AI_REVIEW_PROVIDER_MATERIALIZATION"
@@ -916,6 +924,29 @@ class ReviewStepCheckTests(unittest.TestCase):
                       self.check(step, child_prompts=[], tool_texts=[refusal + " (reason: relay_unavailable)"], after="a"))
         self.assertIn("refusal reason 'agent_mismatch' was not observed",
                       self.check(step, child_prompts=[], tool_texts=[refusal], after="a"))
+
+    def test_refused_step_accepts_only_documented_output_causes(self):
+        refusal = "opencode_review_transport_relay_refused"
+        cases = (
+            ("output_refused", "", True),
+            ("output_refused", ", cause: reviewer_result_not_admissible", True),
+            ("output_refused", ", cause: validator_result_not_admissible", True),
+            ("output_refused", ", cause: targeted_validation_inconclusive", True),
+            ("output_refused", ", cause: role_capture_failed", True),
+            ("output_refused", ", cause: inspection_coverage", True),
+            ("output_refused", ", cause: invalid_finding_location", True),
+            ("output_refused", ", cause: proof_path_out_of_scope", True),
+            ("output_refused", ", cause: candidate_causality_unclaimed_id", True),
+            ("output_refused", ", cause: candidate_causality_evidence_degraded", True),
+            ("output_refused", ", cause: reviewer_result_not_admissible_extra", False),
+            ("agent_mismatch", ", cause: reviewer_result_not_admissible", False),
+        )
+        for reason, suffix, accepted in cases:
+            with self.subTest(reason=reason, suffix=suffix):
+                step = review_step(expect="refused", child_requests=0, tool_contains=[], reason=reason)
+                message = f"{refusal} (reason: {reason}{suffix})"
+                want = [] if accepted else [f"refusal reason {reason!r} was not observed"]
+                self.assertEqual(self.check(step, child_prompts=[], tool_texts=[message], after="a"), want)
 
 
 class ReviewModeArgumentTests(unittest.TestCase):

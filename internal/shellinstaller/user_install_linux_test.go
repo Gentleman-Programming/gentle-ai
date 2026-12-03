@@ -181,7 +181,7 @@ func TestUserServiceLiteral(t *testing.T) {
 	joined := strings.Join(args, "\n")
 	for _, literal := range []string{
 		"--user", "--wait", "--collect", "--service-type=exec", "--expand-environment=no", "--pipe", "--working-directory=/caller/project with spaces",
-		"--property=MemoryMax=3221225472", "--property=MemorySwapMax=0", "--property=CPUQuota=100%",
+		"--property=MemoryMax=8589934592", "--property=MemorySwapMax=0", "--property=CPUQuota=400%",
 		"--property=CPUQuotaPeriodSec=100ms", "--property=TasksMax=512", "--property=NoNewPrivileges=yes",
 		"--property=UMask=0077", "--property=KillMode=control-group", "--property=TimeoutStopSec=2s",
 		"--property=UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT NODE_OPTIONS NODE_PATH",

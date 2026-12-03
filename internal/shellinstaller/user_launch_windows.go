@@ -275,10 +275,22 @@ func RunUserEntry(ctx context.Context, self string, args []string, stdin io.Read
 	if !strings.HasPrefix(args[0], "internal-") {
 		ctx, cancel := userWindowsEntryContext(ctx, args[0])
 		defer cancel()
+		// The session budget (gentle-ai shell limits) is the caller's setting;
+		// the worker environment has no HOME, so it is read here and rides in
+		// GENTLE_SHELL_UNIT_LIMITS for the worker's exact job check.
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return homeErr
+		}
+		budget, budgetErr := LoadUserUnitLimits(home)
+		if budgetErr != nil {
+			return budgetErr
+		}
 		env, envErr := userWindowsEnvironment("")
 		if envErr != nil {
 			return envErr
 		}
+		env = append(env, budget.environment())
 		cwd, cwdErr := os.Getwd()
 		if cwdErr != nil {
 			return cwdErr
@@ -322,7 +334,7 @@ func RunUserEntry(ctx context.Context, self string, args []string, stdin io.Read
 		if channelErr != nil {
 			return channelErr
 		}
-		release, startErr := userWindowsStart(command)
+		release, startErr := userWindowsStart(command, budget)
 		if startErr != nil {
 			return errors.Join(startErr, closeChannel())
 		}

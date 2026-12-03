@@ -287,7 +287,7 @@ func TestUserWindowsInventoryCarriedAdmitsOperatorStateOnly(t *testing.T) {
 	if err := userWindowsInventory(root, userWindowsInventoryCarried); err != nil {
 		t.Fatalf("carried operator state refused before publication: %v", err)
 	}
-	for _, artefact := range []string{"home/giant.bin", "runtime/cache/giant.bin", "prefix/node_modules/giant-pi/blob"} {
+	for _, artefact := range []string{"tmp/giant.bin", "runtime/cache/giant.bin", "prefix/node_modules/giant-pi/blob"} {
 		blob := userWindowsInventoryFile(t, root, artefact)
 		if err := os.Truncate(blob, 33<<20); err != nil {
 			t.Fatal(err)
@@ -299,7 +299,7 @@ func TestUserWindowsInventoryCarriedAdmitsOperatorStateOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	userWindowsInventoryFile(t, root, "home/100%^done/file")
+	userWindowsInventoryFile(t, root, "tmp/100%^done/file")
 	if err := userWindowsInventory(root, userWindowsInventoryCarried); err == nil {
 		t.Fatal("selection-unsafe name outside carried operator state admitted")
 	}
@@ -326,12 +326,12 @@ func TestUserWindowsInventoryCarriedAdmitsSessionDataNames(t *testing.T) {
 	}
 }
 
-// The other runtime-state roots are fresh installer output in an update stage.
+// The tmp root is fresh installer output; home, config and state carry operator data.
 func TestUserWindowsInventoryCarriedKeepsOtherStateRootsStrict(t *testing.T) {
 	for _, entry := range []struct {
 		label, name string
 		size        int64
-	}{{"state_data_name", "state/100%^done/f", 0}, {"tmp_data_name", "tmp/a!b/f", 0}, {"state_oversized", "state/giant.bin", 33 << 20}, {"tmp_oversized", "tmp/giant.bin", 33 << 20}} {
+	}{{"tmp_data_name", "tmp/a!b/f", 0}, {"tmp_oversized", "tmp/giant.bin", 33 << 20}} {
 		// The label keeps metacharacters out of the t.TempDir() fixture root.
 		t.Run(entry.label, func(t *testing.T) {
 			root := userWindowsInventoryFixture(t)
@@ -353,5 +353,23 @@ func TestUserWindowsInventoryCarriedKeepsSessionGuards(t *testing.T) {
 	userWindowsInventoryFile(t, root, "agent/sessions/--C--proj--/session.jsonl")
 	if err := userWindowsInventory(root, userWindowsInventoryCarried); err == nil {
 		t.Fatal("carried inventory admitted a session directory writable by another account")
+	}
+}
+
+// Carried home, config and state data may use data names and exceed artefact bounds.
+func TestUserWindowsInventoryCarriedAdmitsHomeAndStateData(t *testing.T) {
+	root := userWindowsInventoryFixture(t)
+	if err := os.Truncate(userWindowsInventoryFile(t, root, "home/.claude/big.bin"), 33<<20); err != nil {
+		t.Fatal(err)
+	}
+	userWindowsInventoryFile(t, root, "state/100%^done/f")
+	if err := os.Truncate(userWindowsInventoryFile(t, root, "config/app/storage.db"), 40<<20); err != nil {
+		t.Fatal(err)
+	}
+	// The update stage before publication and the launch verification after it.
+	for _, mode := range []userWindowsInventoryMode{userWindowsInventoryCarried, userWindowsInventoryLaunch} {
+		if err := userWindowsInventory(root, mode); err != nil {
+			t.Fatalf("mode %d: carried home/config/state data refused: %v", mode, err)
+		}
 	}
 }

@@ -21,7 +21,7 @@ import (
 const userWindowsJobFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_JOB_MEMORY | windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
 
 // The Windows API defines a pair of DWORDs, not a pointer-sized CPU structure.
-// ENABLE | HARD_CAP limits this job to one logical CPU's share of the machine.
+// ENABLE | HARD_CAP limits this job to the configured CPUs' share of the machine.
 // Job memory is committed memory; this does not claim to disable the pagefile.
 type userWindowsCPU struct {
 	Flags uint32
@@ -31,7 +31,26 @@ type userWindowsCPU struct {
 var resumeUserWindowsProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
 var assignUserWindowsProcessToJob = windows.AssignProcessToJobObject
 
-func userWindowsJob() (windows.Handle, error) {
+// userWindowsLimits maps the session budget onto the job: committed memory,
+// active processes and a hard CPU rate. The worker's ownership check derives
+// the same values from the same budget.
+func userWindowsLimits(budget UserUnitLimits) (windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION, userWindowsCPU) {
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
+		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
+			LimitFlags: userWindowsJobFlags, ActiveProcessLimit: uint32(budget.TasksMax),
+		},
+		JobMemoryLimit: uintptr(budget.MemoryMaxBytes),
+	}
+	return limits, userWindowsCPU{Flags: 5, Rate: userWindowsCPURate(budget.CPUs, runtime.NumCPU())}
+}
+
+// userWindowsCPURate is the configured CPUs' share of the machine in 1/100
+// percent (the job rate unit), clamped to the whole machine.
+func userWindowsCPURate(cpus uint64, host int) uint32 {
+	return uint32(min(10000, cpus*10000/uint64(host)))
+}
+
+func userWindowsJob(budget UserUnitLimits) (windows.Handle, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, err
@@ -39,18 +58,12 @@ func userWindowsJob() (windows.Handle, error) {
 	refuse := func(err error) (windows.Handle, error) {
 		return 0, errors.Join(err, windows.CloseHandle(job))
 	}
-	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
-		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{
-			LimitFlags: userWindowsJobFlags, ActiveProcessLimit: 64,
-		},
-		JobMemoryLimit: 3221225472,
-	}
+	limits, cpu := userWindowsLimits(budget)
 	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
 	runtime.KeepAlive(&limits)
 	if err != nil {
 		return refuse(err)
 	}
-	cpu := userWindowsCPU{Flags: 5, Rate: uint32(10000 / runtime.NumCPU())}
 	if cpu.Rate == 0 {
 		return refuse(errors.New("physical CPU count exceeds supported job cap"))
 	}
@@ -63,7 +76,7 @@ func userWindowsJob() (windows.Handle, error) {
 	if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&observed)), uint32(unsafe.Sizeof(observed)), nil); err != nil {
 		return refuse(err)
 	}
-	if observed.BasicLimitInformation.LimitFlags != limits.BasicLimitInformation.LimitFlags || observed.BasicLimitInformation.ActiveProcessLimit != 64 || observed.JobMemoryLimit != limits.JobMemoryLimit {
+	if observed.BasicLimitInformation.LimitFlags != limits.BasicLimitInformation.LimitFlags || observed.BasicLimitInformation.ActiveProcessLimit != limits.BasicLimitInformation.ActiveProcessLimit || observed.JobMemoryLimit != limits.JobMemoryLimit {
 		return refuse(errors.New("physical Windows job memory/process limits differ"))
 	}
 	var observedCPU userWindowsCPU
@@ -79,8 +92,8 @@ func userWindowsJob() (windows.Handle, error) {
 // No CREATE_NO_WINDOW: the eventual interactive entry inherits its console.
 // This primitive supplies process custody, not path ownership, artifact trust,
 // a Windows 10/11 qualification, or a complete installer/terminal contract.
-func userWindowsStart(command *exec.Cmd) (func() error, error) {
-	job, err := userWindowsJob()
+func userWindowsStart(command *exec.Cmd, budget UserUnitLimits) (func() error, error) {
+	job, err := userWindowsJob(budget)
 	if err != nil {
 		return nil, err
 	}
@@ -194,23 +207,27 @@ func userWindowsCancelWatch(ctx context.Context, name string) (context.Context, 
 // so a process inside any foreign job never terminates anything. A member is
 // terminated only while its pinned handle still matches a listed member.
 func userWindowsJobQuiesce(timeout time.Duration) error {
-	if err := userWindowsJobOwned(); err != nil {
+	budget, err := userWindowsJobOwned()
+	if err != nil {
 		return errors.Join(err, errors.New("not inside the owned Windows worker job"))
 	}
 	self := windows.GetCurrentProcessId()
+	// JOBOBJECT_BASIC_PROCESS_ID_LIST: two DWORD counts, then one ULONG_PTR
+	// per member, sized for the job's own ActiveProcessLimit.
+	headerWords := 8 / int(unsafe.Sizeof(uintptr(0)))
+	buffer := make([]uintptr, headerWords+int(budget.TasksMax))
+	counts, ids := (*[2]uint32)(unsafe.Pointer(&buffer[0])), buffer[headerWords:]
 	members := func() (map[uint32]bool, error) {
-		var list struct {
-			Assigned, Listed uint32
-			IDs              [64]uintptr // ActiveProcessLimit
-		}
-		if err := windows.QueryInformationJobObject(0, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil); err != nil {
+		clear(buffer)
+		if err := windows.QueryInformationJobObject(0, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buffer[0])), uint32(uintptr(len(buffer))*unsafe.Sizeof(uintptr(0))), nil); err != nil {
 			return nil, err
 		}
-		if list.Listed != list.Assigned || list.Listed > uint32(len(list.IDs)) {
+		assigned, listedCount := counts[0], counts[1]
+		if listedCount != assigned || listedCount > uint32(len(ids)) {
 			return nil, errors.New("Windows job member list incomplete")
 		}
 		listed := map[uint32]bool{}
-		for _, id := range list.IDs[:list.Listed] {
+		for _, id := range ids[:listedCount] {
 			listed[uint32(id)] = true
 		}
 		if !listed[self] {
