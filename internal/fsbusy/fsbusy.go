@@ -35,6 +35,3 @@ func (policy Policy) Do(operation func() error) error {
 	}
 	return err
 }
-
-// Do runs operation under the Default policy.
-func Do(operation func() error) error { return Default.Do(operation) }
