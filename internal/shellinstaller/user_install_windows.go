@@ -73,23 +73,31 @@ func userWindowsWorkerCheck() error {
 	if err := UserKernelCheck(); err != nil {
 		return err
 	}
-	return userWindowsJobOwned()
+	_, err := userWindowsJobOwned()
+	return err
 }
 
-// The current process runs in the exact job the owned supervisor created.
-func userWindowsJobOwned() error {
+// The current process runs in the exact job the owned supervisor created
+// for the budget its GENTLE_SHELL_UNIT_LIMITS entry names (absent: the
+// defaults). It returns that budget.
+func userWindowsJobOwned() (UserUnitLimits, error) {
+	budget, err := userUnitLimitsFromEnv(os.Environ())
+	if err != nil {
+		return UserUnitLimits{}, err
+	}
+	want, wantCPU := userWindowsLimits(budget)
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
-		return err
+		return UserUnitLimits{}, err
 	}
 	var cpu userWindowsCPU
 	if err := windows.QueryInformationJobObject(0, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
-		return err
+		return UserUnitLimits{}, err
 	}
-	if limits.BasicLimitInformation.LimitFlags != userWindowsJobFlags || limits.BasicLimitInformation.ActiveProcessLimit != 64 || limits.JobMemoryLimit != 3221225472 || cpu != (userWindowsCPU{Flags: 5, Rate: uint32(10000 / runtime.NumCPU())}) {
-		return errors.New("physical Windows worker Job Object limits differ")
+	if limits.BasicLimitInformation.LimitFlags != want.BasicLimitInformation.LimitFlags || limits.BasicLimitInformation.ActiveProcessLimit != want.BasicLimitInformation.ActiveProcessLimit || limits.JobMemoryLimit != want.JobMemoryLimit || cpu != wantCPU {
+		return UserUnitLimits{}, errors.New("physical Windows worker Job Object limits differ")
 	}
-	return nil
+	return budget, nil
 }
 
 func InspectUserInstall(req UserInstallRequest) (string, error) {
@@ -365,8 +373,9 @@ func userWindowsProvision(ctx context.Context, root, action string, stdout, stde
 // Runtime state written after publication by the owned Go, npm, Node and Pi
 // processes: GOPATH/GOMODCACHE, GOCACHE, TEMP, the npm cache, the agent's own
 // npm package tree written when the user installs Pi extensions, and Pi
-// sessions named after the caller CWD. None of it is an installed artefact.
-var userWindowsMutableState = []string{"home", "state", "tmp", "runtime/cache", "agent/sessions", "agent/npm"}
+// sessions named after the caller CWD, plus the operator config an update
+// carries. None of it is an installed artefact.
+var userWindowsMutableState = []string{"home", "config", "state", "tmp", "runtime/cache", "agent/sessions", "agent/npm"}
 
 type userWindowsInventoryMode int
 
@@ -386,9 +395,9 @@ const (
 	userWindowsInventoryCarried
 )
 
-// Operator state an update stage carries from the retired agent; the subset of
-// userWindowsMutableState that the installer never writes into a fresh stage.
-var userWindowsCarriedState = []string{"agent/sessions", "agent/npm"}
+// Operator state an update stage carries from the retired installation: the agent
+// sessions and npm tree plus the isolated home, config and state.
+var userWindowsCarriedState = []string{"agent/sessions", "agent/npm", "home", "config", "state"}
 
 // An update stage holds the retired operator state, either carried after a
 // rebuilt SDK or moved in with the reused agent tree; a fresh stage holds none.
@@ -397,6 +406,41 @@ func userWindowsPublicationInventory(installed *userWindowsManifest) userWindows
 		return userWindowsInventoryCarried
 	}
 	return userWindowsInventoryInstalled
+}
+
+// userWindowsUserSymlink reports whether entry is a symlink reparse point
+// (Go reports junctions, mount points and other tags as irregular) strictly
+// below home, config or state of a carried or launch inventory. The rebuildable
+// caches the carry skips (userCarrySkipped) keep the artefact guards.
+func userWindowsUserSymlink(root, path string, entry os.DirEntry, mode userWindowsInventoryMode) bool {
+	if entry.Type()&os.ModeSymlink == 0 || (mode != userWindowsInventoryLaunch && mode != userWindowsInventoryCarried) {
+		return false
+	}
+	// Windows names are case-insensitive: homeGO is the homego cache. Only
+	// ASCII letters fold, as the roots are ASCII; Unicode folding would turn
+	// a directory such as confİg into config.
+	path, root = userWindowsASCIILower(path), userWindowsASCIILower(root)
+	for cache := range userCarrySkipped {
+		cachePath := filepath.Join(root, filepath.FromSlash(cache))
+		if path == cachePath || strings.HasPrefix(path, cachePath+string(filepath.Separator)) {
+			return false
+		}
+	}
+	for _, name := range []string{"home", "config", "state"} {
+		if strings.HasPrefix(path, filepath.Join(root, name)+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func userWindowsASCIILower(text string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, text)
 }
 
 func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
@@ -451,6 +495,12 @@ func userWindowsInventory(root string, mode userWindowsInventoryMode) error {
 		count++
 		if count > 250000 {
 			return errors.New("Windows inventory file-count bound")
+		}
+		if userWindowsUserSymlink(root, path, entry, mode) {
+			// A user symlink strictly below home, config or state is admitted
+			// without being followed or counted; its parent keeps every guard.
+			_, err := userWindowsIdentityBelow(filepath.Dir(path), true, dataRoot(filepath.Dir(path)))
+			return err
 		}
 		if _, err := userWindowsIdentityBelow(path, true, dataRoot(path)); err != nil {
 			return err
@@ -956,6 +1006,14 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		fmt.Fprintln(os.Stderr, "Windows install phase: carry-operator-state")
 		if err := userCarryAgentState(ctx, filepath.Join(backup, "agent"), filepath.Join(stage, "agent")); err != nil {
 			return result, fmt.Errorf("operator state carry: %w", err)
+		}
+	}
+	if installed != nil {
+		// The isolated home, config and state hold the operator's logins,
+		// model profiles and hook state; every replacement keeps them.
+		fmt.Fprintln(os.Stderr, "Windows install phase: carry-home-config-state")
+		if _, err := userCarryInstallState(ctx, backup, stage, os.Stderr, backup); err != nil {
+			return result, fmt.Errorf("operator home/config/state carry: %w", err)
 		}
 	}
 	for _, product := range []string{"pi", "gentle-shell"} {
