@@ -237,3 +237,25 @@ func TestUserWindowsInstallBoundCoversNpmNetworkBudget(t *testing.T) {
 		t.Fatalf("userWindowsVerifyBound %s does not cover one network-bound provision verify at the npm budget %s", userWindowsVerifyBound, userWindowsNpmNetworkTimeout)
 	}
 }
+
+// The entry process reads the caller's setting before starting the worker: an
+// invalid setting refuses with its path and the reset continuation (#6150).
+func TestUserWindowsEntryRefusesInvalidLimits(t *testing.T) {
+	if err := UserKernelCheck(); err != nil {
+		t.Skipf("Windows entry is not qualified on this host: %v", err)
+	}
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	path := UserUnitLimitsPath(home)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"memory_max_bytes":8589934592,"swap_max_bytes":1073741824,"cpus":4,"tasks_max":512}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := RunUserEntry(context.Background(), filepath.Join(home, "missing-supervisor.exe"), []string{"check"}, nil, io.Discard, io.Discard)
+	want := "invalid shell limits " + path + ": swap must be 0 on Windows, where the job limits committed memory; got 1073741824 bytes; fix it or run gentle-ai shell limits --reset"
+	if err == nil || err.Error() != want {
+		t.Fatalf("entry with invalid setting = %v, want %q", err, want)
+	}
+}
