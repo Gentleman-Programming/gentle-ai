@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,17 +24,51 @@ const (
 	RuntimeV2
 )
 
-var stableRuntimeVersion = regexp.MustCompile(`^(?:opencode |OpenCode )?v?([12])\.[0-9]+\.[0-9]+$`)
+// RuntimeVersion is the stable version reported by the executable, with any
+// accepted prefix removed. An unknown runtime has the zero value.
+type RuntimeVersion struct {
+	Major   RuntimeMajor
+	Version string
+}
+
+type RuntimeEvidence struct {
+	RuntimeVersion
+	minor, patch    uint64
+	componentsValid bool
+}
+
+var stableRuntimeVersion = regexp.MustCompile(`^(?:opencode |OpenCode )?v?(([12])\.([0-9]+)\.([0-9]+))$`)
+
+func parseRuntimeVersion(version string) RuntimeEvidence {
+	match := stableRuntimeVersion.FindStringSubmatch(strings.TrimSpace(version))
+	if match == nil {
+		return RuntimeEvidence{}
+	}
+	major := RuntimeV1
+	if match[2] == "2" {
+		major = RuntimeV2
+	}
+	minor, minorErr := strconv.ParseUint(match[3], 10, 64)
+	patch, patchErr := strconv.ParseUint(match[4], 10, 64)
+	// Numeric overflow must not discard otherwise valid runtime evidence.
+	return RuntimeEvidence{
+		RuntimeVersion:  RuntimeVersion{Major: major, Version: match[1]},
+		minor:           minor,
+		patch:           patch,
+		componentsValid: minorErr == nil && patchErr == nil,
+	}
+}
 
 func ParseRuntimeMajor(version string) RuntimeMajor {
-	match := stableRuntimeVersion.FindStringSubmatch(strings.TrimSpace(version))
-	if len(match) != 2 {
-		return RuntimeUnknown
-	}
-	if match[1] == "2" {
-		return RuntimeV2
-	}
-	return RuntimeV1
+	return parseRuntimeVersion(version).Major
+}
+
+// ProvidesPluginSDK uses the detected version components to identify V2 hosts
+// with built-in plugin modules. OpenCode 2.0.25 introduced host-provided
+// @opencode/plugin; a local SDK is optional tooling on these hosts, not a
+// prerequisite for loading plugins.
+func (version RuntimeEvidence) ProvidesPluginSDK() bool {
+	return version.Major == RuntimeV2 && version.componentsValid && (version.minor > 0 || version.patch >= 25)
 }
 
 type VersionCommandRunner func(context.Context, Command) (CommandOutput, error)
@@ -91,6 +126,18 @@ var ErrRuntimeVersionTimeout = errors.New("`opencode --version` timed out")
 var runtimeVersionTimeout = 15 * time.Second
 
 func DetectRuntimeMajor(ctx context.Context) (RuntimeMajor, error) {
+	version, err := DetectRuntimeVersion(ctx)
+	return version.Major, err
+}
+
+// DetectRuntimeVersion returns the major and exact stable version from the
+// same bounded executable probe.
+func DetectRuntimeVersion(ctx context.Context) (RuntimeVersion, error) {
+	evidence, err := DetectRuntimeEvidence(ctx)
+	return evidence.RuntimeVersion, err
+}
+
+func DetectRuntimeEvidence(ctx context.Context) (RuntimeEvidence, error) {
 	ctx, cancel := context.WithTimeout(ctx, runtimeVersionTimeout)
 	defer cancel()
 	probe := Command{Path: "opencode", Args: []string{"--version"}, OutputLimit: 4096}
@@ -106,14 +153,14 @@ func DetectRuntimeMajor(ctx context.Context) (RuntimeMajor, error) {
 		}
 	}
 	if err == nil && len(output.Stdout) <= 4096 && len(output.Stderr) <= 4096 {
-		if major := ParseRuntimeMajor(string(output.Stdout)); major != RuntimeUnknown {
-			return major, nil
+		if version := parseRuntimeVersion(string(output.Stdout)); version.Major != RuntimeUnknown {
+			return version, nil
 		}
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return RuntimeUnknown, fmt.Errorf("%w after %s; managed runtime assets were not selected", ErrRuntimeVersionTimeout, runtimeVersionTimeout)
+		return RuntimeEvidence{}, fmt.Errorf("%w after %s; managed runtime assets were not selected", ErrRuntimeVersionTimeout, runtimeVersionTimeout)
 	}
-	return RuntimeUnknown, errors.New("OpenCode runtime version unavailable or unsupported; managed runtime assets were not selected")
+	return RuntimeEvidence{}, errors.New("OpenCode runtime version unavailable or unsupported; managed runtime assets were not selected")
 }
 
 // brokenManagedLauncherFallback resolves an alternate executable only when

@@ -6,9 +6,10 @@ Other platforms: [macOS](gentle-shell-macos-install.md) and [Windows](gentle-she
 
 ## Requirements
 
-- Non-root Linux amd64; an already-qualified execution boundary or an existing delegated **systemd user manager >=254**. No sudo, new-delegation or container fallback.
+- Non-root Linux amd64; an already-qualified execution boundary or an existing delegated **systemd user manager >=254**. No sudo, new-delegation or container fallback. Other architectures (for example arm64) are refused at inspect, before any download, with `unsupported host: Linux <arch>; supported: Linux amd64 ...`.
+- The target parent must be on a mount that allows execution. A `noexec` mount is refused at inspect, before any download; choose a target under your home directory or remount without `noexec`.
 - **Root opt-in**: root installs refuse by default with a full explanation. A root operator may accept the risk explicitly — `--accept-root-risk` on the CLI, or typing `I accept the risk` on the installer TUI warning screen — and every accepted root run then uses the same sandbox properties through a transient **system** unit, records `rootRisk` in the manifest, and prints a sandbox-disabled warning on every launch. Delegated operations refuse with named causes where root has no support (for example the fresh native slice); the private-sandbox guarantees never silently pretend to hold for root.
-- Physical execution checks: cgroup2, capabilities **0**, NoNewPrivs **1**, memory **3 GiB**, swap **0**, CPU **1**, tasks **64**. Missing prerequisites refuse before package JavaScript runs.
+- Physical execution checks: cgroup2, capabilities **0**, NoNewPrivs **1**, memory **8 GiB**, swap **0**, CPU **4**, tasks **512** by default ([adjustable](#unit-limits)). Missing prerequisites refuse before package JavaScript runs.
 - The manager route requires a physically trusted stock `/usr/bin/setpriv` (util-linux). It clears inherited/ambient capabilities and sets NoNewPrivs before the supervisor starts; the supervisor still verifies all four active capability sets, UID and exact cgroup limits. The manager and its bounding set are not reconfigured; this is not full Guest qualification.
 - Selected roots and target parent: owned, private and on one filesystem. Use absolute paths containing only ASCII letters, digits, `/`, `_`, `.` and `-`, including parents; aliases/collisions refuse. TARGET, selected prefix and agent must be mutually disjoint (none contains another).
 - Supervisor executable and ancestors: current-user or root owned, not group/other writable; only root-owned sticky `/tmp` is excepted. Refusals name the unsafe ancestor. Use a qualifying location, not permission changes to an unrelated shared prefix.
@@ -51,7 +52,17 @@ For Shared, use `--mode shared` and supply `--prefix /owned/selected-prefix --ag
 
 Launch `TARGET/bin/gentle-shell` or `TARGET/bin/pi`. Normal launches have no installer menu; `TARGET/bin/gentle-shell install` reopens it. Separate publishes `~/.local/bin/gentle-shell` and `~/.local/bin/gs`. When `~/.local/bin` is not on the PATH of the terminal that started the install, it appends one marked line, `export PATH="$HOME/.local/bin:$PATH" # gentle-ai: gentle-shell launcher`, to the startup file your shell reads for new terminals: `$ZDOTDIR/.zshrc` (or `~/.zshrc`) for zsh, `~/.bashrc` for bash, `conf.d/gentle-ai-shell.fish` (the same line in fish syntax) for fish, and `~/.profile` otherwise. It never writes through a symlink, never adds the line twice, and prints the line to add by hand when it may not edit that file. Uninstall removes exactly that line and deletes the file only when nothing at all is left in it (0 bytes). The installer does not otherwise modify PATH or shell files, replace an unrelated `pi`, or require a root installation.
 
-The installer TUI runs the portable direct worker, so it first probes the delegated systemd unit every later launch uses. When that probe fails (for example no `XDG_RUNTIME_DIR=/run/user/UID` or no user manager), the install is refused **before any change**: no target, launcher or registry entry is created. A published installation is recorded in `~/.gentle-ai/shell-installs.json` (0600) for Manage. That directory may be gentle-ai's usual `0755` state directory, but it must be owned by you, not a symlink, and not writable by group or others. If the installation cannot be recorded, the completion output says so; the installation itself is kept.
+The installer TUI runs the portable direct worker, so it first probes the delegated systemd unit every later launch uses. When that probe fails (for example no `XDG_RUNTIME_DIR=/run/user/UID` or no user manager), the install is refused **before any change**: no target, launcher or registry entry is created. The refusal names the condition that failed and how to fix it:
+
+| Refusal names | Fix |
+| --- | --- |
+| `XDG_RUNTIME_DIR is unset` or `XDG_RUNTIME_DIR is "<value>", expected "/run/user/UID"` | Log in as this user through a systemd session (desktop, console or ssh with pam_systemd). A `su` or `sudo` shell keeps another user's value. |
+| `/run/user/UID/bus does not exist` (or is not a socket, or not owned by you) | Start the user manager: log in through a systemd session or run `loginctl enable-linger $USER`. On WSL, set `[boot] systemd=true` in `/etc/wsl.conf` and run `wsl --shutdown`. |
+| `version >=254 required: found "249"` | Use a distribution that ships systemd 254 or newer (for example Ubuntu 24.04 or Debian 13). |
+
+A published installation is recorded in `~/.gentle-ai/shell-installs.json` (0600) for Manage. That directory may be gentle-ai's usual `0755` state directory, but it must be owned by you, not a symlink, and not writable by group or others. If the installation cannot be recorded, the completion output says so; the installation itself is kept.
+
+Reconfiguring or updating an installation moves the previous tree aside to `TARGET.replaced-<UTC timestamp>`. The installer never deletes these backups on Linux or macOS; remove the ones you no longer need yourself.
 
 On the Stable SDK channel, gentle-pi is installed at the newest release of the reviewed supplier list, and every update check compares the installed version against that list live — a newly reviewed release needs no gentle-ai rebuild. See [the Stable trust boundary](gentle-shell-stable-trust-boundary.md) for which authority admits supplier code and what an attacker would need.
 
@@ -143,6 +154,22 @@ If TARGET was already removed, this recovery command cannot reconstruct its lost
 Without an intact recovery snapshot, do not reinstall into the damaged target. Keep the previous target, agent configuration/history and evidence; inspect and confirm a **different, empty TARGET** using the Separate commands above, then use its bindings.
 
 There is no automatic migration. Review user-authored data before manual transfer; **do not copy managed `npmCommand`, package registrations or runtime files** from the damaged installation. A valid saved upgrade snapshot can instead use the recovery route.
+
+## Downloads on slow or flaky networks
+
+The pinned fd, ripgrep and CodeGraph archives have no whole-download deadline. A transfer fails only when it receives no data for 60 seconds, or after a 30-minute ceiling. Connection resets, timeouts, temporary DNS errors and HTTP 5xx or 429 responses are retried up to three attempts with backoff; the pinned Node archive gets the same retries. Other HTTP errors and any size or SHA-256 mismatch fail at once. fd and ripgrep redirects are accepted to any HTTPS host under `githubusercontent.com`; the pinned SHA-256 and size remain the integrity check.
+
+## Unit limits
+
+Each launch runs in a transient user unit with an exact budget. The default is 4 CPUs, 8 GiB memory, no swap and 512 tasks. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or killed by the memory limit:
+
+```bash
+gentle-ai shell limits                                   # show the current budget
+gentle-ai shell limits --cpus 6 --memory 12G --swap 8G --tasks 2048
+gentle-ai shell limits --reset                           # back to the defaults
+```
+
+The setting is per user (`~/.gentle-ai/shell-limits.json`) and applies from the next launch. Flags left out keep their value. Values must be finite: 1 CPU up to the host count, 1G to 1T memory, up to 1T swap, 512 to 65536 tasks. Sizes are rounded down to a whole MiB, because the kernel stores memory limits in pages. Native installs keep their slice at the defaults, so the setting applies to the Separate unit. The unit is created with these values and the inner leaf check verifies them exactly, so an edited or invalid setting refuses the launch instead of running unbounded.
 
 ## Safety limits
 
