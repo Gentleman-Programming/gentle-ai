@@ -1361,8 +1361,10 @@ func userLaunchCommand(ctx context.Context, root string, manifest userManifest, 
 	// Git writes still take their mandatory locks.
 	// The launched program is Gentle Shell: gentle-pi publishes its desktop feed only when
 	// the program identity says so (Gentleman-Programming/gentle-shell#3419). The service env
-	// below is replaced here, so the entry belongs to this list.
-	cmd.Env = append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0", "PI_PROGRAM_STATUS_APP=gentle-shell")
+	// below is replaced here, so the entry belongs to this list. Stock `pi` and
+	// `gentle-shell` share this launch (one binding, hash-verified on reread), so both carry
+	// the identity by design; the PNPM launcher splits roles instead.
+	cmd.Env = append(append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0"), userProgramIdentityEnv()...)
 	// Shared memory: only the outer entry's Engram decision, never caller env;
 	// a Separate launch without one runs with memory disabled.
 	cmd.Env = append(cmd.Env, userEngramSeparateLaunch(manifest.Mode, userEngramContextEnv(ctx))...)
