@@ -154,12 +154,8 @@ func TestAdmitArtifactRequiresCompletedBoundInScopeInspection(t *testing.T) {
 // read/access-failure phrase family evidenceReportsUnavailableInspection
 // recognizes must not flip a completed inspection to incomplete, and a
 // genuinely incomplete typed status must still refuse regardless of what the
-// evidence text says. A narrow defense-in-depth backstop still catches
-// evidence squarely inside that phrase family even when the typed status
-// claims "completed" (finding R4-false-completion-backstop-removed): Status
-// is produced by a non-deterministic model, so a reviewer that could not
-// read the candidate but leaves Status at "completed" while its evidence
-// names a read/access failure must still be caught.
+// evidence text says. Issue #4308 removed the former evidence-phrase backstop:
+// the typed status is the only admission-incomplete signal for reviewers.
 func TestAdmitArtifactIgnoresFreeTextInspectionClaims(t *testing.T) {
 	t.Run("unavailable wording outside the phrase family with completed status is admitted", func(t *testing.T) {
 		_, _, request := admittedArtifactFixture(t)
@@ -182,17 +178,30 @@ func TestAdmitArtifactIgnoresFreeTextInspectionClaims(t *testing.T) {
 		}
 	})
 
-	t.Run("read/access-failure evidence with completed status is refused by the backstop", func(t *testing.T) {
-		_, _, request := admittedArtifactFixture(t)
-		request.Result.Evidence = []string{"inspection blocked: read " + "access " + "denied for the candidate diff"}
-		_, admission, err := AdmitArtifact(t.Context(), request)
-		if err == nil || admission.Decision != ArtifactAdmissionIncomplete {
-			t.Fatalf("AdmitArtifact() decision = %q, error = %v; want %q", admission.Decision, err, ArtifactAdmissionIncomplete)
+	t.Run("read/access-failure wording with completed status is admitted (#4308)", func(t *testing.T) {
+		for _, evidence := range []string{
+			"base files could not be inspected under the review scope",
+			"the revoked role now gets permission denied",
+			"access denied for anon",
+			"inspection blocked: read access denied for the candidate diff",
+		} {
+			_, _, request := admittedArtifactFixture(t)
+			request.Result.Evidence = []string{evidence}
+			_, admission, err := AdmitArtifact(t.Context(), request)
+			if err != nil || admission.Decision != ArtifactAdmissionCompleted {
+				t.Fatalf("evidence %q: decision = %q, error = %v; want %q", evidence, admission.Decision, err, ArtifactAdmissionCompleted)
+			}
 		}
-		if !strings.Contains(admission.Diagnostic, "could not be "+"inspected") ||
-			!strings.Contains(admission.Diagnostic, "inspection.status: \"unavailable\"") ||
-			!strings.Contains(admission.Diagnostic, "gentle-ai review capture-result") {
-			t.Fatalf("backstop diagnostic = %q", admission.Diagnostic)
+	})
+
+	t.Run("typed unavailable status with read-failure wording is still incomplete", func(t *testing.T) {
+		_, _, request := admittedArtifactFixture(t)
+		request.Inspection.Status = ArtifactInspectionUnavailable
+		request.Inspection.Reason = "frozen trees unreadable"
+		request.Result.Evidence = []string{"access denied for anon"}
+		_, admission, err := AdmitArtifact(t.Context(), request)
+		if err == nil || admission.Decision != ArtifactAdmissionIncomplete || !strings.Contains(admission.Diagnostic, "frozen trees unreadable") {
+			t.Fatalf("AdmitArtifact() decision = %q, diagnostic = %q, error = %v; want incomplete with reason", admission.Decision, admission.Diagnostic, err)
 		}
 	})
 }

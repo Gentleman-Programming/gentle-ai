@@ -497,32 +497,13 @@ func AdmitArtifact(ctx context.Context, request ArtifactAdmissionRequest) (LensR
 	// sentence that names what the candidate actually does. The fields that do
 	// carry path semantics (finding.location and proof_refs) are still
 	// adjudicated below, because those claim the reviewer read a file.
-	for _, evidence := range canonical.Evidence {
-		// Issue #4256: whether inspection was completed is decided primarily,
-		// above, by the typed request.Inspection.Status field -- by the time
-		// this loop runs, Status is guaranteed "completed" (unavailable and
-		// every other non-completed value already returned above). Free-text
-		// evidence is ordinarily the reviewer's own citations and rationale,
-		// not a second inspection-completeness signal, so this admission no
-		// longer treats a bare word like "unavailable" as disqualifying:
-		// evidence such as "the fixture was unavailable in the previous
-		// release" is ordinary review prose and must be admitted.
-		//
-		// A narrow defense-in-depth backstop remains (review finding
-		// R4-false-completion-backstop-removed): Status is produced by a
-		// non-deterministic model, so a reviewer that could not read the
-		// candidate but leaves Status at "completed" -- the schema's own
-		// first example -- while its evidence names a read/access failure in
-		// the same narrow phrase family evidenceReportsUnavailableInspection
-		// already recognizes (never a bare "unavailable") must still be
-		// caught here, not admitted as a false completion.
-		if evidenceReportsUnavailableInspection(evidence) {
-			return fail(ArtifactAdmissionIncomplete,
-				"reviewer evidence reports the candidate could not be inspected even though inspection.status is \"completed\"; "+
-					"declare inspection.status: \"unavailable\" with a non-empty inspection.reason instead of describing the failure only in evidence: "+
-					artifactRecaptureContinuation)
-		}
-	}
+	// Issues #4256/#4266/#4308: inspection completeness is decided only by the
+	// typed inspection.status checked above (a missing or non-"completed" value
+	// is already refused), never by scanning evidence prose; honest completed
+	// reviews may legitimately quote "permission denied" or "could not be
+	// inspected" about files outside the manifest. The remaining defense
+	// against a false "completed" is that typed field plus the inspection
+	// coverage check of the frozen manifest paths.
 	for _, finding := range canonical.Findings {
 		if _, duplicate := seenFindingIDs[finding.ID]; duplicate {
 			return fail(ArtifactAdmissionAmbiguous, "reviewer result repeats a finding ID")
