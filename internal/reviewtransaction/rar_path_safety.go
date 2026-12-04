@@ -345,7 +345,7 @@ func publishPrivateRARImmutable(path string, payload []byte) error {
 	if err := validatePrivateRARFile(tempPath); err != nil {
 		return err
 	}
-	if err := publishNoReplace(tempPath, path); err != nil {
+	if err := publishNoReplaceRetrying(tempPath, path); err != nil {
 		if !errors.Is(err, fs.ErrExist) {
 			return err
 		}
