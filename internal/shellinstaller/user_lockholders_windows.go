@@ -228,7 +228,11 @@ func userWindowsProcessImagePath(pid uint32) string {
 // userWindowsProcessImageName returns the executable base name of pid, or ""
 // when the process cannot be queried.
 func userWindowsProcessImageName(pid uint32) string {
-	return filepath.Base(userWindowsProcessImagePath(pid))
+	path := userWindowsProcessImagePath(pid)
+	if path == "" {
+		return ""
+	}
+	return filepath.Base(path)
 }
 
 // userWindowsOwnProcesses is the enumerator the busy retry consults for the

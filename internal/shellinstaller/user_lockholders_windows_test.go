@@ -337,3 +337,11 @@ func TestUserWindowsRunningUnderReportsOwnProcess(t *testing.T) {
 	}
 	t.Fatalf("own process %d not reported as running under %s: %+v", pid, root, holders)
 }
+
+// A failed process query must yield an empty name (not filepath.Base("") == "."),
+// so the Restart Manager caller keeps its AppName and "unknown process" fallbacks.
+func TestUserWindowsProcessImageNameEmptyWhenQueryFails(t *testing.T) {
+	if got := userWindowsProcessImageName(0); got != "" {
+		t.Fatalf("userWindowsProcessImageName(0) = %q, want empty", got)
+	}
+}
