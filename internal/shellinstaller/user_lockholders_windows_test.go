@@ -256,3 +256,84 @@ func TestUserWindowsLockHolderCandidatesDoNotFollowJunctions(t *testing.T) {
 		t.Fatalf("candidates = %v, want only %s (junction %s must not be followed)", files, filepath.Join(root, "plain"), junction)
 	}
 }
+
+// userWindowsFakeOwnProcesses replaces the own-process enumerator for one test.
+func userWindowsFakeOwnProcesses(t *testing.T, holders []userWindowsLockHolder, err error) {
+	t.Helper()
+	previous := userWindowsOwnProcesses
+	userWindowsOwnProcesses = func(string) ([]userWindowsLockHolder, error) { return holders, err }
+	t.Cleanup(func() { userWindowsOwnProcesses = previous })
+}
+
+func TestUserWindowsPathUnder(t *testing.T) {
+	root := `C:\Users\devel\AppData\Local\gentle-shell\install`
+	cases := map[string]bool{
+		root + `\supervisor.exe`:        true,
+		root + `\runtime\node\node.exe`: true,
+		root:                            false, // the root itself is not a file under it
+		`C:\Users\devel\AppData\Local\gentle-shell\installation\supervisor.exe`:  false, // sibling prefix
+		`C:\Users\devel\AppData\Local\gentle-shell\install-other\supervisor.exe`: false,
+		`C:\other\supervisor.exe`: false,
+	}
+	for path, want := range cases {
+		if got := userWindowsPathUnder(path, root); got != want {
+			t.Errorf("userWindowsPathUnder(%q, %q) = %v, want %v", path, root, got, want)
+		}
+	}
+	if !userWindowsPathUnder(`c:\users\DEVEL\appdata\local\gentle-shell\install\supervisor.exe`, root) {
+		t.Fatalf("case-insensitive path comparison failed")
+	}
+}
+
+func TestUserWindowsRetryBusyNamesOwnProcesses(t *testing.T) {
+	root := t.TempDir()
+	userWindowsFakeLockHolders(t, nil, nil)
+	userWindowsFakeOwnProcesses(t, []userWindowsLockHolder{{PID: 2340, Name: "supervisor.exe"}, {PID: 32348, Name: "node.exe"}}, nil)
+
+	err := userWindowsRetryBusy(root, userWindowsPersistentlyDenied)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("busy error lost its Windows cause: %v", err)
+	}
+	message := err.Error()
+	for _, want := range []string{
+		fmt.Sprintf("gentle-shell is still running from %s", root),
+		"supervisor.exe (PID 2340)",
+		"node.exe (PID 32348)",
+		"exit gentle-shell and run the update from a terminal outside it",
+	} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("busy error %q does not contain %q", message, want)
+		}
+	}
+	// A plain terminal with its working directory inside root has no image
+	// under root, so the generic working-directory hint is kept alongside the
+	// named gentle-shell processes.
+	if !strings.Contains(message, fmt.Sprintf("a program may also be running with its working directory inside %s", root)) {
+		t.Fatalf("busy error must keep the working-directory hint: %q", message)
+	}
+}
+
+// The own-process enumerator sees the gentle-shell processes that Restart
+// Manager cannot: it reports the test binary itself, whose image lives under
+// its own directory.
+func TestUserWindowsRunningUnderReportsOwnProcess(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(exe)
+	holders, err := userWindowsRunningUnder(root)
+	if err != nil {
+		t.Fatalf("running-under enumeration failed: %v", err)
+	}
+	pid := uint32(os.Getpid())
+	for _, holder := range holders {
+		if holder.PID == pid {
+			if !strings.EqualFold(holder.Name, filepath.Base(exe)) {
+				t.Fatalf("own process named %q, want %q", holder.Name, filepath.Base(exe))
+			}
+			return
+		}
+	}
+	t.Fatalf("own process %d not reported as running under %s: %+v", pid, root, holders)
+}

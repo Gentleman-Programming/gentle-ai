@@ -63,22 +63,34 @@ type userWindowsRmProcessInfo struct {
 	Restartable      int32
 }
 
+// userWindowsHolderNames renders the holders as "name (PID n)" entries joined
+// by ", ".
+func userWindowsHolderNames(holders []userWindowsLockHolder) string {
+	names := make([]string, 0, len(holders))
+	for _, holder := range holders {
+		names = append(names, fmt.Sprintf("%s (PID %d)", holder.Name, holder.PID))
+	}
+	return strings.Join(names, ", ")
+}
+
 // userWindowsBusyError builds the final busy error. Holder enumeration only
 // appends to the existing message: when it fails the message is unchanged.
 // Otherwise it names the holders it found and always adds the
 // working-directory case Restart Manager cannot see, because a named holder
 // does not rule out a second process whose working directory is inside root.
+// Independently of Restart Manager it names the processes whose executable
+// image lives under root: those are the gentle-shell processes that block a
+// directory rename while running from the installation.
 func userWindowsBusyError(root string, cause error) error {
 	message := fmt.Sprintf("a file under %s is still in use by another program (for example an antivirus scan or an open editor or terminal); close it and retry", root)
 	if holders, err := userWindowsLockHolders(root); err == nil {
 		if len(holders) > 0 {
-			names := make([]string, 0, len(holders))
-			for _, holder := range holders {
-				names = append(names, fmt.Sprintf("%s (PID %d)", holder.Name, holder.PID))
-			}
-			message += fmt.Sprintf("; processes holding files under %s: %s", root, strings.Join(names, ", "))
+			message += fmt.Sprintf("; processes holding files under %s: %s", root, userWindowsHolderNames(holders))
 		}
 		message += fmt.Sprintf("; a program may also be running with its working directory inside %s (for example a terminal or a WSL session)", root)
+	}
+	if own, err := userWindowsOwnProcesses(root); err == nil && len(own) > 0 {
+		message += fmt.Sprintf("; gentle-shell is still running from %s: %s; exit gentle-shell and run the update from a terminal outside it", root, userWindowsHolderNames(own))
 	}
 	return fmt.Errorf("%w; %s", cause, message)
 }
@@ -197,9 +209,9 @@ func userWindowsRmList(session uint32) ([]userWindowsRmProcessInfo, error) {
 	return nil, errors.New("RmGetList: holder list kept growing")
 }
 
-// userWindowsProcessImageName returns the executable base name of pid, or ""
+// userWindowsProcessImagePath returns the full executable path of pid, or ""
 // when the process cannot be queried.
-func userWindowsProcessImageName(pid uint32) string {
+func userWindowsProcessImagePath(pid uint32) string {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		return ""
@@ -210,5 +222,73 @@ func userWindowsProcessImageName(pid uint32) string {
 	if err := windows.QueryFullProcessImageName(process, 0, &buffer[0], &size); err != nil {
 		return ""
 	}
-	return filepath.Base(windows.UTF16ToString(buffer[:size]))
+	return windows.UTF16ToString(buffer[:size])
+}
+
+// userWindowsProcessImageName returns the executable base name of pid, or ""
+// when the process cannot be queried.
+func userWindowsProcessImageName(pid uint32) string {
+	return filepath.Base(userWindowsProcessImagePath(pid))
+}
+
+// userWindowsOwnProcesses is the enumerator the busy retry consults for the
+// gentle-shell processes that run from the installation; tests replace it.
+var userWindowsOwnProcesses = userWindowsRunningUnder
+
+// userWindowsRunningUnder returns the processes whose executable image lives
+// under root. Restart Manager reports file-lock holders but cannot see a
+// process whose working directory is inside root, which is exactly what
+// blocks renaming a directory on Windows. The image path is a reliable proxy
+// for the gentle-shell processes started from the installation. Diagnostic
+// only: nothing here stops, signals or kills a process.
+func userWindowsRunningUnder(root string) ([]userWindowsLockHolder, error) {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseHandle(snapshot)
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snapshot, &entry); err != nil {
+		return nil, err
+	}
+	seen := make(map[uint32]bool)
+	holders := make([]userWindowsLockHolder, 0)
+	for {
+		pid := entry.ProcessID
+		if pid != 0 && !seen[pid] {
+			if image := userWindowsProcessImagePath(pid); image != "" && userWindowsPathUnder(image, rootAbs) {
+				seen[pid] = true
+				name := filepath.Base(image)
+				if name == "" {
+					name = windows.UTF16ToString(entry.ExeFile[:])
+				}
+				if name == "" {
+					name = "unknown process"
+				}
+				holders = append(holders, userWindowsLockHolder{PID: pid, Name: name})
+			}
+		}
+		if err := windows.Process32Next(snapshot, &entry); err != nil {
+			break
+		}
+	}
+	sort.Slice(holders, func(i, j int) bool { return holders[i].PID < holders[j].PID })
+	return holders, nil
+}
+
+// userWindowsPathUnder reports whether path is a file strictly under root.
+// Windows paths are compared case-insensitively so a differently-cased drive
+// or root spelling never hides a holder.
+func userWindowsPathUnder(path, root string) bool {
+	p := filepath.Clean(path)
+	r := filepath.Clean(root)
+	if strings.EqualFold(p, r) {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(p), strings.ToLower(r)+string(filepath.Separator))
 }
