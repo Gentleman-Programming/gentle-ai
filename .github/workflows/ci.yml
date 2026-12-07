@@ -79,9 +79,9 @@ jobs:
   # required gate over all of them, so none of this stops blocking a merge.
   #
   # The shards are the Windows Full Suite selectors grouped by its measured
-  # cost. Together they claim every ^Test[A-Z] name, a superset of what
-  # TestWindowsFullSuiteShardsCoverEveryTestName proves the Windows shards
-  # claim, so no internal/cli test can fall out of this lane unnoticed.
+  # cost. Together they claim every ^Test[A-Z] name plus Example and Fuzz
+  # functions; TestWindowsFullSuiteShardsCoverEveryTestName fails on any Test
+  # name outside ^Test[A-Z], so no internal/cli test can fall out unnoticed.
   unit-tests-cli:
     name: Unit Tests (internal/cli ${{ matrix.shard.name }})
     needs: go-format
@@ -95,7 +95,7 @@ jobs:
           - name: n-p-q-s-z
             run: ^Test[NPQS-Z]
           - name: r
-            run: ^TestR
+            run: ^TestR|^Example|^Fuzz
     steps:
       - name: Checkout exact event candidate
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1

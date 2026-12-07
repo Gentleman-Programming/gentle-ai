@@ -90,6 +90,17 @@ func TestRequiredChecksFailClosedWhenFormatFails(t *testing.T) {
 				}
 			}
 
+			if job.id == "unit-tests" {
+				// The gate runs with if: always(), so it must also fail when a
+				// unit test job failed, was skipped or was cancelled.
+				for _, dependency := range []string{"unit-tests-cli", "unit-tests-rest", "unit-tests-bench"} {
+					check := "test '${{ needs." + dependency + ".result }}' = success\n"
+					if !strings.Contains(section, check) {
+						t.Fatalf("unit-tests gate does not require %s to succeed: missing %q", dependency, check)
+					}
+				}
+			}
+
 			expensiveSteps := section[strings.Index(section, guard)+len(guard):]
 			if strings.Contains(expensiveSteps, "\n        if:") || strings.Contains(section, "continue-on-error:") {
 				t.Fatalf("%s can bypass the failed format guard", job.id)
