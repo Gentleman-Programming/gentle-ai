@@ -47,8 +47,10 @@ func TestRequiredChecksFailClosedWhenFormatFails(t *testing.T) {
 		"        if: needs.go-format.result != 'success'\n" +
 		"        run: exit 1\n"
 
-	jobs := []struct{ id, next string }{
-		{id: "unit-tests", next: "windows-runtime"},
+	jobs := []struct{ id, next, needs string }{
+		// unit-tests is the gate over the parallel unit test jobs, which all need
+		// go-format and are skipped when it fails, so the gate still fails closed.
+		{id: "unit-tests", next: "windows-runtime", needs: "[go-format, unit-tests-cli, unit-tests-rest, unit-tests-bench]"},
 		// The sharded Windows full suite is deliberately NOT here: it lives in
 		// its own workflow while the pre-existing Windows failures it exposed
 		// are paid down, so it is not one of ci.yml's required checks and owes
@@ -78,7 +80,11 @@ func TestRequiredChecksFailClosedWhenFormatFails(t *testing.T) {
 				}
 				section = section[:end]
 			}
-			for _, required := range []string{"    needs: go-format\n", "    if: always()\n", guard} {
+			needs := job.needs
+			if needs == "" {
+				needs = "go-format"
+			}
+			for _, required := range []string{"    needs: " + needs + "\n", "    if: always()\n", guard} {
 				if !strings.Contains(section, required) {
 					t.Fatalf("%s missing fail-closed contract %q", job.id, required)
 				}
