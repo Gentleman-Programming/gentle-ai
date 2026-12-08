@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -97,9 +98,13 @@ func userWindowsStart(command *exec.Cmd, budget UserUnitLimits) (func() error, e
 	if err != nil {
 		return nil, err
 	}
-	release := func() error {
-		return errors.Join(windows.TerminateJobObject(job, 1), windows.CloseHandle(job))
+	port := userWindowsLimitPort(job)
+	stop := func(report io.Writer) error {
+		terminated := windows.TerminateJobObject(job, 1)
+		userWindowsLimitReport(port, budget, report)
+		return errors.Join(terminated, windows.CloseHandle(job))
 	}
+	release := func() error { return stop(nil) } // A refused start reports nothing.
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 	if command.WaitDelay == 0 {
 		command.WaitDelay = 2 * time.Second
@@ -128,7 +133,10 @@ func userWindowsStart(command *exec.Cmd, budget UserUnitLimits) (func() error, e
 	if status != 0 || closeErr != nil {
 		return refuse(errors.Join(fmt.Errorf("resume bound Windows process: NTSTATUS %#x", status), closeErr))
 	}
-	return release, nil
+	// The caller's release also reports a limit the job posted a message for,
+	// on the stderr the caller gave the child. Callers release after Wait, so
+	// nothing else is writing to it.
+	return func() error { return stop(command.Stderr) }, nil
 }
 
 const (
