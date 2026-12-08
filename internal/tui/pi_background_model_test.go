@@ -9,6 +9,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/pipeline"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/planner"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/tui/screens"
 )
@@ -32,23 +33,40 @@ func TestPiBackgroundPromptVisibility(t *testing.T) {
 	if state.Screen != ScreenPiBackground {
 		t.Fatalf("screen = %v, want ScreenPiBackground", state.Screen)
 	}
-	if !strings.Contains(state.View(), "Enable managed background subagents") {
-		t.Fatalf("pi background prompt missing enable choice:\n%s", state.View())
+	if !strings.Contains(state.View(), "Enable managed background subagents (recommended)") {
+		t.Fatalf("pi background prompt missing recommended enable choice:\n%s", state.View())
+	}
+	if state.Cursor != 0 || screens.PiBackgroundOptions()[0] != "Enable managed background subagents (recommended)" {
+		t.Fatalf("default cursor = %d on %q, want the enable choice", state.Cursor, screens.PiBackgroundOptions()[state.Cursor])
 	}
 }
 
 func TestPiBackgroundPriorStateSkipsPrompt(t *testing.T) {
 	t.Setenv(cli.PiBackgroundSubagentsEnv, "")
-	for _, want := range []model.PiBackgroundIntent{model.PiBackgroundOn, model.PiBackgroundOff} {
-		t.Run(string(want), func(t *testing.T) {
-			m := piSDDReviewModel(want)
+	for _, tt := range []struct {
+		name        string
+		prior       model.PiBackgroundIntent
+		recorded    bool
+		want        model.PiBackgroundIntent
+		wantPersist model.PiBackgroundIntent
+	}{
+		{name: "on", prior: model.PiBackgroundOn, want: model.PiBackgroundOn},
+		{name: "off after the switch", prior: model.PiBackgroundOff, recorded: true, want: model.PiBackgroundOff},
+		{name: "off is switched on once", prior: model.PiBackgroundOff, want: model.PiBackgroundOn, wantPersist: model.PiBackgroundOn},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{PiBackgroundIntent: tt.prior, PiBackgroundDefaultOn: tt.recorded})
+			m.Screen = ScreenReview
+			m.Cursor = 0
+			m.Selection.Agents = []model.AgentID{model.AgentPi}
+			m.Selection.Components = []model.ComponentID{model.ComponentEngram}
 			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 			state := updated.(Model)
 			if state.Screen != ScreenInstalling {
 				t.Fatalf("screen = %v, want ScreenInstalling", state.Screen)
 			}
-			if state.PiBackgroundIntent != want || state.PiBackgroundPersist != "" {
-				t.Fatalf("pi background intent/persist = %q/%q, want %q/empty", state.PiBackgroundIntent, state.PiBackgroundPersist, want)
+			if state.PiBackgroundIntent != tt.want || state.PiBackgroundPersist != tt.wantPersist {
+				t.Fatalf("pi background intent/persist = %q/%q, want %q/%q", state.PiBackgroundIntent, state.PiBackgroundPersist, tt.want, tt.wantPersist)
 			}
 			if cmd == nil {
 				t.Fatal("install command = nil")

@@ -711,6 +711,9 @@ type Model struct {
 	PiBackgroundIntent         model.PiBackgroundIntent
 	PiBackgroundPersist        model.PiBackgroundIntent
 	piBackgroundPromptOriginal model.PiBackgroundIntent
+	// piBackgroundDefaultOn is the persisted marker that a saved off was chosen
+	// after Pi background became on by default.
+	piBackgroundDefaultOn bool
 
 	// SelectedBackup holds the manifest chosen on ScreenBackups, used by the
 	// restore confirmation and result screens.
@@ -951,6 +954,7 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 		Detection:             detection,
 		BackgroundIntent:      s.BackgroundIntent,
 		PiBackgroundIntent:    s.PiBackgroundIntent,
+		piBackgroundDefaultOn: s.PiBackgroundDefaultOn,
 		UninstallAgents:       agents,
 		UninstallComponents:   defaultUninstallComponents(),
 		UninstallEngramScope:  model.EngramUninstallScopeGlobal,
@@ -2955,7 +2959,7 @@ func (m Model) confirmSelection() (tea.Model, tea.Cmd) {
 // prompts can appear in one review confirmation.
 func (m Model) continueToPiBackgroundOrInstall() (tea.Model, tea.Cmd) {
 	if m.shouldShowPiBackgroundScreen() {
-		resolution, err := cli.ResolvePiBackgroundInteractive(m.PiBackgroundIntent)
+		resolution, err := cli.ResolvePiBackgroundInteractive(m.PiBackgroundIntent, m.piBackgroundDefaultOn)
 		if err != nil {
 			m.Err = err
 			return m, nil

@@ -411,7 +411,7 @@ gentle-ai -v
 | `--scope`                     | Install scope for agent-scoped files: `global` (default, writes to each selected agent's global config directory) or `workspace` (writes to the current project root). Also settable via `GENTLE_AI_INSTALL_SCOPE` env var for CI/non-interactive use. |
 | `--channel`                   | Release channel: `stable` (default), `beta`, or `nightly` (alias for `beta`). Also settable via `GENTLE_AI_CHANNEL`. |
 | `--opencode-background-subagents` | OpenCode background subagents: `auto`, `on`, or `off`. Also settable via `GENTLE_AI_OPENCODE_BACKGROUND_SUBAGENTS`. See [below](#background-subagent-flags). |
-| `--pi-background-subagents`   | Pi background-subagent policy projected for `gentle-pi`: `auto`, `on`, or `off`. Also settable via `GENTLE_AI_PI_BACKGROUND_SUBAGENTS`. |
+| `--pi-background-subagents`   | Pi background-subagent policy projected for `gentle-pi`: `auto`, `on`, or `off` (on by default). Also settable via `GENTLE_AI_PI_BACKGROUND_SUBAGENTS`. See [below](#background-subagent-flags). |
 | `--pi-exclude-package`        | Managed Pi package sources to skip during the `pi` install (comma-separated, repeatable), for example `npm:gentle-pi`. Allowed: `npm:gentle-pi`, `npm:pi-web-access`, `npm:pi-btw`; `npm:gentle-engram` cannot be excluded. Requires the `pi` agent. Also settable via `GENTLE_AI_PI_EXCLUDE_PACKAGES`; not saved in state, and an already-installed package is not removed. |
 | `--claude-orchestrator-modules` | Global Claude Code only: install the orchestrator as an always-loaded core plus on-demand modules in `~/.claude/gentle-ai/orchestrator/`. Off by default; rejected with `--scope workspace` or without `claude-code` in the selection. Sync, uninstall and restore limits: [Claude Code orchestrator modules](rollback.md#claude-code-orchestrator-modules-pilot). |
 | `--dry-run`                   | Preview the install plan without applying changes                                                                 |
@@ -424,7 +424,7 @@ A caller that keeps everything in its own folder, such as a bundled Gentle Shell
 | Variable | What moves | Path rule |
 | --- | --- | --- |
 | `GENTLE_AI_HOME` | Gentle AI's own state | Replaces `~/.gentle-ai`: `state.json` (and its lock), `managed-assets.manifest.json`, `managed-assets.journal`, `telemetry.json` (and its lock), `backups/`, and `pi-codegraph.json` or `pi-codegraph-<hash>.json`. Install, sync, restore and backup deletion all use it. |
-| `GENTLE_AI_PI_CONFIG_DIR` | gentle-pi's global config folder | The folder itself, the same one gentle-pi reads as `GENTLE_PI_CONFIG_HOME` (default `~/.pi/gentle-ai`). A global install or sync writes `<dir>/persona.json` and `<dir>/background-subagents.json`. It wins over `GENTLE_PI_CONFIG_HOME`, which keeps its current meaning here (`<GENTLE_PI_CONFIG_HOME>/gentle-ai/background-subagents.json`). Workspace installs still write `<workspace>/.pi/gentle-ai/persona.json`. |
+| `GENTLE_AI_PI_CONFIG_DIR` | gentle-pi's global config folder | The folder itself, the same one gentle-pi reads as `GENTLE_PI_CONFIG_HOME` (default `~/.pi/gentle-ai`). A global install or sync writes `<dir>/persona.json` and `<dir>/background-subagents.json` (with gentle-pi's `background-subagents-default-on.json` marker next to it). It wins over `GENTLE_PI_CONFIG_HOME`, which keeps its current meaning here (`<GENTLE_PI_CONFIG_HOME>/gentle-ai/background-subagents.json`). Workspace installs still write `<workspace>/.pi/gentle-ai/persona.json`. |
 | `GENTLE_AI_ENGRAM_BIN` | The Engram binary | An existing executable file. Install runs `<file> version` before writing anything, then uses that file for `engram setup` and agent configuration: no `brew`, no download, no `go install`, no PATH or registry change. While it is set, dependency detection runs no `git`, `curl`, `node`, `npm`, `brew` or `go` command and no `npm config get prefix`, because those probes only feed warnings and Engram acquisition. |
 
 Engram's memory data (`~/.engram`) is not moved. Combine these with `GENTLE_AI_NO_SELF_UPDATE=1` so the caller's pinned binary is not replaced.
@@ -446,7 +446,14 @@ Engram's memory data (`~/.engram`) is not moved. Combine these with `GENTLE_AI_N
 
 ### Background-subagent flags
 
-For both flags, the first value set wins: the CLI flag, then a non-empty env var, then the previously saved `on`/`off` choice, then `auto`. `auto` reuses a saved choice and never enables background subagents by itself; when nothing is saved, a non-interactive run resolves `auto` to `off`. Only an explicit `on` or `off` is saved for later runs.
+For both flags, the first value set wins: the CLI flag, then a non-empty env var, then the previously saved `on`/`off` choice, then `auto`. `auto` reuses a saved choice and never writes a policy by itself. Only an explicit `on` or `off` is saved for later runs.
+
+When nothing is saved, a non-interactive run resolves `auto` differently per agent:
+
+- OpenCode: `off`.
+- Pi: `on`, which is gentle-pi's own default, so no policy file is written. The interactive installer recommends `on`.
+
+Pi background subagents are on by default. A Pi `off` saved by an earlier version, when they were opt-in, is switched to `on` once, on the first install or sync of this version, and saved as `on`. An `off` you choose after that, with the flag, the env var, or the installer prompt, is kept and never switched again; an explicit `off` in that same first run also wins. Whenever Gentle AI writes `background-subagents.json` for gentle-pi, it also writes gentle-pi's `background-subagents-default-on.json` marker if missing, so gentle-pi does not switch that policy either.
 
 For OpenCode background execution, see [Native OpenCode background subagents](opencode-profiles.md).
 

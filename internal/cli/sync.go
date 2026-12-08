@@ -256,7 +256,9 @@ FLAGS
                                      auto inherits managed on/off, unsupported/unknown stays foreground, off removes only owned launchers
   --pi-background-subagents=auto|on|off
                                      Project the resolved Pi background-subagent policy for gentle-pi; env: GENTLE_AI_PI_BACKGROUND_SUBAGENTS
-                                     auto inherits managed on/off and never enables by itself; only managed policy files are ever overwritten
+                                     auto inherits a saved on/off; with none saved, gentle-pi's default (on) applies and no file is written
+                                     a saved off from before the default became on switches to on once; a later explicit off sticks
+                                     only managed policy files are ever overwritten
   --dry-run                          Preview plan without executing
   --help, -h                         Show this help
 
@@ -2269,10 +2271,7 @@ func persistSyncManagedAssetStateWithBackground(homeDir string, selection model.
 			latest.BackgroundIntent = background
 			shouldWrite = true
 		}
-		if piBackground != "" && latest.PiBackgroundIntent != piBackground {
-			latest.PiBackgroundIntent = piBackground
-			shouldWrite = true
-		}
+		latest.RecordPiBackground(piBackground)
 		now := time.Now().UTC()
 		latest.LastSyncedAt = &now
 		shouldWrite = true

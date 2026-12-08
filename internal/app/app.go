@@ -723,9 +723,7 @@ func tuiExecuteWithSDK(
 			if backgroundPersist != "" {
 				installState.BackgroundIntent = backgroundPersist
 			}
-			if piBackgroundPersist != "" {
-				installState.PiBackgroundIntent = piBackgroundPersist
-			}
+			installState.RecordPiBackground(piBackgroundPersist)
 			if writeErr := appStateWriteReconciled(homeDir, installState); writeErr != nil {
 				return fmt.Errorf("persist install state: %w", writeErr)
 			}

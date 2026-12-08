@@ -20,7 +20,7 @@ go run ./cmd/gentle-ai install [flags]
 - `--preset`: explicit preset id.
 - `--scope`: `global` (default, writes to each selected agent's global config directory) or `workspace` (writes agent-scoped files to the current project root `./`).
 - `--channel`: `stable` (default), `beta`, or `nightly` (alias for `beta`).
-- `--opencode-background-subagents`, `--pi-background-subagents`: `auto`, `on`, or `off`. Without a flag, env var, or saved choice, `auto` resolves to `off` in non-interactive runs.
+- `--opencode-background-subagents`, `--pi-background-subagents`: `auto`, `on`, or `off`. Without a flag, env var, or saved choice, OpenCode's `auto` resolves to `off` in non-interactive runs, while Pi's resolves to `on` (gentle-pi's own default) without writing a policy file. A Pi `off` saved before background subagents became on by default is switched to `on` once; an `off` you choose after that is kept.
 - `--pi-exclude-package`: comma-separated and repeatable managed Pi package sources to skip during the `pi` install, such as `npm:gentle-pi`. Requires the `pi` agent; `npm:gentle-engram` cannot be excluded. Install only.
 - `--dry-run`: render plan without executing.
 

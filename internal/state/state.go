@@ -156,6 +156,12 @@ type InstallState struct {
 	// an independent state contract.
 	PiBackgroundIntent model.PiBackgroundIntent `json:"pi_background_subagents,omitempty"`
 
+	// PiBackgroundDefaultOn records that PiBackgroundIntent was chosen after
+	// Pi background subagents became on by default, so a saved off is a real
+	// choice. Without it a saved off comes from the old opt-in default and is
+	// switched on once. Older versions ignore the unknown key when decoding.
+	PiBackgroundDefaultOn bool `json:"pi_background_default_on,omitempty"`
+
 	// LastSyncedAt records when this home directory last completed a
 	// successful sync. Nil for state files written before this field was added.
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
@@ -325,10 +331,22 @@ func MergeAgents(existing InstallState, newAgents []string) InstallState {
 		RDDMode:                     existing.RDDMode,
 		RDDModeRecordedAt:           existing.RDDModeRecordedAt,
 
-		BackgroundIntent:   existing.BackgroundIntent,
-		PiBackgroundIntent: existing.PiBackgroundIntent,
-		LastSyncedAt:       existing.LastSyncedAt,
+		BackgroundIntent:      existing.BackgroundIntent,
+		PiBackgroundIntent:    existing.PiBackgroundIntent,
+		PiBackgroundDefaultOn: existing.PiBackgroundDefaultOn,
+		LastSyncedAt:          existing.LastSyncedAt,
 	}
+}
+
+// RecordPiBackground saves a newly resolved Pi background choice. Every such
+// choice is made under the on-by-default policy, so it also sets the marker
+// that keeps a saved off from being switched on again. Empty is a no-op.
+func (s *InstallState) RecordPiBackground(intent model.PiBackgroundIntent) {
+	if intent == "" {
+		return
+	}
+	s.PiBackgroundIntent = intent
+	s.PiBackgroundDefaultOn = true
 }
 
 // Write persists the full install state to disk under the given home directory.
