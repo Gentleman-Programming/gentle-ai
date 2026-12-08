@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -47,14 +49,23 @@ func TestPiBackgroundPriorStateSkipsPrompt(t *testing.T) {
 		name        string
 		prior       model.PiBackgroundIntent
 		recorded    bool
+		gentlePi    bool
 		want        model.PiBackgroundIntent
 		wantPersist model.PiBackgroundIntent
 	}{
 		{name: "on", prior: model.PiBackgroundOn, want: model.PiBackgroundOn},
 		{name: "off after the switch", prior: model.PiBackgroundOff, recorded: true, want: model.PiBackgroundOff},
 		{name: "off is switched on once", prior: model.PiBackgroundOff, want: model.PiBackgroundOn, wantPersist: model.PiBackgroundOn},
+		{name: "off kept when gentle-pi already recorded its marker", prior: model.PiBackgroundOff, gentlePi: true, want: model.PiBackgroundOff, wantPersist: model.PiBackgroundOff},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			configDir := t.TempDir()
+			t.Setenv("GENTLE_AI_PI_CONFIG_DIR", configDir)
+			if tt.gentlePi {
+				if err := os.WriteFile(filepath.Join(configDir, "background-subagents-default-on.json"), []byte("{\"schema\":\"gentle-pi.background-subagents-default-on/v1\"}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{PiBackgroundIntent: tt.prior, PiBackgroundDefaultOn: tt.recorded})
 			m.Screen = ScreenReview
 			m.Cursor = 0

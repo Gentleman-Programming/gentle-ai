@@ -47,7 +47,10 @@ type PiBackgroundResolveInput struct {
 	PriorManaged model.PiBackgroundIntent
 	// DefaultOnRecorded is the persisted PiBackgroundDefaultOn marker.
 	DefaultOnRecorded bool
-	Interactive       bool
+	// GentlePiDefaultOnRecorded reports gentle-pi's own default-on marker in
+	// the config home the projection writes to.
+	GentlePiDefaultOnRecorded bool
+	Interactive               bool
 }
 
 // PiBackgroundResolution separates the winning intent from the concrete
@@ -71,7 +74,9 @@ type PiBackgroundResolution struct {
 // Unresolved non-interactive auto resolves to on, gentle-pi's own default,
 // without projecting a file. A prior off saved before the default became on
 // (no DefaultOnRecorded marker) is switched to on once and persisted; an
-// explicit CLI or env choice in the same run still wins.
+// explicit CLI or env choice in the same run still wins. When gentle-pi has
+// already recorded its own marker, its switch already ran and a later off is
+// the user's: the prior off is kept and persisted to record the marker.
 func ResolvePiBackground(input PiBackgroundResolveInput) (PiBackgroundResolution, error) {
 	cliValue, err := parsePiBackgroundIntent("explicit CLI", string(input.CLIValue), input.CLISet)
 	if err != nil {
@@ -86,7 +91,8 @@ func ResolvePiBackground(input PiBackgroundResolveInput) (PiBackgroundResolution
 		return PiBackgroundResolution{}, err
 	}
 
-	switched := prior == model.PiBackgroundOff && !input.DefaultOnRecorded
+	unrecordedOff := prior == model.PiBackgroundOff && !input.DefaultOnRecorded
+	switched := unrecordedOff && !input.GentlePiDefaultOnRecorded
 	if switched {
 		prior = model.PiBackgroundOn
 	}
@@ -127,8 +133,8 @@ func ResolvePiBackground(input PiBackgroundResolveInput) (PiBackgroundResolution
 			result.Effective = model.PiBackgroundOn
 		}
 	}
-	if switched && result.Persist == "" {
-		result.Persist = model.PiBackgroundOn
+	if unrecordedOff && result.Persist == "" {
+		result.Persist = prior
 	}
 	return result, nil
 }
@@ -144,17 +150,27 @@ func parsePiBackgroundIntent(source, raw string, present bool) (model.PiBackgrou
 	return parsed, nil
 }
 
-func resolvePiBackgroundCLI(set bool, raw string, persisted state.InstallState) (PiBackgroundResolution, error) {
+func resolvePiBackgroundCLI(homeDir string, set bool, raw string, persisted state.InstallState) (PiBackgroundResolution, error) {
 	envValue, envSet := os.LookupEnv(PiBackgroundSubagentsEnv)
 	return ResolvePiBackground(PiBackgroundResolveInput{
-		CLISet:            set,
-		CLIValue:          model.PiBackgroundIntent(raw),
-		EnvSet:            envSet,
-		EnvValue:          envValue,
-		PriorManaged:      persisted.PiBackgroundIntent,
-		DefaultOnRecorded: persisted.PiBackgroundDefaultOn,
-		Interactive:       false,
+		CLISet:                    set,
+		CLIValue:                  model.PiBackgroundIntent(raw),
+		EnvSet:                    envSet,
+		EnvValue:                  envValue,
+		PriorManaged:              persisted.PiBackgroundIntent,
+		DefaultOnRecorded:         persisted.PiBackgroundDefaultOn,
+		GentlePiDefaultOnRecorded: gentlePiDefaultOnRecorded(homeDir),
+		Interactive:               false,
 	})
+}
+
+// gentlePiDefaultOnRecorded reports whether gentle-pi's default-on marker
+// exists in the config home the projection writes to. An entry that cannot be
+// inspected counts as present, so an off is never switched on unverified.
+func gentlePiDefaultOnRecorded(homeDir string) bool {
+	path := filepath.Join(filepath.Dir(piBackgroundPolicyPath(homeDir)), piBackgroundDefaultOnMarker)
+	_, err := os.Lstat(path)
+	return !os.IsNotExist(err)
 }
 
 // ResolvePiBackgroundInteractive resolves the TUI's environment and persisted
@@ -163,12 +179,19 @@ func resolvePiBackgroundCLI(set bool, raw string, persisted state.InstallState) 
 // that requests the TUI choice screen.
 func ResolvePiBackgroundInteractive(prior model.PiBackgroundIntent, defaultOnRecorded bool) (PiBackgroundResolution, error) {
 	envValue, envSet := os.LookupEnv(PiBackgroundSubagentsEnv)
+	// Without a home the projection has nowhere to write either; treat the
+	// marker as present so an off is never switched on unverified.
+	gentlePiRecorded := true
+	if homeDir, err := osUserHomeDir(); err == nil {
+		gentlePiRecorded = gentlePiDefaultOnRecorded(homeDir)
+	}
 	return ResolvePiBackground(PiBackgroundResolveInput{
-		EnvSet:            envSet,
-		EnvValue:          envValue,
-		PriorManaged:      prior,
-		DefaultOnRecorded: defaultOnRecorded,
-		Interactive:       true,
+		EnvSet:                    envSet,
+		EnvValue:                  envValue,
+		PriorManaged:              prior,
+		DefaultOnRecorded:         defaultOnRecorded,
+		GentlePiDefaultOnRecorded: gentlePiRecorded,
+		Interactive:               true,
 	})
 }
 

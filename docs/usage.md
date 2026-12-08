@@ -453,7 +453,7 @@ When nothing is saved, a non-interactive run resolves `auto` differently per age
 - OpenCode: `off`.
 - Pi: `on`, which is gentle-pi's own default, so no policy file is written. The interactive installer recommends `on`.
 
-Pi background subagents are on by default. A Pi `off` saved by an earlier version, when they were opt-in, is switched to `on` once, on the first install or sync of this version, and saved as `on`. An `off` you choose after that, with the flag, the env var, or the installer prompt, is kept and never switched again; an explicit `off` in that same first run also wins. Whenever Gentle AI writes `background-subagents.json` for gentle-pi, it also writes gentle-pi's `background-subagents-default-on.json` marker if missing, so gentle-pi does not switch that policy either.
+Pi background subagents are on by default. A Pi `off` saved by an earlier version, when they were opt-in, is switched to `on` once, on the first install or sync of this version, and saved as `on`. An `off` you choose after that, with the flag, the env var, or the installer prompt, is kept and never switched again; an explicit `off` in that same first run also wins. If gentle-pi already has its `background-subagents-default-on.json` marker in its config folder, gentle-pi has already switched once, so the saved `off` is kept and recorded instead of switched. Whenever Gentle AI writes `background-subagents.json` for gentle-pi, it also writes gentle-pi's `background-subagents-default-on.json` marker if missing, so gentle-pi does not switch that policy either.
 
 For OpenCode background execution, see [Native OpenCode background subagents](opencode-profiles.md).
 

@@ -42,6 +42,8 @@ func TestResolvePiBackground(t *testing.T) {
 		{"prior managed off after the switch avoids prompt", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, DefaultOnRecorded: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff}},
 		{"prior off is switched on once", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
 		{"prior off is switched on once interactively without prompt", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
+		{"prior off kept when gentle-pi already recorded its marker", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, GentlePiDefaultOnRecorded: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
+		{"prior off kept interactively when gentle-pi already recorded its marker", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, GentlePiDefaultOnRecorded: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
 		{"explicit cli off wins over the switch", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundOff, PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
 		{"explicit env off wins over the switch", PiBackgroundResolveInput{EnvSet: true, EnvValue: "off", PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
 		{"explicit auto switches a prior off on once", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundAuto, PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
@@ -108,7 +110,7 @@ func TestResolvePiBackgroundPersistence(t *testing.T) {
 
 func TestPiBackgroundEnvResolutionOutranksPriorState(t *testing.T) {
 	t.Setenv(PiBackgroundSubagentsEnv, "on")
-	resolved, err := resolvePiBackgroundCLI(false, "", state.InstallState{PiBackgroundIntent: model.PiBackgroundOff})
+	resolved, err := resolvePiBackgroundCLI(t.TempDir(), false, "", state.InstallState{PiBackgroundIntent: model.PiBackgroundOff})
 	if err != nil || resolved.Effective != model.PiBackgroundOn || resolved.Persist != model.PiBackgroundOn {
 		t.Fatalf("environment resolution = %#v, err = %v", resolved, err)
 	}
@@ -623,5 +625,59 @@ func TestInstallStateMergesRecordPiBackgroundDefaultOn(t *testing.T) {
 	}
 	if got := mergeFullInstallState(existing, state.InstallState{}); got.PiBackgroundIntent != model.PiBackgroundOff || got.PiBackgroundDefaultOn {
 		t.Fatalf("merge without a new choice = %q/%v, want the prior off unmarked", got.PiBackgroundIntent, got.PiBackgroundDefaultOn)
+	}
+}
+
+func TestSyncPiBackgroundKeepsGentlePiOffChosenAfterItsMarker(t *testing.T) {
+	home := setupPiSyncHost(t)
+	t.Setenv(state.HomeEnv, "")
+	t.Setenv(PiConfigHomeEnv, "")
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", "")
+	t.Setenv(PiBackgroundSubagentsEnv, "")
+	policyPath := filepath.Join(home, ".pi", "gentle-ai", "background-subagents.json")
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{"pi"}, PiBackgroundIntent: model.PiBackgroundOff}); err != nil {
+		t.Fatal(err)
+	}
+	// gentle-pi switched once, then the user chose off with gentle-pi itself.
+	mustWriteFile(t, policyPath, []byte("{\n  \"schema\": \"gentle-pi.background-subagents/v1\",\n  \"policy\": \"off\"\n}\n"))
+	mustWriteFile(t, piBackgroundDefaultOnMarkerPath(home), []byte(wantPiBackgroundDefaultOnMarker))
+
+	result, err := RunSync([]string{"--agent", "pi", "--scope", "global"})
+	if err != nil {
+		t.Fatalf("RunSync() error = %v", err)
+	}
+	if result.PiBackground.Effective != model.PiBackgroundOff {
+		t.Fatalf("effective = %q, want off", result.PiBackground.Effective)
+	}
+	if _, policy := readPiBackgroundPolicy(t, policyPath); policy != "off" {
+		t.Fatalf("projected policy = %q, want off", policy)
+	}
+	persisted, err := state.Read(home)
+	if err != nil || persisted.PiBackgroundIntent != model.PiBackgroundOff || !persisted.PiBackgroundDefaultOn {
+		t.Fatalf("persisted = %q/%v, error = %v, want off with the default-on marker", persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOn, err)
+	}
+}
+
+func TestResolvePiBackgroundCLIReadsGentlePiMarker(t *testing.T) {
+	t.Setenv(PiBackgroundSubagentsEnv, "")
+	t.Setenv(PiConfigHomeEnv, "")
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", "")
+	home := t.TempDir()
+	prior := state.InstallState{PiBackgroundIntent: model.PiBackgroundOff}
+	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOn {
+		t.Fatalf("without gentle-pi marker = %#v, error = %v, want on", got, err)
+	}
+	mustWriteFile(t, piBackgroundDefaultOnMarkerPath(home), []byte(wantPiBackgroundDefaultOnMarker))
+	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOff || got.Persist != model.PiBackgroundOff {
+		t.Fatalf("with gentle-pi marker = %#v, error = %v, want off persisted", got, err)
+	}
+	override := t.TempDir()
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", override)
+	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOn {
+		t.Fatalf("marker outside the overridden config dir = %#v, error = %v, want on", got, err)
+	}
+	mustWriteFile(t, filepath.Join(override, "background-subagents-default-on.json"), []byte(wantPiBackgroundDefaultOnMarker))
+	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOff {
+		t.Fatalf("marker in the overridden config dir = %#v, error = %v, want off", got, err)
 	}
 }
