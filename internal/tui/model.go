@@ -2958,7 +2958,10 @@ func (m Model) confirmSelection() (tea.Model, tea.Cmd) {
 // unresolved. It mirrors the OpenCode gate and chains after it so both
 // prompts can appear in one review confirmation.
 func (m Model) continueToPiBackgroundOrInstall() (tea.Model, tea.Cmd) {
-	if m.shouldShowPiBackgroundScreen() {
+	// A pending decision from this session (a prompt answer, or a decision an
+	// earlier pass already resolved to persist) is kept as is: re-resolving it
+	// against the init-time state flag would treat it as legacy state.
+	if m.shouldShowPiBackgroundScreen() && m.PiBackgroundPersist == "" {
 		resolution, err := cli.ResolvePiBackgroundInteractive(m.PiBackgroundIntent, m.piBackgroundDefaultOnApplied)
 		if err != nil {
 			m.Err = err
