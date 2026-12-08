@@ -650,8 +650,8 @@ func TestTUIExecutePiBackgroundChoiceRecordsDefaultOnMarker(t *testing.T) {
 		t.Fatalf("tuiExecuteWithBackground() error = %v", result.Err)
 	}
 	got, err := state.Read(home)
-	if err != nil || got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOn {
-		t.Fatalf("persisted pi background = %q/%v, error = %v, want off with the default-on marker", got.PiBackgroundIntent, got.PiBackgroundDefaultOn, err)
+	if err != nil || got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOnApplied {
+		t.Fatalf("persisted pi background = %q/%v, error = %v, want off with the applied flag", got.PiBackgroundIntent, got.PiBackgroundDefaultOnApplied, err)
 	}
 }
 

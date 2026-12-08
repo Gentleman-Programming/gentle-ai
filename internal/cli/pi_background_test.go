@@ -10,6 +10,7 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
 
 func TestPiBackgroundIntentValidation(t *testing.T) {
@@ -39,15 +40,17 @@ func TestResolvePiBackground(t *testing.T) {
 		{"cli outranks env and prior", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundOff, EnvSet: true, EnvValue: "on", PriorManaged: model.PiBackgroundOn}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
 		{"env outranks prior", PiBackgroundResolveInput{EnvSet: true, EnvValue: "on", PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
 		{"prior managed on avoids prompt", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOn, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn}},
-		{"prior managed off after the switch avoids prompt", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, DefaultOnRecorded: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff}},
-		{"prior off is switched on once", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
-		{"prior off is switched on once interactively without prompt", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
-		{"prior off kept when gentle-pi already recorded its marker", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, GentlePiDefaultOnRecorded: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
-		{"prior off kept interactively when gentle-pi already recorded its marker", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, GentlePiDefaultOnRecorded: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
+		{"prior managed off after the switch avoids prompt", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, DefaultOnApplied: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff}},
+		{"prior off is switched on once", PiBackgroundResolveInput{PiSelected: true, PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
+		{"prior off is switched on once interactively without prompt", PiBackgroundResolveInput{PiSelected: true, PriorManaged: model.PiBackgroundOff, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOn, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
+		{"prior off kept when gentle-pi already recorded its marker", PiBackgroundResolveInput{PiSelected: true, PriorManaged: model.PiBackgroundOff, GentlePiMarkerPresent: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
+		{"prior off kept interactively when gentle-pi already recorded its marker", PiBackgroundResolveInput{PiSelected: true, PriorManaged: model.PiBackgroundOff, GentlePiMarkerPresent: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
+		{"prior off is not switched without Pi in the run", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff}},
+		{"prior off is not recorded without Pi in the run", PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, GentlePiMarkerPresent: true}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff}},
 		{"explicit cli off wins over the switch", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundOff, PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
 		{"explicit env off wins over the switch", PiBackgroundResolveInput{EnvSet: true, EnvValue: "off", PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundOff, Effective: model.PiBackgroundOff, Persist: model.PiBackgroundOff}},
-		{"explicit auto switches a prior off on once", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundAuto, PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
-		{"explicit auto keeps a prior off after the switch", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundAuto, PriorManaged: model.PiBackgroundOff, DefaultOnRecorded: true}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundOff}},
+		{"explicit auto switches a prior off on once", PiBackgroundResolveInput{PiSelected: true, CLISet: true, CLIValue: model.PiBackgroundAuto, PriorManaged: model.PiBackgroundOff}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundOn, Persist: model.PiBackgroundOn}},
+		{"explicit auto keeps a prior off after the switch", PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundAuto, PriorManaged: model.PiBackgroundOff, DefaultOnApplied: true}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundOff}},
 		{"unresolved interactive needs prompt", PiBackgroundResolveInput{Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundAuto, NeedsPrompt: true}},
 		{"unresolved noninteractive defaults on", PiBackgroundResolveInput{}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundOn}},
 		{"empty env is ignored", PiBackgroundResolveInput{EnvSet: true, Interactive: true}, PiBackgroundResolution{Intent: model.PiBackgroundAuto, Effective: model.PiBackgroundAuto, NeedsPrompt: true}},
@@ -91,8 +94,9 @@ func TestResolvePiBackgroundPersistence(t *testing.T) {
 		{name: "explicit auto", in: PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundAuto}},
 		{name: "default auto", in: PiBackgroundResolveInput{}},
 		{name: "inherited prior on", in: PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOn}},
-		{name: "inherited prior off after the switch", in: PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, DefaultOnRecorded: true}},
-		{name: "prior off switched on once", in: PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff}, persist: model.PiBackgroundOn},
+		{name: "inherited prior off after the switch", in: PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff, DefaultOnApplied: true}},
+		{name: "prior off switched on once", in: PiBackgroundResolveInput{PiSelected: true, PriorManaged: model.PiBackgroundOff}, persist: model.PiBackgroundOn},
+		{name: "prior off without Pi in the run", in: PiBackgroundResolveInput{PriorManaged: model.PiBackgroundOff}},
 		{name: "explicit on", in: PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundOn}, persist: model.PiBackgroundOn},
 		{name: "explicit off", in: PiBackgroundResolveInput{CLISet: true, CLIValue: model.PiBackgroundOff}, persist: model.PiBackgroundOff},
 	} {
@@ -110,7 +114,7 @@ func TestResolvePiBackgroundPersistence(t *testing.T) {
 
 func TestPiBackgroundEnvResolutionOutranksPriorState(t *testing.T) {
 	t.Setenv(PiBackgroundSubagentsEnv, "on")
-	resolved, err := resolvePiBackgroundCLI(t.TempDir(), false, "", state.InstallState{PiBackgroundIntent: model.PiBackgroundOff})
+	resolved, err := resolvePiBackgroundCLI(t.TempDir(), true, false, "", state.InstallState{PiBackgroundIntent: model.PiBackgroundOff})
 	if err != nil || resolved.Effective != model.PiBackgroundOn || resolved.Persist != model.PiBackgroundOn {
 		t.Fatalf("environment resolution = %#v, err = %v", resolved, err)
 	}
@@ -121,7 +125,7 @@ func TestPiBackgroundStateIsOptionalAndLossless(t *testing.T) {
 	want := state.InstallState{
 		InstalledAgents: []string{"pi"}, ManagedAssetDigest: "sha256:asset", SelectionConfigured: true,
 		Components: []model.ComponentID{model.ComponentEngram}, Persona: "neutral", PersonaPresent: true,
-		PiBackgroundIntent: model.PiBackgroundOn, PiBackgroundDefaultOn: true,
+		PiBackgroundIntent: model.PiBackgroundOn, PiBackgroundDefaultOnApplied: true,
 	}
 	if err := state.Write(home, want); err != nil {
 		t.Fatal(err)
@@ -131,7 +135,7 @@ func TestPiBackgroundStateIsOptionalAndLossless(t *testing.T) {
 		t.Fatalf("state round-trip = %#v, error = %v, want %#v", got, err, want)
 	}
 	raw, err := os.ReadFile(state.Path(home))
-	if err != nil || !strings.Contains(string(raw), `"pi_background_subagents": "on"`) || !strings.Contains(string(raw), `"pi_background_default_on": true`) {
+	if err != nil || !strings.Contains(string(raw), `"pi_background_subagents": "on"`) || !strings.Contains(string(raw), `"pi_background_default_on_applied": true`) {
 		t.Fatalf("persisted key missing: %s, error = %v", raw, err)
 	}
 
@@ -143,18 +147,18 @@ func TestPiBackgroundStateIsOptionalAndLossless(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = state.Read(legacy)
-	if err != nil || got.PiBackgroundIntent != "" || got.PiBackgroundDefaultOn || len(got.InstalledAgents) != 1 {
+	if err != nil || got.PiBackgroundIntent != "" || got.PiBackgroundDefaultOnApplied || len(got.InstalledAgents) != 1 {
 		t.Fatalf("legacy state = %#v, error = %v", got, err)
 	}
 }
 
 func TestPiBackgroundStateMergePreservesIntent(t *testing.T) {
 	got := state.MergeAgents(state.InstallState{
-		InstalledAgents:       []string{"claude-code"},
-		PiBackgroundIntent:    model.PiBackgroundOff,
-		PiBackgroundDefaultOn: true,
+		InstalledAgents:              []string{"claude-code"},
+		PiBackgroundIntent:           model.PiBackgroundOff,
+		PiBackgroundDefaultOnApplied: true,
 	}, []string{"pi"})
-	if got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOn || len(got.InstalledAgents) != 2 {
+	if got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOnApplied || len(got.InstalledAgents) != 2 {
 		t.Fatalf("merged state = %#v", got)
 	}
 }
@@ -225,8 +229,8 @@ func TestPiBackgroundProjectionStepWritesResolvedPolicy(t *testing.T) {
 			if schema != "gentle-pi.background-subagents/v1" || got != string(policy) {
 				t.Fatalf("projected policy = %q/%q, want schema v1 policy %q", schema, got, policy)
 			}
-			if !reflect.DeepEqual(plan.ChangedPaths(), []string{plan.path}) {
-				t.Fatalf("ChangedPaths() = %v, want %v", plan.ChangedPaths(), []string{plan.path})
+			if want := []string{plan.path, piBackgroundDefaultOnMarkerPath(home)}; !reflect.DeepEqual(plan.ChangedPaths(), want) {
+				t.Fatalf("ChangedPaths() = %v, want %v", plan.ChangedPaths(), want)
 			}
 		})
 	}
@@ -239,6 +243,8 @@ func piBackgroundDefaultOnMarkerPath(home string) string {
 }
 
 func TestPiBackgroundProjectionRecordsGentlePiDefaultOnMarker(t *testing.T) {
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", "")
+	t.Setenv(PiConfigHomeEnv, "")
 	for _, policy := range []model.PiBackgroundIntent{model.PiBackgroundOn, model.PiBackgroundOff} {
 		t.Run(string(policy), func(t *testing.T) {
 			home := t.TempDir()
@@ -262,8 +268,8 @@ func TestPiBackgroundProjectionRecordsGentlePiDefaultOnMarker(t *testing.T) {
 		if err := plan.Apply(); err != nil {
 			t.Fatalf("Apply() error = %v", err)
 		}
-		if len(plan.ChangedPaths()) != 0 {
-			t.Fatalf("ChangedPaths() = %v, want none for convergent policy", plan.ChangedPaths())
+		if want := []string{piBackgroundDefaultOnMarkerPath(home)}; !reflect.DeepEqual(plan.ChangedPaths(), want) {
+			t.Fatalf("ChangedPaths() = %v, want only the created marker %v", plan.ChangedPaths(), want)
 		}
 		if marker, err := os.ReadFile(piBackgroundDefaultOnMarkerPath(home)); err != nil || string(marker) != wantPiBackgroundDefaultOnMarker {
 			t.Fatalf("gentle-pi marker = %q, error = %v", marker, err)
@@ -283,6 +289,29 @@ func TestPiBackgroundProjectionRecordsGentlePiDefaultOnMarker(t *testing.T) {
 		}
 		if marker, err := os.ReadFile(piBackgroundDefaultOnMarkerPath(home)); err != nil || !reflect.DeepEqual(marker, existing) {
 			t.Fatalf("existing marker = %q, error = %v, want untouched", marker, err)
+		}
+	})
+	t.Run("failed policy write removes the marker it created", func(t *testing.T) {
+		home := t.TempDir()
+		path := filepath.Join(home, ".pi", "gentle-ai", "background-subagents.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A dangling symlink reads as absent, so Apply creates the marker,
+		// and then the atomic writer refuses to replace the symlink.
+		if err := os.Symlink(filepath.Join(home, "missing-target"), path); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		resolution := PiBackgroundResolution{Effective: model.PiBackgroundOff, managed: true}
+		plan := preparePiBackgroundProjection(home, &resolution, true)
+		if err := plan.Apply(); err == nil {
+			t.Fatal("Apply() error = nil, want the policy write failure")
+		}
+		if _, err := os.Lstat(piBackgroundDefaultOnMarkerPath(home)); !os.IsNotExist(err) {
+			t.Fatalf("failed Apply left the marker it created: %v", err)
+		}
+		if len(plan.ChangedPaths()) != 0 {
+			t.Fatalf("ChangedPaths() = %v, want none after a failed Apply", plan.ChangedPaths())
 		}
 	})
 	t.Run("rollback removes a marker the plan created", func(t *testing.T) {
@@ -534,7 +563,7 @@ func TestSyncPiBackgroundPrecedenceAndDryRunReporting(t *testing.T) {
 			home := syncBackgroundTestHome(t)
 			var before []byte
 			if tt.prior != "" {
-				if err := state.Write(home, state.InstallState{InstalledAgents: []string{"pi"}, PiBackgroundIntent: tt.prior, PiBackgroundDefaultOn: tt.recorded}); err != nil {
+				if err := state.Write(home, state.InstallState{InstalledAgents: []string{"pi"}, PiBackgroundIntent: tt.prior, PiBackgroundDefaultOnApplied: tt.recorded}); err != nil {
 					t.Fatal(err)
 				}
 				before, _ = os.ReadFile(state.Path(home))
@@ -591,8 +620,8 @@ func TestSyncPiBackgroundSwitchesPriorOffOnceAndKeepsLaterOff(t *testing.T) {
 			t.Fatalf("effective = %q, want %q", result.PiBackground.Effective, want)
 		}
 		persisted, err := state.Read(home)
-		if err != nil || persisted.PiBackgroundIntent != want || !persisted.PiBackgroundDefaultOn {
-			t.Fatalf("persisted = %q/%v, error = %v, want %q with the default-on marker", persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOn, err, want)
+		if err != nil || persisted.PiBackgroundIntent != want || !persisted.PiBackgroundDefaultOnApplied {
+			t.Fatalf("persisted = %q/%v, error = %v, want %q with the applied flag", persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOnApplied, err, want)
 		}
 		if _, policy := readPiBackgroundPolicy(t, policyPath); policy != string(want) {
 			t.Fatalf("projected policy = %q, want %q", policy, want)
@@ -609,22 +638,22 @@ func TestSyncPiBackgroundSwitchesPriorOffOnceAndKeepsLaterOff(t *testing.T) {
 	t.Run("later sync keeps the explicit off", func(t *testing.T) { assertSynced(t, nil, model.PiBackgroundOff) })
 }
 
-func TestInstallStateMergesRecordPiBackgroundDefaultOn(t *testing.T) {
+func TestInstallStateMergesRecordPiBackgroundDefaultOnApplied(t *testing.T) {
 	existing := state.InstallState{InstalledAgents: []string{"pi"}, PiBackgroundIntent: model.PiBackgroundOff}
 	fresh := state.InstallState{InstalledAgents: []string{"pi"}, PiBackgroundIntent: model.PiBackgroundOff}
-	if got := mergeFullInstallState(existing, fresh); got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOn {
-		t.Fatalf("full install merge = %q/%v, want off with the default-on marker", got.PiBackgroundIntent, got.PiBackgroundDefaultOn)
+	if got := mergeFullInstallState(existing, fresh); got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOnApplied {
+		t.Fatalf("full install merge = %q/%v, want off with the applied flag", got.PiBackgroundIntent, got.PiBackgroundDefaultOnApplied)
 	}
 	home := t.TempDir()
 	if err := state.Write(home, existing); err != nil {
 		t.Fatal(err)
 	}
 	got, err := mergeExplicitAgentInstallState(home, fresh, []string{"pi"}, InstallFlags{})
-	if err != nil || got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOn {
-		t.Fatalf("explicit agent merge = %q/%v, error = %v, want off with the default-on marker", got.PiBackgroundIntent, got.PiBackgroundDefaultOn, err)
+	if err != nil || got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOnApplied {
+		t.Fatalf("explicit agent merge = %q/%v, error = %v, want off with the applied flag", got.PiBackgroundIntent, got.PiBackgroundDefaultOnApplied, err)
 	}
-	if got := mergeFullInstallState(existing, state.InstallState{}); got.PiBackgroundIntent != model.PiBackgroundOff || got.PiBackgroundDefaultOn {
-		t.Fatalf("merge without a new choice = %q/%v, want the prior off unmarked", got.PiBackgroundIntent, got.PiBackgroundDefaultOn)
+	if got := mergeFullInstallState(existing, state.InstallState{}); got.PiBackgroundIntent != model.PiBackgroundOff || got.PiBackgroundDefaultOnApplied {
+		t.Fatalf("merge without a new choice = %q/%v, want the prior off without the applied flag", got.PiBackgroundIntent, got.PiBackgroundDefaultOnApplied)
 	}
 }
 
@@ -653,8 +682,8 @@ func TestSyncPiBackgroundKeepsGentlePiOffChosenAfterItsMarker(t *testing.T) {
 		t.Fatalf("projected policy = %q, want off", policy)
 	}
 	persisted, err := state.Read(home)
-	if err != nil || persisted.PiBackgroundIntent != model.PiBackgroundOff || !persisted.PiBackgroundDefaultOn {
-		t.Fatalf("persisted = %q/%v, error = %v, want off with the default-on marker", persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOn, err)
+	if err != nil || persisted.PiBackgroundIntent != model.PiBackgroundOff || !persisted.PiBackgroundDefaultOnApplied {
+		t.Fatalf("persisted = %q/%v, error = %v, want off with the applied flag", persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOnApplied, err)
 	}
 }
 
@@ -664,20 +693,71 @@ func TestResolvePiBackgroundCLIReadsGentlePiMarker(t *testing.T) {
 	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", "")
 	home := t.TempDir()
 	prior := state.InstallState{PiBackgroundIntent: model.PiBackgroundOff}
-	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOn {
+	if got, err := resolvePiBackgroundCLI(home, true, false, "", prior); err != nil || got.Effective != model.PiBackgroundOn {
 		t.Fatalf("without gentle-pi marker = %#v, error = %v, want on", got, err)
 	}
 	mustWriteFile(t, piBackgroundDefaultOnMarkerPath(home), []byte(wantPiBackgroundDefaultOnMarker))
-	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOff || got.Persist != model.PiBackgroundOff {
+	if got, err := resolvePiBackgroundCLI(home, true, false, "", prior); err != nil || got.Effective != model.PiBackgroundOff || got.Persist != model.PiBackgroundOff {
 		t.Fatalf("with gentle-pi marker = %#v, error = %v, want off persisted", got, err)
 	}
 	override := t.TempDir()
 	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", override)
-	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOn {
+	if got, err := resolvePiBackgroundCLI(home, true, false, "", prior); err != nil || got.Effective != model.PiBackgroundOn {
 		t.Fatalf("marker outside the overridden config dir = %#v, error = %v, want on", got, err)
 	}
 	mustWriteFile(t, filepath.Join(override, "background-subagents-default-on.json"), []byte(wantPiBackgroundDefaultOnMarker))
-	if got, err := resolvePiBackgroundCLI(home, false, "", prior); err != nil || got.Effective != model.PiBackgroundOff {
+	if got, err := resolvePiBackgroundCLI(home, true, false, "", prior); err != nil || got.Effective != model.PiBackgroundOff {
 		t.Fatalf("marker in the overridden config dir = %#v, error = %v, want off", got, err)
 	}
+}
+
+func TestPiBackgroundSwitchWaitsForARunWithPi(t *testing.T) {
+	home := setupPiSyncHost(t)
+	t.Setenv(state.HomeEnv, "")
+	t.Setenv(PiConfigHomeEnv, "")
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", "")
+	t.Setenv(PiBackgroundSubagentsEnv, "")
+	policyPath := filepath.Join(home, ".pi", "gentle-ai", "background-subagents.json")
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{"pi", "claude-code"}, PiBackgroundIntent: model.PiBackgroundOff}); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, policyPath, []byte("{\n  \"policy\": \"off\",\n  \"schema\": \"gentle-pi.background-subagents/v1\"\n}\n"))
+
+	t.Run("install dry-run without pi does not switch", func(t *testing.T) {
+		result, err := RunInstall([]string{"--dry-run", "--agent", "claude-code"}, system.DetectionResult{})
+		if err != nil {
+			t.Fatalf("RunInstall() error = %v", err)
+		}
+		if result.PiBackground.Effective != model.PiBackgroundOff || result.PiBackground.Persist != "" {
+			t.Fatalf("non-pi install resolution = %#v, want off and nothing to persist", result.PiBackground)
+		}
+	})
+	t.Run("sync without pi leaves the saved off and no applied flag", func(t *testing.T) {
+		if _, err := RunSync([]string{"--agent", "claude-code", "--scope", "global"}); err != nil {
+			t.Fatalf("RunSync() error = %v", err)
+		}
+		persisted, err := state.Read(home)
+		if err != nil || persisted.PiBackgroundIntent != model.PiBackgroundOff || persisted.PiBackgroundDefaultOnApplied {
+			t.Fatalf("persisted = %q/%v, error = %v, want off without the applied flag", persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOnApplied, err)
+		}
+		if _, policy := readPiBackgroundPolicy(t, policyPath); policy != "off" {
+			t.Fatalf("projected policy = %q, want untouched off", policy)
+		}
+		if _, err := os.Stat(piBackgroundDefaultOnMarkerPath(home)); !os.IsNotExist(err) {
+			t.Fatalf("non-pi sync wrote the gentle-pi marker: %v", err)
+		}
+	})
+	t.Run("next sync with pi switches", func(t *testing.T) {
+		result, err := RunSync([]string{"--agent", "pi", "--scope", "global"})
+		if err != nil {
+			t.Fatalf("RunSync() error = %v", err)
+		}
+		persisted, err := state.Read(home)
+		if err != nil || result.PiBackground.Effective != model.PiBackgroundOn || persisted.PiBackgroundIntent != model.PiBackgroundOn || !persisted.PiBackgroundDefaultOnApplied {
+			t.Fatalf("pi sync = %q, persisted = %q/%v, error = %v, want on with the applied flag", result.PiBackground.Effective, persisted.PiBackgroundIntent, persisted.PiBackgroundDefaultOnApplied, err)
+		}
+		if _, policy := readPiBackgroundPolicy(t, policyPath); policy != "on" {
+			t.Fatalf("projected policy = %q, want on", policy)
+		}
+	})
 }

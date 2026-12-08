@@ -230,7 +230,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("prepare OpenCode background activation: %w", err)
 	}
-	piBackground, err := resolvePiBackgroundCLI(homeDir, flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
+	piBackground, err := resolvePiBackgroundCLI(homeDir, containsAgent(resolved.Agents, model.AgentPi), flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
 	if err != nil {
 		return InstallResult{}, err
 	}

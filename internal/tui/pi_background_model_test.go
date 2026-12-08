@@ -66,7 +66,7 @@ func TestPiBackgroundPriorStateSkipsPrompt(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{PiBackgroundIntent: tt.prior, PiBackgroundDefaultOn: tt.recorded})
+			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{PiBackgroundIntent: tt.prior, PiBackgroundDefaultOnApplied: tt.recorded})
 			m.Screen = ScreenReview
 			m.Cursor = 0
 			m.Selection.Agents = []model.AgentID{model.AgentPi}
@@ -181,5 +181,41 @@ func TestOpenCodeBackgroundPromptChainsIntoPiBackground(t *testing.T) {
 	}
 	if state.BackgroundIntent != model.OpenCodeBackgroundOn || state.BackgroundPersist != model.OpenCodeBackgroundOn {
 		t.Fatalf("opencode choice lost: %q/%q", state.BackgroundIntent, state.BackgroundPersist)
+	}
+}
+
+func TestPiBackgroundSwitchWaitsForASelectionWithPi(t *testing.T) {
+	t.Setenv(cli.PiBackgroundSubagentsEnv, "")
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", t.TempDir())
+	m := NewModel(system.DetectionResult{}, "dev", state.InstallState{PiBackgroundIntent: model.PiBackgroundOff})
+	m.Screen = ScreenReview
+	m.Cursor = 0
+	m.Selection.Agents = []model.AgentID{model.AgentClaudeCode}
+	m.Selection.Components = []model.ComponentID{model.ComponentEngram}
+	var gotPersist model.PiBackgroundIntent = "unset"
+	m.ExecuteFn = func(_ model.Selection, _ planner.ResolvedPlan, _ system.DetectionResult, _, _ model.OpenCodeBackgroundIntent, _, piPersist model.PiBackgroundIntent, _ pipeline.ProgressFunc) pipeline.ExecutionResult {
+		gotPersist = piPersist
+		return pipeline.ExecutionResult{}
+	}
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	state := updated.(Model)
+	if state.Screen != ScreenInstalling || state.PiBackgroundIntent != model.PiBackgroundOff || state.PiBackgroundPersist != "" {
+		t.Fatalf("non-pi run = %v/%q/%q, want installing/off/empty", state.Screen, state.PiBackgroundIntent, state.PiBackgroundPersist)
+	}
+	if cmd == nil {
+		t.Fatal("install command = nil")
+	}
+	if result, ok := cmd().(tea.BatchMsg); ok {
+		for _, command := range result {
+			if command == nil {
+				continue
+			}
+			if _, ok := command().(PipelineDoneMsg); ok {
+				break
+			}
+		}
+	}
+	if gotPersist != "" {
+		t.Fatalf("executor pi persist = %q, want empty for a run without pi", gotPersist)
 	}
 }

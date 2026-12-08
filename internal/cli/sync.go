@@ -2051,7 +2051,7 @@ func runSyncWithSelectionScopeAfterSkip(homeDir string, selection model.Selectio
 			return SyncResult{Agents: selection.Agents, Selection: selection, Background: background}, fmt.Errorf("prepare OpenCode background activation: %w", err)
 		}
 	}
-	piBackground, err := resolvePiBackgroundCLI(homeDir, false, "", persistedState)
+	piBackground, err := resolvePiBackgroundCLI(homeDir, scope == ScopeGlobal && containsAgent(selection.Agents, model.AgentPi), false, "", persistedState)
 	if err != nil {
 		return SyncResult{Agents: selection.Agents, Selection: selection, Background: background}, err
 	}
@@ -2332,7 +2332,7 @@ func RunSync(args []string) (SyncResult, error) {
 	if err != nil {
 		return SyncResult{Agents: agentIDs, Selection: selection}, err
 	}
-	piBackground, err := resolvePiBackgroundCLI(homeDir, flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
+	piBackground, err := resolvePiBackgroundCLI(homeDir, scope == ScopeGlobal && containsAgent(agentIDs, model.AgentPi), flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
 	if err != nil {
 		return SyncResult{Agents: agentIDs, Selection: selection}, err
 	}
