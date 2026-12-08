@@ -1962,6 +1962,23 @@ func TestUntrackedProofBatchedListingMatchesPerPathReference(t *testing.T) {
 	}
 }
 
+// gitSubcommandFromArgs returns the git subcommand from a review git argv,
+// skipping leading global options (--no-replace-objects, -C <repo>, and any
+// -c <key=value> config pins) so invocation counting is independent of the
+// neutralizeRepoConfigPins overrides (#6053).
+func gitSubcommandFromArgs(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-C", "-c":
+			i++
+		case "--no-replace-objects":
+		default:
+			return args[i]
+		}
+	}
+	return ""
+}
+
 func TestSnapshotIntendedQueriesUseConstantGitInvocations(t *testing.T) {
 	requireSnapshotGit(t)
 	repo := initSnapshotRepo(t)
@@ -1974,8 +1991,8 @@ func TestSnapshotIntendedQueriesUseConstantGitInvocations(t *testing.T) {
 	counts := map[string]int{}
 	originalCommand := gitCommandContext
 	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if len(args) > 3 {
-			counts[args[3]]++
+		if sub := gitSubcommandFromArgs(args); sub != "" {
+			counts[sub]++
 		}
 		return originalCommand(ctx, name, args...)
 	}
