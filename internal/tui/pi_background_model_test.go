@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -238,7 +239,11 @@ func TestPiBackgroundChoiceSurvivesBackFromOpenCodeSDKConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	npm, script := "npm", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		npm, script = "npm.cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, npm), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

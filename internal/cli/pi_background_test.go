@@ -966,3 +966,35 @@ func TestPiBackgroundExplicitChoiceWithoutPiIsPersisted(t *testing.T) {
 		})
 	}
 }
+
+func TestReadGentlePiBackgroundRequiresExactPolicyKeys(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GENTLE_AI_PI_CONFIG_DIR", "")
+	t.Setenv(PiConfigHomeEnv, "")
+	policyPath := piBackgroundPolicyPath(home)
+	if err := os.MkdirAll(filepath.Dir(policyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gentlePiMarkerPath(policyPath), piBackgroundDefaultOnMarkerBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		want model.PiBackgroundIntent
+	}{
+		{"exact keys", `{"schema":"gentle-pi.background-subagents/v1","policy":"on"}`, model.PiBackgroundOn},
+		{"uppercase policy key", `{"schema":"gentle-pi.background-subagents/v1","POLICY":"on"}`, ""},
+		{"capitalized schema key", `{"Schema":"gentle-pi.background-subagents/v1","policy":"on"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(policyPath, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got := readGentlePiBackground(home)
+			if !got.markerPresent || got.policy != tc.want {
+				t.Fatalf("readGentlePiBackground = %+v, want marker present and policy %q", got, tc.want)
+			}
+		})
+	}
+}

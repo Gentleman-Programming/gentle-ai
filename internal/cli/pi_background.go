@@ -215,16 +215,18 @@ func readGentlePiBackground(homeDir string) gentlePiBackground {
 	if err != nil {
 		return result
 	}
+	// Exact map keys: decoding into a struct would match "POLICY" or "Schema"
+	// case-insensitively, which gentle-pi rejects as malformed.
 	var fields map[string]json.RawMessage
-	var decoded struct {
-		Schema string `json:"schema"`
-		Policy string `json:"policy"`
-	}
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || json.Unmarshal(raw, &decoded) != nil || decoded.Schema != piBackgroundPolicySchema {
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 {
 		return result
 	}
-	if policy := model.PiBackgroundIntent(decoded.Policy); policy == model.PiBackgroundOn || policy == model.PiBackgroundOff {
-		result.policy = policy
+	var schema, policy string
+	if json.Unmarshal(fields["schema"], &schema) != nil || json.Unmarshal(fields["policy"], &policy) != nil || schema != piBackgroundPolicySchema {
+		return result
+	}
+	if intent := model.PiBackgroundIntent(policy); intent == model.PiBackgroundOn || intent == model.PiBackgroundOff {
+		result.policy = intent
 	}
 	return result
 }
