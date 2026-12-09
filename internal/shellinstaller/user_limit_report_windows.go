@@ -58,6 +58,11 @@ func userWindowsLimitReport(port windows.Handle, budget UserUnitLimits, stderr i
 		return
 	}
 	memory, tasks := false, false
+	// The port lets one thread at a time take messages, and the thread that
+	// took one counts for as long as it keeps running. Without the lock the
+	// goroutine can move to another thread mid-drain; that thread is then told
+	// the port is empty while messages are still queued.
+	runtime.LockOSThread()
 	for {
 		var message uint32
 		// For job messages the OVERLAPPED slot carries a process id, not a
@@ -69,6 +74,7 @@ func userWindowsLimitReport(port windows.Handle, budget UserUnitLimits, stderr i
 		memory = memory || message == userWindowsJobMsgJobMemoryLimit
 		tasks = tasks || message == userWindowsJobMsgActiveProcessLimit
 	}
+	runtime.UnlockOSThread()
 	const advice = "gentle-ai: this Gentle Shell session hit its %s limit of %s. Raise it with \"gentle-ai shell limits %s\"; it applies from the next launch.\n"
 	if memory {
 		size := fmt.Sprintf("%dM", budget.MemoryMaxBytes>>20)
