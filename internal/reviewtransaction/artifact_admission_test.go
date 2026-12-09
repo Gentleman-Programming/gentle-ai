@@ -816,8 +816,14 @@ func TestReferenceOutsideRepositoryBoundsSpacedLookup(t *testing.T) {
 	noBasename := func(string) (string, bool, error) { return "", false, nil }
 	prose := strings.Repeat("word ", artifactSpacedReferenceMaxStarts+1)
 	outside, offender, err := referenceOutsideRepository(prose+"a.go:1", repository.contains, noBasename, repository.containsSpaced)
-	if !outside || offender != "a.go:1" || err != nil || len(repository.cache) != artifactSpacedReferenceMaxStarts+1 {
-		t.Fatalf("unquoted citation past lookup limit: outside=%v, offender=%q, lookups=%d, err=%v", outside, offender, len(repository.cache)-1, err)
+	// Exhausting the bounded starts is not ambiguity: the exact citation the
+	// baseline admitted must still resolve, with no lookup past the bound.
+	if outside || offender != "" || err != nil || len(repository.cache) != artifactSpacedReferenceMaxStarts+1 {
+		t.Fatalf("exact citation past lookup limit: outside=%v, offender=%q, lookups=%d, err=%v", outside, offender, len(repository.cache)-1, err)
+	}
+	outside, offender, err = referenceOutsideRepository(prose+"missing.go:1", repository.contains, noBasename, repository.containsSpaced)
+	if !outside || offender != "missing.go:1" || err != nil {
+		t.Fatalf("unknown citation past lookup limit: outside=%v, offender=%q, err=%v", outside, offender, err)
 	}
 	outside, offender, err = referenceOutsideRepository(prose+"`a.go:1`", repository.contains, noBasename, repository.containsSpaced)
 	if outside || offender != "" || err != nil {

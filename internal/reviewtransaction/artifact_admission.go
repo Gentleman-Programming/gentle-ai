@@ -926,8 +926,9 @@ func frozenRepositoryFileEntry(header []byte) (bool, error) {
 	}
 }
 
-// Bound the number of unquoted candidate starts checked per citation. Beyond
-// this span the reviewer must quote the path rather than have Go guess its start.
+// Bound the number of unquoted candidate starts checked per citation. Past
+// this span no longer start is tried: an unmatched citation falls back to its
+// own exact path, and a longer spaced path needs quotes.
 const artifactSpacedReferenceMaxStarts = 16
 
 // containsSpaced checks literal suffixes, never crossing a quote, a prior
@@ -955,7 +956,8 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 			continue
 		}
 		if len(preceding)-i > artifactSpacedReferenceMaxStarts || end-start > gitPathspecArgvBudget {
-			return false, true, nil
+			// Running out of starts proves nothing about ambiguity.
+			break
 		}
 		path := strings.TrimLeft(value[start:end], artifactReferenceOpenDelimiters)
 		if !strings.ContainsAny(path, "/.") {
