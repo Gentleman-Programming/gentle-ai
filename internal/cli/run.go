@@ -230,7 +230,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("prepare OpenCode background activation: %w", err)
 	}
-	piBackground, err := resolvePiBackgroundCLI(flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
+	piBackground, err := resolvePiBackgroundCLI(homeDir, containsAgent(resolved.Agents, model.AgentPi), flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -380,9 +380,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if background.Persist != "" {
 		newState.BackgroundIntent = background.Persist
 	}
-	if piBackground.Persist != "" {
-		newState.PiBackgroundIntent = piBackground.Persist
-	}
+	newState.RecordPiBackground(piBackground.Persist)
 	writer, err := deriveManagedAssetWriter()
 	if err != nil {
 		return result, rollbackPostApplyError(orchestrator, result.Execution, fmt.Errorf("derive managed asset writer identity: %w", err))
@@ -448,9 +446,7 @@ func mergeFullInstallState(existing, fresh state.InstallState) state.InstallStat
 	if fresh.BackgroundIntent != "" {
 		merged.BackgroundIntent = fresh.BackgroundIntent
 	}
-	if fresh.PiBackgroundIntent != "" {
-		merged.PiBackgroundIntent = fresh.PiBackgroundIntent
-	}
+	merged.RecordPiBackground(fresh.PiBackgroundIntent)
 	return merged
 }
 
@@ -530,9 +526,7 @@ func mergeExplicitAgentInstallState(homeDir string, newState state.InstallState,
 	if newState.BackgroundIntent != "" {
 		merged.BackgroundIntent = newState.BackgroundIntent
 	}
-	if newState.PiBackgroundIntent != "" {
-		merged.PiBackgroundIntent = newState.PiBackgroundIntent
-	}
+	merged.RecordPiBackground(newState.PiBackgroundIntent)
 	return merged, nil
 }
 

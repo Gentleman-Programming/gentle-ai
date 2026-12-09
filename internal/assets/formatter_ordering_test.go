@@ -47,8 +47,10 @@ func TestRequiredChecksFailClosedWhenFormatFails(t *testing.T) {
 		"        if: needs.go-format.result != 'success'\n" +
 		"        run: exit 1\n"
 
-	jobs := []struct{ id, next string }{
-		{id: "unit-tests", next: "windows-runtime"},
+	jobs := []struct{ id, next, needs string }{
+		// unit-tests is the gate over the parallel unit test jobs, which all need
+		// go-format and are skipped when it fails, so the gate still fails closed.
+		{id: "unit-tests", next: "windows-runtime", needs: "[go-format, unit-tests-cli, unit-tests-rest, unit-tests-bench]"},
 		// The sharded Windows full suite is deliberately NOT here: it lives in
 		// its own workflow while the pre-existing Windows failures it exposed
 		// are paid down, so it is not one of ci.yml's required checks and owes
@@ -78,9 +80,24 @@ func TestRequiredChecksFailClosedWhenFormatFails(t *testing.T) {
 				}
 				section = section[:end]
 			}
-			for _, required := range []string{"    needs: go-format\n", "    if: always()\n", guard} {
+			needs := job.needs
+			if needs == "" {
+				needs = "go-format"
+			}
+			for _, required := range []string{"    needs: " + needs + "\n", "    if: always()\n", guard} {
 				if !strings.Contains(section, required) {
 					t.Fatalf("%s missing fail-closed contract %q", job.id, required)
+				}
+			}
+
+			if job.id == "unit-tests" {
+				// The gate runs with if: always(), so it must also fail when a
+				// unit test job failed, was skipped or was cancelled.
+				for _, dependency := range []string{"unit-tests-cli", "unit-tests-rest", "unit-tests-bench"} {
+					check := "test '${{ needs." + dependency + ".result }}' = success\n"
+					if !strings.Contains(section, check) {
+						t.Fatalf("unit-tests gate does not require %s to succeed: missing %q", dependency, check)
+					}
 				}
 			}
 
@@ -360,5 +377,77 @@ func TestArchOpenCodeProvisioningRunsPublishedRepairBeforeVersionCheck(t *testin
 		"    test \"$opencode_version\" = \"" + versions.OpenCode + "\" && \\\n"
 	if !strings.Contains(string(data), required) {
 		t.Fatal("Arch must run the package-published postinstall repair in its package directory and fail closed on the pinned version before installing other runtimes")
+	}
+}
+
+// TestOnlyTheGateIsNamedUnitTests keeps the required status check pointing at
+// the gate: a second job named exactly "Unit Tests" would satisfy the ruleset
+// on its own result.
+func TestOnlyTheGateIsNamedUnitTests(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "\n    name: Unit Tests\n"); n != 1 {
+		t.Fatalf("ci.yml has %d jobs named exactly \"Unit Tests\", want 1 (the gate)", n)
+	}
+}
+
+// TestCIUnitTestsCLIShardsCoverEveryTestName proves the unit-tests-cli shards
+// claim every internal/cli test exactly once, so narrowing a selector cannot
+// silently drop tests from the required check.
+func TestCIUnitTestsCLIShardsCoverEveryTestName(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(data), "  unit-tests-cli:\n")
+	if start < 0 {
+		t.Fatal("missing unit-tests-cli job")
+	}
+	section := string(data)[start:]
+	end := strings.Index(section, "\n    steps:")
+	if end < 0 {
+		t.Fatal("missing unit-tests-cli steps")
+	}
+	section = section[:end]
+	var matchers []*regexp.Regexp
+	for _, line := range strings.Split(section, "\n") {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "run: "); ok {
+			matcher, err := regexp.Compile(strings.Trim(value, `"'`))
+			if err != nil {
+				t.Fatalf("selector %q does not compile: %v", value, err)
+			}
+			matchers = append(matchers, matcher)
+		}
+	}
+	if len(matchers) == 0 {
+		t.Fatal("no cli shard selectors found")
+	}
+	command := exec.Command("go", "test", "./internal/cli", "-list", ".")
+	command.Dir = filepath.Join("..", "..")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list internal/cli tests: %v\n%s", err, output)
+	}
+	inventory := 0
+	for _, name := range strings.Split(string(output), "\n") {
+		name = strings.TrimSpace(name)
+		if !strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Example") && !strings.HasPrefix(name, "Fuzz") {
+			continue
+		}
+		inventory++
+		owners := 0
+		for _, matcher := range matchers {
+			if matcher.MatchString(name) {
+				owners++
+			}
+		}
+		if owners != 1 {
+			t.Fatalf("internal/cli %q is claimed by %d ci.yml shards, want 1", name, owners)
+		}
+	}
+	if inventory == 0 {
+		t.Fatal("empty internal/cli inventory; the guard would pass vacuously")
 	}
 }

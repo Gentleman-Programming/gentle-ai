@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -156,6 +157,7 @@ func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult,
 	if adapter.Agent() == model.AgentOpenCode || adapter.Agent() == model.AgentKilocode {
 		defaultsMerge := merge
 		merge = func(path string, base, overlay []byte) ([]byte, error) {
+			base = upgradeUntouchedRemoteAsk(base)
 			return defaultsMerge(path, base, withoutRulesLooserThanUserDefault(base, overlay))
 		}
 	}
@@ -232,6 +234,131 @@ func anchorStaleClaudeCodeDenyRules(deny []any) []any {
 		anchored = append(anchored, rule)
 	}
 	return anchored
+}
+
+// upgradeUntouchedRemoteAsk rewrites the v5.1.0 remote-command overlay from
+// "ask" to "deny" (#4324, #5285). The defaults merge never overwrites existing
+// values and the last match wins, so an upgraded install would otherwise keep
+// asking for ssh/scp/sftp/rsync while fresh installs deny them. Only the
+// untouched fingerprint is migrated: all eight keys present with the value
+// "ask". If any key is missing or has another value the user customized it, so
+// base is returned unchanged. Key order is preserved because it decides which
+// rule wins. Any parse problem also returns base unchanged.
+func upgradeUntouchedRemoteAsk(base []byte) []byte {
+	root, ok := parseOrderedObject(base)
+	if !ok {
+		return base
+	}
+	permission, ok := root.get("permission")
+	if !ok {
+		return base
+	}
+	permissionObject, ok := parseOrderedObject(permission)
+	if !ok {
+		return base
+	}
+	bash, ok := permissionObject.get("bash")
+	if !ok {
+		return base
+	}
+	bashObject, ok := parseOrderedObject(bash)
+	if !ok {
+		return base
+	}
+	fingerprint := map[string]bool{}
+	for _, command := range openCodeRemoteCommands {
+		fingerprint[command] = true
+		fingerprint[command+" *"] = true
+	}
+	seen := 0
+	for _, entry := range bashObject {
+		if !fingerprint[entry.key] {
+			continue
+		}
+		if string(entry.value) != `"ask"` {
+			return base
+		}
+		seen++
+	}
+	if seen != len(fingerprint) {
+		return base
+	}
+	for i, entry := range bashObject {
+		if fingerprint[entry.key] {
+			bashObject[i].value = json.RawMessage(`"deny"`)
+		}
+	}
+	permissionObject.set("bash", bashObject.encode())
+	root.set("permission", permissionObject.encode())
+	return root.encode()
+}
+
+type orderedEntry struct {
+	key   string
+	value json.RawMessage
+}
+
+type orderedObject []orderedEntry
+
+func (o orderedObject) get(key string) (json.RawMessage, bool) {
+	for _, entry := range o {
+		if entry.key == key {
+			return entry.value, true
+		}
+	}
+	return nil, false
+}
+
+func (o orderedObject) set(key string, value []byte) {
+	for i := range o {
+		if o[i].key == key {
+			o[i].value = value
+		}
+	}
+}
+
+func (o orderedObject) encode() []byte {
+	var encoded bytes.Buffer
+	encoded.WriteByte('{')
+	for i, entry := range o {
+		if i > 0 {
+			encoded.WriteByte(',')
+		}
+		name, _ := json.Marshal(entry.key)
+		encoded.Write(name)
+		encoded.WriteByte(':')
+		encoded.Write(entry.value)
+	}
+	encoded.WriteByte('}')
+	return encoded.Bytes()
+}
+
+// parseOrderedObject reads a JSON object keeping its key order. It reports
+// false for anything that is not a well-formed object with unique keys.
+func parseOrderedObject(raw []byte) (orderedObject, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	object := orderedObject{}
+	seen := map[string]bool{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, isString := token.(string)
+		if err != nil || !isString || seen[key] {
+			return nil, false
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		object = append(object, orderedEntry{key: key, value: value})
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, false
+	}
+	return object, true
 }
 
 // withoutRulesLooserThanUserDefault drops overlay tool rules looser than the

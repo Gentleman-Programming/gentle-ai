@@ -1,8 +1,11 @@
 package reviewtransaction
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -154,12 +157,8 @@ func TestAdmitArtifactRequiresCompletedBoundInScopeInspection(t *testing.T) {
 // read/access-failure phrase family evidenceReportsUnavailableInspection
 // recognizes must not flip a completed inspection to incomplete, and a
 // genuinely incomplete typed status must still refuse regardless of what the
-// evidence text says. A narrow defense-in-depth backstop still catches
-// evidence squarely inside that phrase family even when the typed status
-// claims "completed" (finding R4-false-completion-backstop-removed): Status
-// is produced by a non-deterministic model, so a reviewer that could not
-// read the candidate but leaves Status at "completed" while its evidence
-// names a read/access failure must still be caught.
+// evidence text says. Issue #4308 removed the former evidence-phrase backstop:
+// the typed status is the only admission-incomplete signal for reviewers.
 func TestAdmitArtifactIgnoresFreeTextInspectionClaims(t *testing.T) {
 	t.Run("unavailable wording outside the phrase family with completed status is admitted", func(t *testing.T) {
 		_, _, request := admittedArtifactFixture(t)
@@ -182,17 +181,30 @@ func TestAdmitArtifactIgnoresFreeTextInspectionClaims(t *testing.T) {
 		}
 	})
 
-	t.Run("read/access-failure evidence with completed status is refused by the backstop", func(t *testing.T) {
-		_, _, request := admittedArtifactFixture(t)
-		request.Result.Evidence = []string{"inspection blocked: read " + "access " + "denied for the candidate diff"}
-		_, admission, err := AdmitArtifact(t.Context(), request)
-		if err == nil || admission.Decision != ArtifactAdmissionIncomplete {
-			t.Fatalf("AdmitArtifact() decision = %q, error = %v; want %q", admission.Decision, err, ArtifactAdmissionIncomplete)
+	t.Run("read/access-failure wording with completed status is admitted (#4308)", func(t *testing.T) {
+		for _, evidence := range []string{
+			"base files could not be inspected under the review scope",
+			"the revoked role now gets permission denied",
+			"access denied for anon",
+			"inspection blocked: read access denied for the candidate diff",
+		} {
+			_, _, request := admittedArtifactFixture(t)
+			request.Result.Evidence = []string{evidence}
+			_, admission, err := AdmitArtifact(t.Context(), request)
+			if err != nil || admission.Decision != ArtifactAdmissionCompleted {
+				t.Fatalf("evidence %q: decision = %q, error = %v; want %q", evidence, admission.Decision, err, ArtifactAdmissionCompleted)
+			}
 		}
-		if !strings.Contains(admission.Diagnostic, "could not be "+"inspected") ||
-			!strings.Contains(admission.Diagnostic, "inspection.status: \"unavailable\"") ||
-			!strings.Contains(admission.Diagnostic, "gentle-ai review capture-result") {
-			t.Fatalf("backstop diagnostic = %q", admission.Diagnostic)
+	})
+
+	t.Run("typed unavailable status with read-failure wording is still incomplete", func(t *testing.T) {
+		_, _, request := admittedArtifactFixture(t)
+		request.Inspection.Status = ArtifactInspectionUnavailable
+		request.Inspection.Reason = "frozen trees unreadable"
+		request.Result.Evidence = []string{"access denied for anon"}
+		_, admission, err := AdmitArtifact(t.Context(), request)
+		if err == nil || admission.Decision != ArtifactAdmissionIncomplete || !strings.Contains(admission.Diagnostic, "frozen trees unreadable") {
+			t.Fatalf("AdmitArtifact() decision = %q, diagnostic = %q, error = %v; want incomplete with reason", admission.Decision, admission.Diagnostic, err)
 		}
 	})
 }
@@ -766,12 +778,85 @@ func TestReferenceOutsideRepositoryRecognizesOnlyCanonicalRepositoryPaths(t *tes
 			// No basename resolution in this unit: it pins the literal token
 			// grammar on its own, so a citation that misses stays outside.
 			noBasename := func(string) (string, bool, error) { return "", false, nil }
-			got, _, err := referenceOutsideRepository(tt.value, lookup, noBasename)
+			got, _, err := referenceOutsideRepository(tt.value, lookup, noBasename, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got != tt.outside {
 				t.Fatalf("referenceOutsideRepository(%q) = %v, want %v", tt.value, got, tt.outside)
+			}
+		})
+	}
+}
+
+func TestReferenceOutsideRepositoryOrdinaryCitationNeedsNoInventory(t *testing.T) {
+	_, frozen, _ := admittedArtifactFixture(t)
+	repository, cleanup, err := newFrozenRepositoryPathLookup(t.Context(), frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if slices.Contains(args, "ls-tree") && slices.Contains(args, "-r") {
+			t.Fatalf("ordinary citation requested a recursive tree inventory: %q", args)
+		}
+		return original(ctx, name, args...)
+	}
+	outside, offender, err := referenceOutsideRepository("see internal/a.go:1", repository.contains,
+		candidateBasenameResolver(frozen.ChangedPathManifest), repository.containsSpaced)
+	if outside || offender != "" || err != nil {
+		t.Fatalf("ordinary frozen citation: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+}
+
+func TestReferenceOutsideRepositoryBoundsSpacedLookup(t *testing.T) {
+	repository := frozenRepositoryPathLookup{cache: map[string]bool{"a.go": true}}
+	noBasename := func(string) (string, bool, error) { return "", false, nil }
+	prose := strings.Repeat("word ", artifactSpacedReferenceMaxStarts+1)
+	outside, offender, err := referenceOutsideRepository(prose+"a.go:1", repository.contains, noBasename, repository.containsSpaced)
+	// Exhausting the bounded starts is not ambiguity: the exact citation the
+	// baseline admitted must still resolve, with no lookup past the bound.
+	if outside || offender != "" || err != nil || len(repository.cache) != artifactSpacedReferenceMaxStarts+1 {
+		t.Fatalf("exact citation past lookup limit: outside=%v, offender=%q, lookups=%d, err=%v", outside, offender, len(repository.cache)-1, err)
+	}
+	outside, offender, err = referenceOutsideRepository(prose+"missing.go:1", repository.contains, noBasename, repository.containsSpaced)
+	if !outside || offender != "missing.go:1" || err != nil {
+		t.Fatalf("unknown citation past lookup limit: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+	outside, offender, err = referenceOutsideRepository(prose+"`a.go:1`", repository.contains, noBasename, repository.containsSpaced)
+	if outside || offender != "" || err != nil {
+		t.Fatalf("quoted citation: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+}
+
+func TestReferenceOutsideRepositoryRecognizesWholeSpacedPath(t *testing.T) {
+	for _, tt := range []struct{ name, whole, frozenTail string }{
+		{"extensionless nested file", "plans/Build Notes", ""},
+		{"tail also names a frozen file", "plans/release tip.md", "tip.md"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The only possible spaced match is the whole frozen path. A
+			// successful tail lookup is not evidence that it was recognized.
+			repository := frozenRepositoryPathLookup{
+				cache: map[string]bool{tt.whole: true},
+			}
+			var literalLookups []string
+			lookup := func(path string) (bool, error) {
+				literalLookups = append(literalLookups, path)
+				return path == tt.frozenTail, nil
+			}
+			noBasename := func(string) (string, bool, error) { return "", false, nil }
+			matchedWhole := false
+			lookupSpaced := func(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (bool, bool, error) {
+				known, ambiguous, err := repository.containsSpaced(value, preceding, token)
+				matchedWhole = known
+				return known, ambiguous, err
+			}
+			outside, offender, err := referenceOutsideRepository("see "+tt.whole+":1", lookup, noBasename, lookupSpaced)
+			if err != nil || outside || offender != "" || !matchedWhole || len(literalLookups) != 0 {
+				t.Fatalf("proof %q: whole match=%v, literal lookups=%q, outside=%v, offender=%q, err=%v", tt.whole, matchedWhole, literalLookups, outside, offender, err)
 			}
 		})
 	}
