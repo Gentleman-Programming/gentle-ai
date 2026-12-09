@@ -978,7 +978,12 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 	return matched, false, nil
 }
 
-// referenceOutsideRepository recognizes canonical path:positive-line tokens
+// artifactAmbiguousCitationReason tells the reviewer the cited file may well be
+// frozen: the citation is refused because its start is undecidable, and
+// quoting it is the correction.
+const artifactAmbiguousCitationReason = "ambiguous_unquoted_repository_path"
+
+// referenceRefusal recognizes canonical path:positive-line tokens
 // and requires each one to exist in the immutable base/candidate repository
 // universe. It adjudicates the fields that claim the reviewer read a file
 // (finding.location and proof_refs); free-form evidence prose never reaches it
@@ -988,19 +993,8 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 // The offender return names the first malformed or unknown token verbatim so
 // a rejection is diagnosable after the fact; detection semantics are
 // unchanged unless that token is the suffix of an exact spaced repository path.
-func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
-	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
-	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced)
-	return reason != "", offender, err
-}
-
-// artifactAmbiguousCitationReason tells the reviewer the cited file may well be
-// frozen: the citation is refused because its start is undecidable, and
-// quoting it is the correction.
-const artifactAmbiguousCitationReason = "ambiguous_unquoted_repository_path"
-
-// referenceRefusal is referenceOutsideRepository with the refusal reason, so
-// an ambiguous citation is not reported as an unknown path.
+// It returns the refusal reason, so an ambiguous citation is not reported as
+// an unknown path; an empty reason means every citation resolved.
 func referenceRefusal(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
 	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (reason, offender string, err error) {
 	const unknown = "unknown_or_malformed_repository_path"
