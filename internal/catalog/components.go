@@ -12,6 +12,7 @@ var mvpComponents = []Component{
 	{ID: model.ComponentEngram, Name: "Engram", Description: "Persistent cross-session memory"},
 	{ID: model.ComponentSkills, Name: "Skills", Description: "Curated coding skill library"},
 	{ID: model.ComponentContext7, Name: "Context7", Description: "Latest framework and library docs"},
+	{ID: model.ComponentFloo, Name: "Floo", Description: "Build and run production web apps with your agent"},
 	{ID: model.ComponentPersona, Name: "Persona", Description: "Managed agent behavior and conversation tone"},
 	{ID: model.ComponentPermission, Name: "Permissions", Description: "Security-first defaults and guardrails"},
 	{ID: model.ComponentGGA, Name: "GGA", Description: "Gentleman Guardian Angel — AI provider switcher"},
