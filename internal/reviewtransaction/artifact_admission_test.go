@@ -1037,3 +1037,10 @@ func TestEvidenceReportsUnavailableInspectionPhrases(t *testing.T) {
 		}
 	}
 }
+
+// referenceOutsideRepository keeps the boolean shape the grammar tests read.
+func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
+	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced)
+	return reason != "", offender, err
+}
