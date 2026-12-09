@@ -32,8 +32,22 @@ already contains this unreleased installer.
 | Native | Explicit authenticated stock Go SumDB source-build API for native 4.0.0 |
 | Ownership | Current SID, private DACLs, NTFS volume/file IDs, no reparse/drive aliases or selected hard links |
 | Publication | Owned sibling stage, confirmation readback, no replace-existing rename |
-| Processes | Suspended child bound before resume; Job Object CPU/memory/process readback, inherited console, bounded cleanup |
+| Processes | Suspended child bound before resume; Job Object CPU/memory/process readback against the [session limits](#session-limits), inherited console, bounded cleanup |
 | Preservation | Isolated HOME/agent/config, caller CWD inherited; console modes saved/restored; personal PATH unchanged |
+
+## Session limits
+
+Each launch runs in a Job Object with an exact budget. The default is 4 CPUs, 8 GiB committed memory and 512 processes. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or fail for lack of memory:
+
+```powershell
+gentle-ai shell limits                                   # show the current budget
+gentle-ai shell limits --cpus 6 --memory 12G --tasks 2048
+gentle-ai shell limits --reset                           # back to the defaults
+```
+
+The setting is per user (`%USERPROFILE%\.gentle-ai\shell-limits.json`) and applies from the next launch. Flags left out keep their value. Values must be finite: 1 CPU up to the host count, 1G to 1T memory, 64 to 65536 processes. Sizes are rounded down to a whole MiB. The job limits committed memory, so there is no swap budget and `--swap` is refused. The CPU cap is the configured CPUs' share of the machine, at most all of it.
+
+The launching process reads the setting and passes it to the worker. The job is created with these values, and the worker checks its own job against them exactly, so an edited or invalid setting refuses the launch instead of running unbounded.
 
 ## Downloads on slow or flaky networks
 
@@ -66,6 +80,12 @@ identity, rechecked immediately before deletion). Unrelated folders, wrong
 markers and noncanonical timestamps are ignored; an invalid or uncertain
 candidate is preserved whole and reported. Retention failure is a warning and
 never retracts a valid installation.
+
+In the TUI, **Manage → Replaced backups** lists every candidate with its size
+(`≥` marks a lower bound when the bounded walk stopped early) and marks the
+latest. Listing never validates or deletes anything. **Clean older backups**
+asks for confirmation, then removes every candidate except the latest through
+the same validated removal; uncertain trees are preserved and shown.
 
 ## Removed-backup retention
 

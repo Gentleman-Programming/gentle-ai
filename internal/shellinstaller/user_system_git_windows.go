@@ -81,6 +81,36 @@ func userWindowsLaunchEnvironment(root string) ([]string, error) {
 			break
 		}
 	}
+	// Windows PowerShell lives under the system directory the owned environment
+	// already carries (from the token, never the caller); the Engram step needs it.
+	system := ""
+	for _, entry := range env {
+		if value, found := strings.CutPrefix(entry, "SystemRoot="); found {
+			system = value
+		}
+	}
+	for i, entry := range env {
+		path, found := strings.CutPrefix(entry, "PATH=")
+		if !found || system == "" {
+			continue
+		}
+		entries := strings.Split(path, string(os.PathListSeparator))
+		// Insert right before the System32 entry by value, not position; append
+		// when the owned PATH has no System32 entry.
+		at := len(entries)
+		for index, entry := range entries {
+			if strings.EqualFold(filepath.Clean(entry), filepath.Join(system, "System32")) {
+				at = index
+				break
+			}
+		}
+		withShell := make([]string, 0, len(entries)+1)
+		withShell = append(withShell, entries[:at]...)
+		withShell = append(withShell, userWindowsPowerShellDir(system))
+		withShell = append(withShell, entries[at:]...)
+		env[i] = "PATH=" + strings.Join(withShell, string(os.PathListSeparator))
+		break
+	}
 	if programFiles, ok := userWindowsProgramFiles(); ok {
 		env = append(env, "ProgramFiles="+programFiles)
 	}
@@ -89,6 +119,12 @@ func userWindowsLaunchEnvironment(root string) ([]string, error) {
 	// without one, the (Separate-only) launch runs with memory disabled.
 	env = append(env, userEngramSeparateLaunch("separate", userEngramForwarded(os.LookupEnv))...)
 	return env, nil
+}
+
+// userWindowsPowerShellDir is the stock Windows PowerShell directory below the
+// system directory.
+func userWindowsPowerShellDir(system string) string {
+	return filepath.Join(system, "System32", "WindowsPowerShell", "v1.0")
 }
 
 // userWindowsProgramFilesFolder resolves the system Program Files folder

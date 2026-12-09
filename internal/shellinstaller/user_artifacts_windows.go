@@ -112,15 +112,25 @@ var userWindowsArtifacts = []userWindowsArtifact{
 // userWindowsArtifacts are cached, keyed by their exact archive name; the
 // Main snapshot descriptor and every mutable/user artifact are acquired
 // through their own path and are never routed through userWindowsAcquire.
-// Every failure — an unresolvable LOCALAPPDATA, a creation error or a
-// foreign/aliased cache identity — is a bypass, never an install failure:
-// caching is a pure optimization.
-func userWindowsDownloadCacheDirectory() (string, bool) {
+// Every failure — an unresolvable LOCALAPPDATA, a creation error, a
+// foreign/aliased cache identity or a cache path that overlaps the
+// installation destination — is a bypass, never an install failure: caching
+// is a pure optimization. The overlap refusal preserves the publication
+// invariant that the destination is absent, or a completed owned
+// installation, at the mandatory pre-publication re-inspection: this cache is
+// created before publication, so a cache path that equals, contains or lives
+// inside the destination would make the installer create its own destination
+// and every fresh install would abort with "Windows selection changed before
+// publication".
+func userWindowsDownloadCacheDirectory(destination string) (string, bool) {
 	local, err := userWindowsLocalAppData()
 	if err != nil {
 		return "", false
 	}
 	cache := filepath.Join(local, "gentle-shell", "cache", "downloads")
+	if userWindowsCacheOverlaps(destination, cache) {
+		return "", false
+	}
 	if _, err := os.Lstat(cache); err != nil {
 		if !errors.Is(err, os.ErrNotExist) || os.MkdirAll(cache, 0700) != nil {
 			return "", false
@@ -132,16 +142,51 @@ func userWindowsDownloadCacheDirectory() (string, bool) {
 	return cache, true
 }
 
+// userWindowsCacheOverlaps reports whether the optional download cache and the
+// installation destination overlap in either direction, so the cache can never
+// create the destination before the pre-publication re-inspection. Paths that
+// share only a textual prefix (…\gentle-shell and …\gentle-shell2) are
+// siblings and do not overlap.
+func userWindowsCacheOverlaps(destination, cache string) bool {
+	return userWindowsPathWithin(destination, cache) || userWindowsPathWithin(cache, destination)
+}
+
+// userWindowsPathWithin reports whether child is parent or lives below it. An
+// unrepresentable relationship is reported as containment: an uncertain cache
+// path is refused rather than allowed to touch the destination.
+//
+// Two different drive letters are the one exception: filepath.Rel fails for
+// them, but they provably cannot contain each other, and treating that failure
+// as containment would disable the cache for every destination off the cache's
+// drive. Only plain drive-letter volumes (C: vs d:, compared
+// case-insensitively) qualify: a UNC share or a \\?\ spelling can name the
+// same storage as a drive letter, so those keep failing closed.
+func userWindowsPathWithin(parent, child string) bool {
+	if parent == "" || child == "" {
+		return false
+	}
+	parent, child = filepath.Clean(parent), filepath.Clean(child)
+	parentVolume, childVolume := filepath.VolumeName(parent), filepath.VolumeName(child)
+	if userWindowsDriveLetter(parentVolume) && userWindowsDriveLetter(childVolume) && !strings.EqualFold(parentVolume, childVolume) {
+		return false
+	}
+	relative, err := filepath.Rel(parent, child)
+	if err != nil {
+		return true
+	}
+	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
+}
+
 // userWindowsDownloadCacheHit returns cached archive bytes only when the
 // exact-name entry is owned (no reparse point, current-SID owner, private
 // DACL, NTFS, canonical path), stays within the artifact byte bound and
 // matches the artifact descriptor's exact size and SHA-256. Anything else is
 // a miss; unverified cache bytes are never returned.
-func userWindowsDownloadCacheHit(ctx context.Context, artifact userWindowsArtifact) ([]byte, bool) {
+func userWindowsDownloadCacheHit(ctx context.Context, artifact userWindowsArtifact, destination string) ([]byte, bool) {
 	if ctx.Err() != nil {
 		return nil, false
 	}
-	cache, ok := userWindowsDownloadCacheDirectory()
+	cache, ok := userWindowsDownloadCacheDirectory(destination)
 	if !ok {
 		return nil, false
 	}
@@ -181,8 +226,8 @@ func userWindowsDownloadCacheDiscard(entry string) {
 // temporary file removed; an entry another concurrent install already stored
 // is replaced by these equally verified bytes (and every entry is re-verified
 // before any later read).
-func userWindowsDownloadCacheStore(artifact userWindowsArtifact, data []byte) {
-	cache, ok := userWindowsDownloadCacheDirectory()
+func userWindowsDownloadCacheStore(artifact userWindowsArtifact, data []byte, destination string) {
+	cache, ok := userWindowsDownloadCacheDirectory(destination)
 	if !ok {
 		return
 	}
@@ -203,8 +248,13 @@ func userWindowsDownloadCacheStore(artifact userWindowsArtifact, data []byte) {
 	}
 }
 
-func userWindowsAcquire(ctx context.Context, artifact userWindowsArtifact, target string) ([]byte, error) {
-	if data, hit := userWindowsDownloadCacheHit(ctx, artifact); hit {
+// userWindowsAcquire returns the pinned supplier archive bytes for target:
+// served from the optional download cache when it holds a verified entry and
+// downloaded otherwise. The cache is only consulted when it cannot overlap the
+// installation destination; a refused cache is a bypass, never an install
+// failure.
+func userWindowsAcquire(ctx context.Context, artifact userWindowsArtifact, target, destination string) ([]byte, error) {
+	if data, hit := userWindowsDownloadCacheHit(ctx, artifact, destination); hit {
 		if err := userWindowsWrite(target, data); err != nil {
 			return nil, err
 		}
@@ -217,7 +267,7 @@ func userWindowsAcquire(ctx context.Context, artifact userWindowsArtifact, targe
 	if err := userWindowsWrite(target, data); err != nil {
 		return nil, err
 	}
-	userWindowsDownloadCacheStore(artifact, data)
+	userWindowsDownloadCacheStore(artifact, data, destination)
 	return data, nil
 }
 
@@ -328,4 +378,9 @@ func userWindowsZIP(ctx context.Context, data []byte, artifact userWindowsArtifa
 		return nil, fmt.Errorf("Windows archive member missing: %s", member)
 	}
 	return selected, nil
+}
+
+// userWindowsDriveLetter reports whether volume is a plain drive letter such as C:.
+func userWindowsDriveLetter(volume string) bool {
+	return len(volume) == 2 && volume[1] == ':' && (volume[0]|0x20) >= 'a' && (volume[0]|0x20) <= 'z'
 }
