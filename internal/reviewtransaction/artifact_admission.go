@@ -924,9 +924,9 @@ func (lookup *frozenRepositoryPathLookup) resolve(paths []string) error {
 	return nil
 }
 
-// hasVolumePrefix reports a Windows drive prefix such as "C:/x" or "C:".
+// hasVolumePrefix reports a Windows drive prefix: "C:/x", "C:x" or "C:".
 func hasVolumePrefix(path string) bool {
-	if len(path) < 2 || path[1] != ':' || (len(path) > 2 && path[2] != '/') {
+	if len(path) < 2 || path[1] != ':' {
 		return false
 	}
 	return path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z'
