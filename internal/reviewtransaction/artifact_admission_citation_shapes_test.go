@@ -202,3 +202,23 @@ func TestCitationLookupFailsClosedOnBadGitOutput(t *testing.T) {
 		}
 	}
 }
+
+// On Windows Git aborts on a drive pathspec, turning a refusal into an error.
+func TestCitationLookupNeverAsksGitForDrivePaths(t *testing.T) {
+	repository := citationShapesRepository(t)
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		for _, argument := range args {
+			if strings.HasPrefix(argument, ":(literal)C:/") {
+				t.Errorf("git was asked for a drive-prefixed path: %q", args)
+			}
+		}
+		return original(ctx, name, args...)
+	}
+	for _, proof := range []string{"see C:/repo/Two Words.rdl:6", "see C:/(draft) notes.md:6", "see C:/repo/plain.go:6"} {
+		if reason, _ := citationShapeRefusal(t, repository, proof); reason != "unknown_or_malformed_repository_path" {
+			t.Errorf("%q: reason=%q, want an unknown-path refusal", proof, reason)
+		}
+	}
+}

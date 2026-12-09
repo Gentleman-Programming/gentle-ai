@@ -895,9 +895,15 @@ func (lookup *frozenRepositoryPathLookup) contains(logicalPath string) (bool, er
 func (lookup *frozenRepositoryPathLookup) resolve(paths []string) error {
 	var pending []string
 	for _, path := range paths {
-		if _, known := lookup.cache[path]; !known && !slices.Contains(pending, path) {
-			pending = append(pending, path)
+		if _, known := lookup.cache[path]; known || slices.Contains(pending, path) {
+			continue
 		}
+		// Never a tree entry, and Git on Windows aborts on it as absolute.
+		if hasVolumePrefix(path) {
+			lookup.cache[path] = false
+			continue
+		}
+		pending = append(pending, path)
 	}
 	for len(pending) > 0 {
 		var group, later []string
@@ -916,6 +922,14 @@ func (lookup *frozenRepositoryPathLookup) resolve(paths []string) error {
 		pending = later
 	}
 	return nil
+}
+
+// hasVolumePrefix reports a Windows drive prefix such as "C:/x" or "C:".
+func hasVolumePrefix(path string) bool {
+	if len(path) < 2 || path[1] != ':' || (len(path) > 2 && path[2] != '/') {
+		return false
+	}
+	return path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z'
 }
 
 func (lookup *frozenRepositoryPathLookup) resolveGroup(paths []string) error {
