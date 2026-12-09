@@ -542,14 +542,28 @@ func isolatedImmutableTreeGit(ctx context.Context, repo string) ([]string, func(
 	return isolation, cleanup, err
 }
 
-func isolatedImmutableTreeGitWithAttributesFile(ctx context.Context, repo string) ([]string, string, func() error, error) {
-	identity, err := reviewRepositoryIdentity(ctx, repo)
+func isolatedImmutableTreeGitWithAttributesFile(ctx context.Context, root string) ([]string, string, func() error, error) {
+	// Callers already resolved the root. The lease verifies it against Git's
+	// toplevel while resolving the common and worktree Git directories.
+	identity, err := reviewRepositoryIdentityAtRoot(ctx, root)
 	if err != nil {
 		return nil, "", func() error { return nil }, err
 	}
 	objectFormat, err := gitObjectFormat(ctx, identity.RepositoryRoot)
 	if err != nil {
 		return nil, "", func() error { return nil }, err
+	}
+	// Like object-format discovery, ask the selected Git in its normal live
+	// context, before opening the private view. Git before 2.32 ignores
+	// GIT_CONFIG_GLOBAL; it must retain the old HOME-less environment.
+	home := os.Getenv("HOME")
+	if home != "" {
+		version, err := runGit(ctx, identity.RepositoryRoot, nil, nil, "--version")
+		var major, minor int
+		n, _ := fmt.Sscanf(string(version), "git version %d.%d", &major, &minor)
+		if err != nil || n != 2 || major < 2 || major == 2 && minor < 32 {
+			home = ""
+		}
 	}
 	// The repository Git directory is the reliable writable location when a
 	// sandboxed caller does not expose an accessible process temp directory.
@@ -593,7 +607,7 @@ func isolatedImmutableTreeGitWithAttributesFile(ctx context.Context, repo string
 		}
 		emptyFiles = append(emptyFiles, file.Name())
 	}
-	return []string{
+	isolation := []string{
 		"GIT_DIR=" + gitDir,
 		"GIT_OBJECT_DIRECTORY=" + filepath.Join(identity.GitCommonDir, "objects"),
 		"GIT_CONFIG_NOSYSTEM=1",
@@ -602,7 +616,13 @@ func isolatedImmutableTreeGitWithAttributesFile(ctx context.Context, repo string
 		"GIT_CONFIG_COUNT=0",
 		"GIT_ATTR_NOSYSTEM=1",
 		"LANG=C",
-	}, emptyFiles[2], cleanup, nil
+	}
+	if home != "" {
+		// The private XDG root keeps Git's default attributes and ignore
+		// files outside HOME; only the wrapper needs the actual location.
+		isolation = append(isolation, "XDG_CONFIG_HOME="+gitDir, "HOME="+home)
+	}
+	return isolation, emptyFiles[2], cleanup, nil
 }
 
 func validateChangedPathManifestEntry(entry ChangedPathManifestEntry) error {
