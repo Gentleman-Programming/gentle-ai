@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -235,7 +236,7 @@ func safeAdmissionLocation(code, value, reason string) string {
 		// itself must still parse as a clean path:line shape before it may be
 		// echoed; malformed tokens (absolute paths, traversal, punctuation) stay
 		// scrubbed and are named only by the generic reason.
-		if reason != "unknown_or_malformed_repository_path" || locationErr != nil {
+		if (reason != "unknown_or_malformed_repository_path" && reason != artifactAmbiguousCitationReason) || locationErr != nil {
 			return ""
 		}
 		return value
@@ -536,14 +537,17 @@ func AdmitArtifact(ctx context.Context, request ArtifactAdmissionRequest) (LensR
 			// claim no test can hold.
 		}
 		for _, proof := range finding.ProofRefs {
-			outside, offender, lookupErr := referenceOutsideRepository(proof, repository.contains, resolveBasename, repository.containsSpaced)
+			reason, offender, lookupErr := referenceRefusal(proof, repository.contains, resolveBasename, repository.containsSpaced)
 			if lookupErr != nil {
 				return fail(ArtifactAdmissionBindingMismatch, "frozen repository path lookup failed")
 			}
-			if outside {
-				detail := findingAdmissionDiagnostic("proof_path_out_of_scope", finding.ID, offender, "unknown_or_malformed_repository_path")
-				return failFinding(ArtifactAdmissionOutOfScope, "reviewer proof references a path outside the frozen repository",
-					detail, outOfScopeCitationCause(detail.Location))
+			if reason != "" {
+				detail := findingAdmissionDiagnostic("proof_path_out_of_scope", finding.ID, offender, reason)
+				message := "reviewer proof references a path outside the frozen repository"
+				if reason == artifactAmbiguousCitationReason {
+					message = "reviewer proof cites an unquoted path that can start at more than one word; quote the whole citation with its line number"
+				}
+				return failFinding(ArtifactAdmissionOutOfScope, message, detail, outOfScopeCitationCause(detail.Location, reason))
 			}
 		}
 		if !isSevereSeverity(finding.Severity) {
@@ -881,34 +885,91 @@ func newFrozenRepositoryPathLookup(ctx context.Context, frozen FrozenCandidateCo
 }
 
 func (lookup *frozenRepositoryPathLookup) contains(logicalPath string) (bool, error) {
-	if known, ok := lookup.cache[logicalPath]; ok {
-		return known, nil
-	}
-	want := []byte(logicalPath + "\x00")
-	for _, tree := range lookup.trees {
-		output, err := runGitLimited(lookup.ctx, lookup.repo, lookup.isolation, nil, len(logicalPath)+len("160000 commit ")+64+2,
-			"ls-tree", "-z", "--full-tree", tree, "--", ":(literal)"+logicalPath)
-		if err != nil {
-			return false, err
-		}
-		if len(output) == 0 {
+	err := lookup.resolve([]string{logicalPath})
+	return lookup.cache[logicalPath], err
+}
+
+// resolve caches whether each literal path is a file in either frozen tree,
+// with one ls-tree per tree and argv batch. A path that is a directory prefix
+// of another waits for a later group: Git would list that directory's entries.
+func (lookup *frozenRepositoryPathLookup) resolve(paths []string) error {
+	var pending []string
+	for _, path := range paths {
+		if _, known := lookup.cache[path]; known || slices.Contains(pending, path) {
 			continue
 		}
-		header, path, found := bytes.Cut(output, []byte{'\t'})
-		if !found || !bytes.Equal(path, want) {
-			return false, errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
+		// Never a tree entry, and Git on Windows aborts on it as absolute.
+		if hasVolumePrefix(path) {
+			lookup.cache[path] = false
+			continue
 		}
-		file, err := frozenRepositoryFileEntry(header)
-		if err != nil {
-			return false, err
+		pending = append(pending, path)
+	}
+	for len(pending) > 0 {
+		var group, later []string
+		for _, path := range pending {
+			if slices.ContainsFunc(group, func(other string) bool {
+				return strings.HasPrefix(path, other+"/") || strings.HasPrefix(other, path+"/")
+			}) {
+				later = append(later, path)
+			} else {
+				group = append(group, path)
+			}
 		}
-		if file {
-			lookup.cache[logicalPath] = true
-			return true, nil
+		if err := lookup.resolveGroup(group); err != nil {
+			return err
+		}
+		pending = later
+	}
+	return nil
+}
+
+// hasVolumePrefix reports a Windows drive prefix: "C:/x", "C:x" or "C:".
+func hasVolumePrefix(path string) bool {
+	if len(path) < 2 || path[1] != ':' {
+		return false
+	}
+	return path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z'
+}
+
+func (lookup *frozenRepositoryPathLookup) resolveGroup(paths []string) error {
+	files := make(map[string]bool, len(paths))
+	for _, tree := range lookup.trees {
+		var unresolved []string
+		for _, path := range paths {
+			if !files[path] {
+				unresolved = append(unresolved, path)
+			}
+		}
+		fixed := []string{"ls-tree", "-z", "--full-tree", tree, "--"}
+		for _, batch := range batchLiteralPathspecs(unresolved, gitArgvPrefixLength(lookup.repo, fixed...)) {
+			limit := 0
+			for _, pathspec := range batch {
+				limit += len(pathspec) - len(literalPathspec("")) + len("160000 commit ") + 64 + 2
+			}
+			output, err := runGitLimited(lookup.ctx, lookup.repo, lookup.isolation, nil, limit, slices.Concat(fixed, batch)...)
+			if err != nil {
+				return err
+			}
+			for len(output) > 0 {
+				entry, rest, terminated := bytes.Cut(output, []byte{0})
+				header, path, found := bytes.Cut(entry, []byte{'\t'})
+				if !terminated || !found || !slices.Contains(batch, literalPathspec(string(path))) {
+					return errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
+				}
+				file, err := frozenRepositoryFileEntry(header)
+				if err != nil {
+					return err
+				}
+				files[string(path)] = file
+				output = rest
+			}
 		}
 	}
-	lookup.cache[logicalPath] = false
-	return false, nil
+	for _, path := range paths {
+		lookup.cache[path] = files[path]
+	}
+	return nil
 }
 
 func frozenRepositoryFileEntry(header []byte) (bool, error) {
@@ -932,8 +993,23 @@ func frozenRepositoryFileEntry(header []byte) (bool, error) {
 const artifactSpacedReferenceMaxStarts = 16
 
 // containsSpaced checks literal suffixes, never crossing a quote, a prior
-// citation, or non-space whitespace. It does not enumerate either frozen tree.
-func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (matched, ambiguous bool, err error) {
+// citation, or non-space whitespace; before a match it joins words split only
+// by an unpaired apostrophe (John's). It does not enumerate either frozen tree:
+// every candidate start is resolved in one batched literal lookup first.
+func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (bool, bool, error) {
+	var candidates []string
+	scanSpacedReference(value, preceding, token, func(path string) (bool, error) {
+		candidates = append(candidates, path)
+		return false, nil
+	})
+	if err := lookup.resolve(candidates); err != nil {
+		return false, false, err
+	}
+	return scanSpacedReference(value, preceding, token, lookup.contains)
+}
+
+func scanSpacedReference(value string, preceding []artifactReferenceToken, token artifactReferenceToken,
+	contains func(string) (bool, error)) (matched, ambiguous bool, err error) {
 	separator := artifactReferenceLineSeparator(strings.TrimRight(token.value, artifactReferenceCloseDelimiters))
 	if separator < 0 || strings.Contains(token.value, "://") {
 		return false, false, nil
@@ -943,7 +1019,7 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 	for i := len(preceding) - 1; i >= 0; i-- {
 		word := preceding[i]
 		gap := value[word.start+len(word.value) : start]
-		if gap == "" || strings.Trim(gap, " ") != "" {
+		if gap == "" || strings.Trim(gap, " ") != "" && (gap != "'" || matched) {
 			break
 		}
 		start = word.start
@@ -959,23 +1035,28 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 			// Running out of starts proves nothing about ambiguity.
 			break
 		}
-		path := strings.TrimLeft(value[start:end], artifactReferenceOpenDelimiters)
-		if !strings.ContainsAny(path, "/.") {
-			continue
+		// A file name may itself start with an opening delimiter, so each
+		// leading delimiter is tried both kept and trimmed.
+		for path := value[start:end]; !matched && path != ""; path = path[1:] {
+			if _, err := normalizeLogicalPath(path); err == nil && strings.ContainsAny(path, "/.") {
+				if matched, err = contains(path); err != nil {
+					return false, false, err
+				}
+			}
+			if !strings.ContainsRune(artifactReferenceOpenDelimiters, rune(path[0])) {
+				break
+			}
 		}
-		if _, err := normalizeLogicalPath(path); err != nil {
-			continue
-		}
-		known, err := lookup.contains(path)
-		if err != nil {
-			return false, false, err
-		}
-		matched = known
 	}
 	return matched, false, nil
 }
 
-// referenceOutsideRepository recognizes canonical path:positive-line tokens
+// artifactAmbiguousCitationReason tells the reviewer the cited file may well be
+// frozen: the citation is refused because its start is undecidable, and
+// quoting it is the correction.
+const artifactAmbiguousCitationReason = "ambiguous_unquoted_repository_path"
+
+// referenceRefusal recognizes canonical path:positive-line tokens
 // and requires each one to exist in the immutable base/candidate repository
 // universe. It adjudicates the fields that claim the reviewer read a file
 // (finding.location and proof_refs); free-form evidence prose never reaches it
@@ -985,14 +1066,17 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 // The offender return names the first malformed or unknown token verbatim so
 // a rejection is diagnosable after the fact; detection semantics are
 // unchanged unless that token is the suffix of an exact spaced repository path.
-func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
-	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
+// It returns the refusal reason, so an ambiguous citation is not reported as
+// an unknown path; an empty reason means every citation resolved.
+func referenceRefusal(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (reason, offender string, err error) {
+	const unknown = "unknown_or_malformed_repository_path"
 	tokens := artifactReferenceTokens(value)
 	first, pathLikeSpan := 0, false
 	for i, token := range tokens {
 		path, malformed := artifactRepositoryPathReference(token)
 		if malformed {
-			return true, token.value, nil
+			return unknown, token.value, nil
 		}
 		// The last word can be extensionless, but the whole unquoted path
 		// still needs a dot or slash. Track this without rescanning prose.
@@ -1002,10 +1086,10 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 			// basename. The last word alone may not even look like a path.
 			matched, ambiguous, err := lookupSpaced(value, tokens[first:i], token)
 			if err != nil {
-				return false, "", err
+				return "", "", err
 			}
 			if ambiguous {
-				return true, token.value, nil
+				return artifactAmbiguousCitationReason, token.value, nil
 			}
 			if matched {
 				first, pathLikeSpan = i+1, false
@@ -1020,7 +1104,7 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 		}
 		known, err := lookup(path)
 		if err != nil {
-			return false, "", err
+			return "", "", err
 		}
 		if known {
 			continue
@@ -1028,26 +1112,32 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 		// A literal miss may still resolve as a unique candidate basename.
 		resolved, unique, err := resolveBasename(path)
 		if err != nil {
-			return false, "", err
+			return "", "", err
 		}
 		if unique {
 			known, err = lookup(resolved)
 			if err != nil {
-				return false, "", err
+				return "", "", err
 			}
 			if known {
 				continue
 			}
 		}
-		return true, token.value, nil
+		return unknown, token.value, nil
 	}
-	return false, "", nil
+	return "", "", nil
 }
 
 // outOfScopeCitationCause names the already-scrubbed offending citation in the
 // admission error chain. It receives the bounded safeAdmissionLocation output,
 // never the raw token, so an unsafe token degrades to the generic message.
-func outOfScopeCitationCause(safeToken string) error {
+func outOfScopeCitationCause(safeToken, reason string) error {
+	if reason == artifactAmbiguousCitationReason {
+		if safeToken == "" {
+			return errors.New("reviewer citation is ambiguous without quotes") // refusal:by-design world-action: an unquoted citation with spaces can start at more than one word; only a re-run lens that quotes the whole citation can continue
+		}
+		return fmt.Errorf("reviewer citation %q is ambiguous without quotes", safeToken) // refusal:by-design world-action: an unquoted citation with spaces can start at more than one word; only a re-run lens that quotes the whole citation can continue
+	}
 	if safeToken == "" {
 		return errors.New("reviewer citation names an unknown or malformed repository path") // refusal:by-design world-action: the reviewer's free text cited a path the frozen repository does not contain; only a re-run lens with corrected citations can continue
 	}
