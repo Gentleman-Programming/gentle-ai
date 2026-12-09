@@ -18,6 +18,7 @@ var citationShapeFiles = []string{
 	"docs/Changelog/release note (08-09-2026).md", "docs/[wip] plan.md", // delimiters mid-path
 	"(draft) notes.md", "John's notes.md", // leading delimiter and apostrophe (S2)
 	"plain.go",
+	"(draft) plan.md", "plan.md", // a spaced path and its own frozen suffix
 }
 
 func citationShapesRepository(t *testing.T) *frozenRepositoryPathLookup {
@@ -133,6 +134,71 @@ func TestReferenceOutsideRepositoryCitationShapesSpawnBoundedLookups(t *testing.
 		reason, offender := citationShapeRefusal(t, repository, prose+path+":6")
 		if reason != "" || offender != "" || !repository.cache[path] || spawns > 2*len(repository.trees) {
 			t.Errorf("%q after prose: reason=%q offender=%q resolved=%v spawns=%d", path, reason, offender, repository.cache[path], spawns)
+		}
+	}
+}
+
+// The delimiter loop, apostrophe gap and batched lookup weaken no refusal.
+func TestCitationShapesKeepEveryRefusal(t *testing.T) {
+	repository := citationShapesRepository(t)
+	const unknown = "unknown_or_malformed_repository_path"
+	for _, tt := range []struct{ proof, reason, offender string }{
+		{"see (draft) missing.md:6", unknown, "missing.md:6"},
+		{"see John's missing.md:6", unknown, "missing.md:6"},
+		{"see other/(draft) notes.md:6", unknown, "notes.md:6"},
+		{"see x(draft) notes.md:6", unknown, "notes.md:6"},
+		{"see a/John's notes.md:6", unknown, "notes.md:6"},
+		{"see ../(draft) notes.md:6", unknown, "notes.md:6"},
+		{"see C:/(draft) notes.md:6", unknown, "notes.md:6"},
+		{`see (draft)\notes.md:6`, unknown, `(draft)\notes.md:6`},
+		{"see Two Word?.rdl:6", unknown, "Word?.rdl:6"},
+		{"see Two Words.rd*:6", unknown, "Words.rd*:6"},
+		{"see (draft) notes.md:6 and missing.go:1", unknown, "missing.go:1"},
+		{"see John's notes.md:6 then (draft) missing.md:2", unknown, "missing.md:2"},
+		{"see a/b (draft) notes.md:6", artifactAmbiguousCitationReason, "notes.md:6"},
+		{"see a/b John's notes.md:6", artifactAmbiguousCitationReason, "notes.md:6"},
+		// Both the spaced path and its suffix are frozen: slash-bearing prose
+		// before them leaves the start undecidable, so quotes are required.
+		{"for input/output see (draft) plan.md:6", artifactAmbiguousCitationReason, "plan.md:6"},
+	} {
+		reason, offender := citationShapeRefusal(t, repository, tt.proof)
+		if reason != tt.reason || offender != tt.offender {
+			t.Errorf("%q: reason=%q offender=%q, want %q %q", tt.proof, reason, offender, tt.reason, tt.offender)
+		}
+	}
+	if reason, offender := citationShapeRefusal(t, repository, "for input/output see `(draft) plan.md:6`"); reason != "" {
+		t.Errorf("quoted citation after slash-bearing prose refused: %q %q", reason, offender)
+	}
+}
+
+// Contradictory or oversized ls-tree output fails closed, never admits.
+func TestCitationLookupFailsClosedOnBadGitOutput(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("needs a POSIX sh to stand in for git")
+	}
+	repository := citationShapesRepository(t)
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	hex := strings.Repeat("0123456789", 4)
+	for name, script := range map[string]string{
+		"over limit": "i=0; while [ $i -lt 50 ]; do printf '100644 blob " + hex + "\\tTwo Words.rdl\\000'; i=$((i+1)); done",
+		"non-exact":  "printf '100644 blob " + hex + "\\tother.md\\000'",
+		"bad mode":   "printf '100644 tree " + hex + "\\tTwo Words.rdl\\000'",
+		"git failed": "exit 1",
+	} {
+		gitCommandContext = func(ctx context.Context, cmd string, args ...string) *exec.Cmd {
+			if slices.Contains(args, "ls-tree") {
+				return exec.CommandContext(ctx, "sh", "-c", script)
+			}
+			return original(ctx, cmd, args...)
+		}
+		repository.cache = map[string]bool{}
+		noBasename := func(string) (string, bool, error) { return "", false, nil }
+		if _, _, err := referenceRefusal("see Two Words.rdl:6", repository.contains, noBasename, repository.containsSpaced); err == nil {
+			t.Errorf("%s: lookup admitted or refused without failing closed", name)
+		}
+		if repository.cache["Two Words.rdl"] {
+			t.Errorf("%s: cached a file from contradictory output", name)
 		}
 	}
 }
