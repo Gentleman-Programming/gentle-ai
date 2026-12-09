@@ -789,6 +789,17 @@ func TestReferenceOutsideRepositoryRecognizesOnlyCanonicalRepositoryPaths(t *tes
 	}
 }
 
+func TestAmbiguousCitationRefusalCause(t *testing.T) {
+	for token, want := range map[string]string{
+		"tip.md:1": `reviewer citation "tip.md:1" is ambiguous without quotes`,
+		"":         "reviewer citation is ambiguous without quotes",
+	} {
+		if got := outOfScopeCitationCause(token, artifactAmbiguousCitationReason).Error(); got != want {
+			t.Errorf("cause for token %q = %q, want %q", token, got, want)
+		}
+	}
+}
+
 func TestReferenceOutsideRepositoryOrdinaryCitationNeedsNoInventory(t *testing.T) {
 	_, frozen, _ := admittedArtifactFixture(t)
 	repository, cleanup, err := newFrozenRepositoryPathLookup(t.Context(), frozen)
@@ -1036,4 +1047,11 @@ func TestEvidenceReportsUnavailableInspectionPhrases(t *testing.T) {
 			t.Fatalf("evidenceReportsUnavailableInspection(%q) = %v, want %v", test.evidence, got, test.want)
 		}
 	}
+}
+
+// referenceOutsideRepository keeps the boolean shape the grammar tests read.
+func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
+	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced)
+	return reason != "", offender, err
 }
