@@ -775,12 +775,43 @@ func TestReferenceOutsideRepositoryRecognizesOnlyCanonicalRepositoryPaths(t *tes
 			// No basename resolution in this unit: it pins the literal token
 			// grammar on its own, so a citation that misses stays outside.
 			noBasename := func(string) (string, bool, error) { return "", false, nil }
-			got, _, err := referenceOutsideRepository(tt.value, lookup, noBasename)
+			got, _, err := referenceOutsideRepository(tt.value, lookup, noBasename, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got != tt.outside {
 				t.Fatalf("referenceOutsideRepository(%q) = %v, want %v", tt.value, got, tt.outside)
+			}
+		})
+	}
+}
+
+func TestReferenceOutsideRepositoryRecognizesWholeSpacedPath(t *testing.T) {
+	for _, tt := range []struct{ name, whole, frozenTail string }{
+		{"extensionless nested file", "plans/Build Notes", ""},
+		{"tail also names a frozen file", "plans/release tip.md", "tip.md"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The only possible spaced match is the whole frozen path. A
+			// successful tail lookup is not evidence that it was recognized.
+			repository := frozenRepositoryPathLookup{
+				spacedFiles: map[string]struct{}{tt.whole: {}}, maxSpacedSize: len(tt.whole),
+			}
+			var literalLookups []string
+			lookup := func(path string) (bool, error) {
+				literalLookups = append(literalLookups, path)
+				return path == tt.frozenTail, nil
+			}
+			noBasename := func(string) (string, bool, error) { return "", false, nil }
+			matchedWhole := false
+			lookupSpaced := func(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (bool, bool, error) {
+				known, ambiguous, err := repository.containsSpaced(value, preceding, token)
+				matchedWhole = known
+				return known, ambiguous, err
+			}
+			outside, offender, err := referenceOutsideRepository("see "+tt.whole+":1", lookup, noBasename, lookupSpaced)
+			if err != nil || outside || offender != "" || !matchedWhole || len(literalLookups) != 0 {
+				t.Fatalf("proof %q: whole match=%v, literal lookups=%q, outside=%v, offender=%q, err=%v", tt.whole, matchedWhole, literalLookups, outside, offender, err)
 			}
 		})
 	}

@@ -145,14 +145,33 @@ func TestReviewCaptureResultRejectsSemanticAdmissionBeforePublication(t *testing
 }
 
 func TestReviewCaptureResultPublishesExternalRepositoryProofExactlyOnce(t *testing.T) {
+	assertReviewCaptureRepositoryProofExactlyOnce(t, "support.go", "service-token.ts", false)
+}
+
+func TestReviewCaptureResultSpacedRepositoryProof(t *testing.T) {
+	assertReviewCaptureRepositoryProofExactlyOnce(t, "release archive/previous note, guide.md", "release note (08-09-2026).md", true)
+}
+
+func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, candidatePath string, spaced bool) {
+	t.Helper()
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
-	if err := os.WriteFile(filepath.Join(repo, "support.go"), []byte("package support\n"), 0o644); err != nil {
-		t.Fatal(err)
+	supportPaths := []string{supportPath}
+	if spaced {
+		supportPaths = append(supportPaths, "tip.md", "plans/Build Notes", "plans/release tip.md")
 	}
-	runReviewCLIGit(t, repo, "add", "--", "support.go")
+	for _, path := range supportPaths {
+		file := filepath.Join(repo, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("package support\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runReviewCLIGit(t, repo, append([]string{"add", "--"}, supportPaths...)...)
 	runReviewCLIGit(t, repo, "commit", "-m", "add supporting implementation")
-	if err := os.WriteFile(filepath.Join(repo, "service-token.ts"), []byte("candidate\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, candidatePath), []byte("candidate\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	started := startHighRiskCLIReview(t, repo)
@@ -165,17 +184,55 @@ func TestReviewCaptureResultPublishesExternalRepositoryProofExactlyOnce(t *testi
 		t.Fatal(err)
 	}
 	result := admittedReviewerResultForTest(t, repo, record, record.State.SelectedLenses[0], 0)
-	result.Evidence = []string{"supporting proof: support.go:1"}
+	result.Evidence = []string{"supporting proof: " + supportPath + ":1"}
+	proof := "repository proof: " + supportPath + ":1"
+	proofs := []string{proof}
+	if spaced {
+		proof = "reviewed (" + candidatePath + ":1), see " + supportPath + ":1 for details"
+		proofs = []string{proof, "see plans/Build Notes:1 and plans/release tip.md:1", "For input/output see `" + candidatePath + ":1`"}
+	}
 	result.Findings = []facadeFinding{{
-		Location: "service-token.ts:1", Severity: "WARNING", Claim: "candidate behavior depends on supporting code",
-		ProofRefs: []string{"repository proof: support.go:1"},
+		Location: candidatePath + ":1", Severity: "WARNING", Claim: "candidate behavior depends on supporting code",
+		ProofRefs: proofs,
 	}}
 	input := filepath.Join(t.TempDir(), "result.json")
-	writeReviewCLIJSON(t, input, result)
 	args := []string{
 		"--cwd", repo, "--lineage", started.LineageID, "--target", record.State.InitialSnapshot.Identity,
 		"--lens", record.State.SelectedLenses[0], "--order", "0", "--input", input,
 	}
+	if spaced {
+		// A path present only in the live workspace is not frozen proof, even
+		// when it follows two valid spaced citations in the same string.
+		if err := os.WriteFile(filepath.Join(repo, "unfrozen draft.md"), []byte("not in the frozen trees\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, tt := range []struct{ name, proof, offender string }{
+			{"later live-only file", proof + ", and see unfrozen draft.md:1", "draft.md:1"},
+			{"unknown directory prefix", "see unrelated/archive " + candidatePath + ":1", "(08-09-2026).md:1"},
+			{"ambiguous slash-bearing prose", "For input/output see " + candidatePath + ":1", "(08-09-2026).md:1"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				result.Findings[0].ProofRefs = []string{tt.proof}
+				writeReviewCLIJSON(t, input, result)
+				var refused bytes.Buffer
+				err := RunReviewCaptureResult(args, &refused)
+				var admissionErr *reviewtransaction.ArtifactAdmissionError
+				want := reviewtransaction.ArtifactAdmissionDiagnostic{
+					Code: "proof_path_out_of_scope", FindingID: "R1-001", Location: tt.offender,
+					Reason: "unknown_or_malformed_repository_path",
+				}
+				if !errors.As(err, &admissionErr) || admissionErr.Admission.Decision != reviewtransaction.ArtifactAdmissionOutOfScope ||
+					admissionErr.Admission.Diagnostic != "reviewer proof references a path outside the frozen repository" ||
+					admissionErr.Diagnostic == nil || *admissionErr.Diagnostic != want || refused.Len() != 0 {
+					t.Errorf("capture unknown citation: err=%v stdout=%q; want out-of-scope diagnostic %+v and empty stdout", err, refused.String(), want)
+				}
+				assertNoAdmittedReviewerResults(t, store)
+				assertArtifactRevision(t, store, record.Revision)
+			})
+		}
+		result.Findings[0].ProofRefs = proofs
+	}
+	writeReviewCLIJSON(t, input, result)
 	var first bytes.Buffer
 	if err := RunReviewCaptureResult(args, &first); err != nil {
 		t.Fatalf("capture external repository proof: %v", err)
@@ -202,9 +259,9 @@ func TestReviewCaptureResultPublishesExternalRepositoryProofExactlyOnce(t *testi
 	}
 	var published admittedReviewerResult
 	decodeStrictReviewJSON(t, payload, &published)
-	if strings.Count(strings.Join(published.Result.Evidence, "\n"), "support.go:1") != 1 ||
-		strings.Count(strings.Join(published.Result.Findings[0].ProofRefs, "\n"), "support.go:1") != 1 {
-		t.Fatalf("external repository proof was not published exactly once: %#v", published.Result)
+	if !reflect.DeepEqual(published.Result.Evidence, result.Evidence) || len(published.Result.Findings) != 1 ||
+		!reflect.DeepEqual(published.Result.Findings[0].ProofRefs, proofs) {
+		t.Fatalf("external repository proof was not published exactly once and unchanged: %#v", published.Result)
 	}
 	var replay bytes.Buffer
 	if err := RunReviewCaptureResult(args, &replay); err != nil || replay.String() != first.String() {

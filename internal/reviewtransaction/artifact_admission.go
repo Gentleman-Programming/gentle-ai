@@ -536,7 +536,7 @@ func AdmitArtifact(ctx context.Context, request ArtifactAdmissionRequest) (LensR
 			// claim no test can hold.
 		}
 		for _, proof := range finding.ProofRefs {
-			outside, offender, lookupErr := referenceOutsideRepository(proof, repository.contains, resolveBasename)
+			outside, offender, lookupErr := referenceOutsideRepository(proof, repository.contains, resolveBasename, repository.containsSpaced)
 			if lookupErr != nil {
 				return fail(ArtifactAdmissionBindingMismatch, "frozen repository path lookup failed")
 			}
@@ -804,21 +804,25 @@ func pluralCount(count int, noun string) string {
 var artifactFindingID = regexp.MustCompile(`^R[1-4]-[A-Za-z0-9][A-Za-z0-9._-]*$`)
 var artifactAdmissionLocationSuffix = regexp.MustCompile(`^[A-Za-z0-9+,.-]*$`)
 
+const (
+	artifactReferenceOpenDelimiters  = "([{<"
+	artifactReferenceCloseDelimiters = ")]}>.,;!?"
+)
+
 type artifactReferenceToken struct {
 	value  string
+	start  int
 	quoted bool
 }
 
-// frozenRepositoryPathListingLimit bounds the one full path listing the
-// basename index needs. The frozen trees are a reviewed candidate, not an
-// arbitrary repository, and an unbounded listing here would be a way to make
-// admission allocate on a caller's schedule.
 type frozenRepositoryPathLookup struct {
-	ctx       context.Context
-	repo      string
-	isolation []string
-	trees     []string
-	cache     map[string]bool
+	ctx           context.Context
+	repo          string
+	isolation     []string
+	trees         []string
+	cache         map[string]bool
+	spacedFiles   map[string]struct{}
+	maxSpacedSize int
 }
 
 // candidateBasenameResolver answers the one citation shape a Go-owned reviewer
@@ -893,22 +897,110 @@ func (lookup *frozenRepositoryPathLookup) contains(logicalPath string) (bool, er
 			continue
 		}
 		header, path, found := bytes.Cut(output, []byte{'\t'})
-		fields := bytes.Split(header, []byte{' '})
-		if !found || !bytes.Equal(path, want) || len(fields) != 3 || !validGitTree(string(fields[2])) {
+		if !found || !bytes.Equal(path, want) {
 			return false, errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
 		}
-		kind := string(fields[0]) + " " + string(fields[1])
-		if kind == "040000 tree" {
-			continue
+		file, err := frozenRepositoryFileEntry(header)
+		if err != nil {
+			return false, err
 		}
-		if kind != "100644 blob" && kind != "100755 blob" && kind != "120000 blob" && kind != "160000 commit" {
-			return false, errors.New("literal repository path lookup returned an invalid file entry") // refusal:by-design world-action: contradictory Git mode and type cannot establish immutable path authority
+		if file {
+			lookup.cache[logicalPath] = true
+			return true, nil
 		}
-		lookup.cache[logicalPath] = true
-		return true, nil
 	}
 	lookup.cache[logicalPath] = false
 	return false, nil
+}
+
+func frozenRepositoryFileEntry(header []byte) (bool, error) {
+	fields := bytes.Split(header, []byte{' '})
+	if len(fields) != 3 || !validGitTree(string(fields[2])) {
+		return false, errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
+	}
+	switch string(fields[0]) + " " + string(fields[1]) {
+	case "040000 tree":
+		return false, nil
+	case "100644 blob", "100755 blob", "120000 blob", "160000 commit":
+		return true, nil
+	default:
+		return false, errors.New("literal repository path lookup returned an invalid file entry") // refusal:by-design world-action: contradictory Git mode and type cannot establish immutable path authority
+	}
+}
+
+func (lookup *frozenRepositoryPathLookup) loadSpacedFiles() error {
+	if lookup.spacedFiles != nil {
+		return nil
+	}
+	files := make(map[string]struct{})
+	for _, tree := range lookup.trees {
+		output, err := runGitLimited(lookup.ctx, lookup.repo, lookup.isolation, nil, defaultGitInventoryLimit,
+			"ls-tree", "-r", "-z", "--full-tree", tree)
+		if err != nil {
+			return err
+		}
+		for len(output) > 0 {
+			record, rest, terminated := bytes.Cut(output, []byte{0})
+			header, path, found := bytes.Cut(record, []byte{'\t'})
+			if !terminated || !found {
+				return errors.New("unexpected frozen repository tree entry") // refusal:by-design world-action: malformed Git output cannot establish immutable path authority
+			}
+			output = rest
+			if !bytes.ContainsRune(path, ' ') {
+				continue
+			}
+			file, err := frozenRepositoryFileEntry(header)
+			if err != nil {
+				return err
+			}
+			if logicalPath, err := normalizeLogicalPath(string(path)); file && err == nil {
+				files[logicalPath] = struct{}{}
+				lookup.maxSpacedSize = max(lookup.maxSpacedSize, len(logicalPath))
+			}
+		}
+	}
+	lookup.spacedFiles = files
+	return nil
+}
+
+// containsSpaced tries one exact suffix per preceding word, never crossing a
+// quote, a prior citation, or non-space whitespace. Enumerate the two frozen
+// trees at most once per admission instead of spawning Git for each suffix.
+func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (matched, ambiguous bool, err error) {
+	separator := artifactReferenceLineSeparator(strings.TrimRight(token.value, artifactReferenceCloseDelimiters))
+	if separator < 0 || strings.Contains(token.value, "://") {
+		return false, false, nil
+	}
+	end := token.start + separator
+	start := token.start
+	for i := len(preceding) - 1; i >= 0; i-- {
+		word := preceding[i]
+		gap := value[word.start+len(word.value) : start]
+		if gap == "" || strings.Trim(gap, " ") != "" {
+			break
+		}
+		if err := lookup.loadSpacedFiles(); err != nil {
+			return false, false, err
+		}
+		start = word.start
+		// Slash-bearing text may be prose or part of the citation. Require
+		// quotes if an exact match depends on discarding that prefix.
+		if strings.ContainsAny(word.value, `/\`) && !strings.Contains(word.value, "://") {
+			ambiguous = ambiguous || matched
+			matched = false
+		}
+		path := strings.TrimLeft(value[start:end], artifactReferenceOpenDelimiters)
+		if len(path) > lookup.maxSpacedSize {
+			if !matched {
+				break
+			}
+			continue // a preceding directory prefix can still make the match ambiguous
+		}
+		if _, known := lookup.spacedFiles[path]; known && strings.ContainsAny(path, "/.") {
+			matched = true
+		}
+	}
+	return matched, !matched && ambiguous, nil
 }
 
 // referenceOutsideRepository recognizes canonical path:positive-line tokens
@@ -920,12 +1012,36 @@ func (lookup *frozenRepositoryPathLookup) contains(logicalPath string) (bool, er
 // out of the path grammar while rejecting malformed or unknown path claims.
 // The offender return names the first malformed or unknown token verbatim so
 // a rejection is diagnosable after the fact; detection semantics are
-// unchanged.
-func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error)) (outside bool, offender string, err error) {
-	for _, token := range artifactReferenceTokens(value) {
+// unchanged unless that token is the suffix of an exact spaced repository path.
+func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
+	tokens := artifactReferenceTokens(value)
+	first, pathLikeSpan := 0, false
+	for i, token := range tokens {
 		path, malformed := artifactRepositoryPathReference(token)
 		if malformed {
 			return true, token.value, nil
+		}
+		// The last word can be extensionless, but the whole unquoted path
+		// still needs a dot or slash. Track this without rescanning prose.
+		pathLikeSpan = pathLikeSpan || strings.ContainsAny(token.value, "/.")
+		if !token.quoted && first < i && pathLikeSpan && lookupSpaced != nil {
+			// Check the whole path before accepting a shorter literal or
+			// basename. The last word alone may not even look like a path.
+			matched, ambiguous, err := lookupSpaced(value, tokens[first:i], token)
+			if err != nil {
+				return false, "", err
+			}
+			if ambiguous {
+				return true, token.value, nil
+			}
+			if matched {
+				first, pathLikeSpan = i+1, false
+				continue
+			}
+		}
+		if token.quoted || path != "" {
+			first, pathLikeSpan = i+1, false
 		}
 		if path == "" {
 			continue
@@ -937,22 +1053,21 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 		if known {
 			continue
 		}
-		// A literal miss is not yet proof the citation left the candidate: it
-		// may be a bare basename that exactly one candidate path answers.
+		// A literal miss may still resolve as a unique candidate basename.
 		resolved, unique, err := resolveBasename(path)
 		if err != nil {
 			return false, "", err
 		}
-		if !unique {
-			return true, token.value, nil
+		if unique {
+			known, err = lookup(resolved)
+			if err != nil {
+				return false, "", err
+			}
+			if known {
+				continue
+			}
 		}
-		known, err = lookup(resolved)
-		if err != nil {
-			return false, "", err
-		}
-		if !known {
-			return true, token.value, nil
-		}
+		return true, token.value, nil
 	}
 	return false, "", nil
 }
@@ -970,32 +1085,18 @@ func outOfScopeCitationCause(safeToken string) error {
 func artifactRepositoryPathReference(token artifactReferenceToken) (string, bool) {
 	value := token.value
 	if !token.quoted {
-		value = strings.TrimLeft(value, "([{<")
-		value = strings.TrimRight(value, ")]}>.,;!?")
+		value = strings.TrimLeft(value, artifactReferenceOpenDelimiters)
+		value = strings.TrimRight(value, artifactReferenceCloseDelimiters)
 	}
-	separator := strings.LastIndexByte(value, ':')
-	if separator <= 0 || separator == len(value)-1 {
-		return "", false
-	}
-	// A host:port literal (for example 127.0.0.1:8000) is evidence about a
-	// deployment endpoint, not a file path with a line number. Paths always
-	// contain a separator (/ or \).
-	host := value[:separator]
-	if !strings.Contains(host, "/") && strings.Trim(host, "0123456789.") == "" {
-		return "", false
-	}
-	line := value[separator+1:]
-	nonzero := false
-	for index := range line {
-		if line[index] < '0' || line[index] > '9' {
-			return "", false
-		}
-		nonzero = nonzero || line[index] != '0'
-	}
-	if !nonzero {
+	separator := artifactReferenceLineSeparator(value)
+	if separator < 0 {
 		return "", false
 	}
 	logicalPath := value[:separator]
+	// Numeric host:port literals are not file citations.
+	if !strings.Contains(logicalPath, "/") && strings.Trim(logicalPath, "0123456789.") == "" {
+		return "", false
+	}
 	if strings.Contains(logicalPath, "://") {
 		return "", false
 	}
@@ -1010,12 +1111,31 @@ func artifactRepositoryPathReference(token artifactReferenceToken) (string, bool
 	return canonical, false
 }
 
+// artifactReferenceLineSeparator locates the colon before a positive line.
+func artifactReferenceLineSeparator(value string) int {
+	separator := strings.LastIndexByte(value, ':')
+	if separator <= 0 || separator == len(value)-1 {
+		return -1
+	}
+	line, nonzero := value[separator+1:], false
+	for i := range line {
+		if line[i] < '0' || line[i] > '9' {
+			return -1
+		}
+		nonzero = nonzero || line[i] != '0'
+	}
+	if !nonzero {
+		return -1
+	}
+	return separator
+}
+
 func artifactReferenceTokens(value string) []artifactReferenceToken {
 	tokens := make([]artifactReferenceToken, 0)
 	start := -1
 	flush := func(end int) {
 		if start >= 0 && start < end {
-			tokens = append(tokens, artifactReferenceToken{value: value[start:end]})
+			tokens = append(tokens, artifactReferenceToken{value: value[start:end], start: start})
 		}
 		start = -1
 	}
@@ -1034,7 +1154,7 @@ func artifactReferenceTokens(value string) []artifactReferenceToken {
 			begin := index + size
 			end := begin + closing
 			if begin < end {
-				tokens = append(tokens, artifactReferenceToken{value: value[begin:end], quoted: true})
+				tokens = append(tokens, artifactReferenceToken{value: value[begin:end], start: begin, quoted: true})
 			}
 			index = end + size
 			continue
