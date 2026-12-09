@@ -1,8 +1,11 @@
 package reviewtransaction
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -786,6 +789,42 @@ func TestReferenceOutsideRepositoryRecognizesOnlyCanonicalRepositoryPaths(t *tes
 	}
 }
 
+func TestReferenceOutsideRepositoryOrdinaryCitationNeedsNoInventory(t *testing.T) {
+	_, frozen, _ := admittedArtifactFixture(t)
+	repository, cleanup, err := newFrozenRepositoryPathLookup(t.Context(), frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if slices.Contains(args, "ls-tree") && slices.Contains(args, "-r") {
+			t.Fatalf("ordinary citation requested a recursive tree inventory: %q", args)
+		}
+		return original(ctx, name, args...)
+	}
+	outside, offender, err := referenceOutsideRepository("see internal/a.go:1", repository.contains,
+		candidateBasenameResolver(frozen.ChangedPathManifest), repository.containsSpaced)
+	if outside || offender != "" || err != nil {
+		t.Fatalf("ordinary frozen citation: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+}
+
+func TestReferenceOutsideRepositoryBoundsSpacedLookup(t *testing.T) {
+	repository := frozenRepositoryPathLookup{cache: map[string]bool{"a.go": true}}
+	noBasename := func(string) (string, bool, error) { return "", false, nil }
+	prose := strings.Repeat("word ", artifactSpacedReferenceMaxStarts+1)
+	outside, offender, err := referenceOutsideRepository(prose+"a.go:1", repository.contains, noBasename, repository.containsSpaced)
+	if !outside || offender != "a.go:1" || err != nil || len(repository.cache) != artifactSpacedReferenceMaxStarts+1 {
+		t.Fatalf("unquoted citation past lookup limit: outside=%v, offender=%q, lookups=%d, err=%v", outside, offender, len(repository.cache)-1, err)
+	}
+	outside, offender, err = referenceOutsideRepository(prose+"`a.go:1`", repository.contains, noBasename, repository.containsSpaced)
+	if outside || offender != "" || err != nil {
+		t.Fatalf("quoted citation: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+}
+
 func TestReferenceOutsideRepositoryRecognizesWholeSpacedPath(t *testing.T) {
 	for _, tt := range []struct{ name, whole, frozenTail string }{
 		{"extensionless nested file", "plans/Build Notes", ""},
@@ -795,7 +834,7 @@ func TestReferenceOutsideRepositoryRecognizesWholeSpacedPath(t *testing.T) {
 			// The only possible spaced match is the whole frozen path. A
 			// successful tail lookup is not evidence that it was recognized.
 			repository := frozenRepositoryPathLookup{
-				spacedFiles: map[string]struct{}{tt.whole: {}}, maxSpacedSize: len(tt.whole),
+				cache: map[string]bool{tt.whole: true},
 			}
 			var literalLookups []string
 			lookup := func(path string) (bool, error) {

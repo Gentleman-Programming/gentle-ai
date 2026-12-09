@@ -158,7 +158,7 @@ func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, ca
 	repo := initReviewCLIRepo(t)
 	supportPaths := []string{supportPath}
 	if spaced {
-		supportPaths = append(supportPaths, "tip.md", "plans/Build Notes", "plans/release tip.md")
+		supportPaths = append(supportPaths, "tip.md", "plans/Build Notes", "plans/release tip.md", "archive/index plans/release tip.md")
 	}
 	for _, path := range supportPaths {
 		file := filepath.Join(repo, filepath.FromSlash(path))
@@ -189,7 +189,8 @@ func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, ca
 	proofs := []string{proof}
 	if spaced {
 		proof = "reviewed (" + candidatePath + ":1), see " + supportPath + ":1 for details"
-		proofs = []string{proof, "see plans/Build Notes:1 and plans/release tip.md:1", "For input/output see `" + candidatePath + ":1`"}
+		proofs = []string{proof, "see plans/Build Notes:1 and plans/release tip.md:1",
+			"For input/output see `" + candidatePath + ":1`", "see `archive/index plans/release tip.md:1`"}
 	}
 	result.Findings = []facadeFinding{{
 		Location: candidatePath + ":1", Severity: "WARNING", Claim: "candidate behavior depends on supporting code",
@@ -210,6 +211,7 @@ func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, ca
 			{"later live-only file", proof + ", and see unfrozen draft.md:1", "draft.md:1"},
 			{"unknown directory prefix", "see unrelated/archive " + candidatePath + ":1", "(08-09-2026).md:1"},
 			{"ambiguous slash-bearing prose", "For input/output see " + candidatePath + ":1", "(08-09-2026).md:1"},
+			{"ambiguous frozen starts", "see archive/index plans/release tip.md:1", "tip.md:1"},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				result.Findings[0].ProofRefs = []string{tt.proof}

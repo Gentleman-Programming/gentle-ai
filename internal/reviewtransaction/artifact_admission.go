@@ -816,13 +816,11 @@ type artifactReferenceToken struct {
 }
 
 type frozenRepositoryPathLookup struct {
-	ctx           context.Context
-	repo          string
-	isolation     []string
-	trees         []string
-	cache         map[string]bool
-	spacedFiles   map[string]struct{}
-	maxSpacedSize int
+	ctx       context.Context
+	repo      string
+	isolation []string
+	trees     []string
+	cache     map[string]bool
 }
 
 // candidateBasenameResolver answers the one citation shape a Go-owned reviewer
@@ -928,44 +926,12 @@ func frozenRepositoryFileEntry(header []byte) (bool, error) {
 	}
 }
 
-func (lookup *frozenRepositoryPathLookup) loadSpacedFiles() error {
-	if lookup.spacedFiles != nil {
-		return nil
-	}
-	files := make(map[string]struct{})
-	for _, tree := range lookup.trees {
-		output, err := runGitLimited(lookup.ctx, lookup.repo, lookup.isolation, nil, defaultGitInventoryLimit,
-			"ls-tree", "-r", "-z", "--full-tree", tree)
-		if err != nil {
-			return err
-		}
-		for len(output) > 0 {
-			record, rest, terminated := bytes.Cut(output, []byte{0})
-			header, path, found := bytes.Cut(record, []byte{'\t'})
-			if !terminated || !found {
-				return errors.New("unexpected frozen repository tree entry") // refusal:by-design world-action: malformed Git output cannot establish immutable path authority
-			}
-			output = rest
-			if !bytes.ContainsRune(path, ' ') {
-				continue
-			}
-			file, err := frozenRepositoryFileEntry(header)
-			if err != nil {
-				return err
-			}
-			if logicalPath, err := normalizeLogicalPath(string(path)); file && err == nil {
-				files[logicalPath] = struct{}{}
-				lookup.maxSpacedSize = max(lookup.maxSpacedSize, len(logicalPath))
-			}
-		}
-	}
-	lookup.spacedFiles = files
-	return nil
-}
+// Bound the number of unquoted candidate starts checked per citation. Beyond
+// this span the reviewer must quote the path rather than have Go guess its start.
+const artifactSpacedReferenceMaxStarts = 16
 
-// containsSpaced tries one exact suffix per preceding word, never crossing a
-// quote, a prior citation, or non-space whitespace. Enumerate the two frozen
-// trees at most once per admission instead of spawning Git for each suffix.
+// containsSpaced checks literal suffixes, never crossing a quote, a prior
+// citation, or non-space whitespace. It does not enumerate either frozen tree.
 func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (matched, ambiguous bool, err error) {
 	separator := artifactReferenceLineSeparator(strings.TrimRight(token.value, artifactReferenceCloseDelimiters))
 	if separator < 0 || strings.Contains(token.value, "://") {
@@ -979,28 +945,32 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 		if gap == "" || strings.Trim(gap, " ") != "" {
 			break
 		}
-		if err := lookup.loadSpacedFiles(); err != nil {
-			return false, false, err
-		}
 		start = word.start
-		// Slash-bearing text may be prose or part of the citation. Require
-		// quotes if an exact match depends on discarding that prefix.
-		if strings.ContainsAny(word.value, `/\`) && !strings.Contains(word.value, "://") {
-			ambiguous = ambiguous || matched
-			matched = false
+		if matched {
+			// A longer match cannot disambiguate a directory prefix from
+			// slash-bearing prose; both interpretations still need quotes.
+			if strings.ContainsAny(word.value, `/\`) && !strings.Contains(word.value, "://") {
+				return false, true, nil
+			}
+			continue
+		}
+		if len(preceding)-i > artifactSpacedReferenceMaxStarts || end-start > gitPathspecArgvBudget {
+			return false, true, nil
 		}
 		path := strings.TrimLeft(value[start:end], artifactReferenceOpenDelimiters)
-		if len(path) > lookup.maxSpacedSize {
-			if !matched {
-				break
-			}
-			continue // a preceding directory prefix can still make the match ambiguous
+		if !strings.ContainsAny(path, "/.") {
+			continue
 		}
-		if _, known := lookup.spacedFiles[path]; known && strings.ContainsAny(path, "/.") {
-			matched = true
+		if _, err := normalizeLogicalPath(path); err != nil {
+			continue
 		}
+		known, err := lookup.contains(path)
+		if err != nil {
+			return false, false, err
+		}
+		matched = known
 	}
-	return matched, !matched && ambiguous, nil
+	return matched, false, nil
 }
 
 // referenceOutsideRepository recognizes canonical path:positive-line tokens
