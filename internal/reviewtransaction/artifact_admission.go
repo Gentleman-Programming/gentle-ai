@@ -235,7 +235,7 @@ func safeAdmissionLocation(code, value, reason string) string {
 		// itself must still parse as a clean path:line shape before it may be
 		// echoed; malformed tokens (absolute paths, traversal, punctuation) stay
 		// scrubbed and are named only by the generic reason.
-		if reason != "unknown_or_malformed_repository_path" || locationErr != nil {
+		if (reason != "unknown_or_malformed_repository_path" && reason != artifactAmbiguousCitationReason) || locationErr != nil {
 			return ""
 		}
 		return value
@@ -536,14 +536,17 @@ func AdmitArtifact(ctx context.Context, request ArtifactAdmissionRequest) (LensR
 			// claim no test can hold.
 		}
 		for _, proof := range finding.ProofRefs {
-			outside, offender, lookupErr := referenceOutsideRepository(proof, repository.contains, resolveBasename, repository.containsSpaced)
+			reason, offender, lookupErr := referenceRefusal(proof, repository.contains, resolveBasename, repository.containsSpaced)
 			if lookupErr != nil {
 				return fail(ArtifactAdmissionBindingMismatch, "frozen repository path lookup failed")
 			}
-			if outside {
-				detail := findingAdmissionDiagnostic("proof_path_out_of_scope", finding.ID, offender, "unknown_or_malformed_repository_path")
-				return failFinding(ArtifactAdmissionOutOfScope, "reviewer proof references a path outside the frozen repository",
-					detail, outOfScopeCitationCause(detail.Location))
+			if reason != "" {
+				detail := findingAdmissionDiagnostic("proof_path_out_of_scope", finding.ID, offender, reason)
+				message := "reviewer proof references a path outside the frozen repository"
+				if reason == artifactAmbiguousCitationReason {
+					message = "reviewer proof cites an unquoted path that can start at more than one word; quote the whole citation with its line number"
+				}
+				return failFinding(ArtifactAdmissionOutOfScope, message, detail, outOfScopeCitationCause(detail.Location, reason))
 			}
 		}
 		if !isSevereSeverity(finding.Severity) {
@@ -987,12 +990,26 @@ func (lookup *frozenRepositoryPathLookup) containsSpaced(value string, preceding
 // unchanged unless that token is the suffix of an exact spaced repository path.
 func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
 	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
+	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced)
+	return reason != "", offender, err
+}
+
+// artifactAmbiguousCitationReason tells the reviewer the cited file may well be
+// frozen: the citation is refused because its start is undecidable, and
+// quoting it is the correction.
+const artifactAmbiguousCitationReason = "ambiguous_unquoted_repository_path"
+
+// referenceRefusal is referenceOutsideRepository with the refusal reason, so
+// an ambiguous citation is not reported as an unknown path.
+func referenceRefusal(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (reason, offender string, err error) {
+	const unknown = "unknown_or_malformed_repository_path"
 	tokens := artifactReferenceTokens(value)
 	first, pathLikeSpan := 0, false
 	for i, token := range tokens {
 		path, malformed := artifactRepositoryPathReference(token)
 		if malformed {
-			return true, token.value, nil
+			return unknown, token.value, nil
 		}
 		// The last word can be extensionless, but the whole unquoted path
 		// still needs a dot or slash. Track this without rescanning prose.
@@ -1002,10 +1019,10 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 			// basename. The last word alone may not even look like a path.
 			matched, ambiguous, err := lookupSpaced(value, tokens[first:i], token)
 			if err != nil {
-				return false, "", err
+				return "", "", err
 			}
 			if ambiguous {
-				return true, token.value, nil
+				return artifactAmbiguousCitationReason, token.value, nil
 			}
 			if matched {
 				first, pathLikeSpan = i+1, false
@@ -1020,7 +1037,7 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 		}
 		known, err := lookup(path)
 		if err != nil {
-			return false, "", err
+			return "", "", err
 		}
 		if known {
 			continue
@@ -1028,26 +1045,29 @@ func referenceOutsideRepository(value string, lookup func(string) (bool, error),
 		// A literal miss may still resolve as a unique candidate basename.
 		resolved, unique, err := resolveBasename(path)
 		if err != nil {
-			return false, "", err
+			return "", "", err
 		}
 		if unique {
 			known, err = lookup(resolved)
 			if err != nil {
-				return false, "", err
+				return "", "", err
 			}
 			if known {
 				continue
 			}
 		}
-		return true, token.value, nil
+		return unknown, token.value, nil
 	}
-	return false, "", nil
+	return "", "", nil
 }
 
 // outOfScopeCitationCause names the already-scrubbed offending citation in the
 // admission error chain. It receives the bounded safeAdmissionLocation output,
 // never the raw token, so an unsafe token degrades to the generic message.
-func outOfScopeCitationCause(safeToken string) error {
+func outOfScopeCitationCause(safeToken, reason string) error {
+	if reason == artifactAmbiguousCitationReason {
+		return fmt.Errorf("reviewer citation %q is ambiguous without quotes", safeToken) // refusal:by-design world-action: an unquoted citation with spaces can start at more than one word; only a re-run lens that quotes the whole citation can continue
+	}
 	if safeToken == "" {
 		return errors.New("reviewer citation names an unknown or malformed repository path") // refusal:by-design world-action: the reviewer's free text cited a path the frozen repository does not contain; only a re-run lens with corrected citations can continue
 	}

@@ -207,11 +207,12 @@ func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, ca
 		if err := os.WriteFile(filepath.Join(repo, "unfrozen draft.md"), []byte("not in the frozen trees\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		for _, tt := range []struct{ name, proof, offender string }{
-			{"later live-only file", proof + ", and see unfrozen draft.md:1", "draft.md:1"},
-			{"unknown directory prefix", "see unrelated/archive " + candidatePath + ":1", "(08-09-2026).md:1"},
-			{"ambiguous slash-bearing prose", "For input/output see " + candidatePath + ":1", "(08-09-2026).md:1"},
-			{"ambiguous frozen starts", "see archive/index plans/release tip.md:1", "tip.md:1"},
+		const unknown, ambiguous = "unknown_or_malformed_repository_path", "ambiguous_unquoted_repository_path"
+		for _, tt := range []struct{ name, proof, offender, reason string }{
+			{"later live-only file", proof + ", and see unfrozen draft.md:1", "draft.md:1", unknown},
+			{"unknown directory prefix", "see unrelated/archive " + candidatePath + ":1", "(08-09-2026).md:1", ambiguous},
+			{"ambiguous slash-bearing prose", "For input/output see " + candidatePath + ":1", "(08-09-2026).md:1", ambiguous},
+			{"ambiguous frozen starts", "see archive/index plans/release tip.md:1", "tip.md:1", ambiguous},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				result.Findings[0].ProofRefs = []string{tt.proof}
@@ -221,12 +222,14 @@ func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, ca
 				var admissionErr *reviewtransaction.ArtifactAdmissionError
 				want := reviewtransaction.ArtifactAdmissionDiagnostic{
 					Code: "proof_path_out_of_scope", FindingID: "R1-001", Location: tt.offender,
-					Reason: "unknown_or_malformed_repository_path",
+					Reason: tt.reason,
 				}
 				if !errors.As(err, &admissionErr) || admissionErr.Admission.Decision != reviewtransaction.ArtifactAdmissionOutOfScope ||
-					admissionErr.Admission.Diagnostic != "reviewer proof references a path outside the frozen repository" ||
+					// Only the ambiguous refusal names its correction: quoting.
+					strings.Contains(admissionErr.Admission.Diagnostic, "quote the whole citation") != (tt.reason == ambiguous) ||
+					strings.Contains(admissionErr.Admission.Diagnostic, "outside the frozen repository") != (tt.reason == unknown) ||
 					admissionErr.Diagnostic == nil || *admissionErr.Diagnostic != want || refused.Len() != 0 {
-					t.Errorf("capture unknown citation: err=%v stdout=%q; want out-of-scope diagnostic %+v and empty stdout", err, refused.String(), want)
+					t.Errorf("capture refused citation: err=%v stdout=%q; want out-of-scope diagnostic %+v and empty stdout", err, refused.String(), want)
 				}
 				assertNoAdmittedReviewerResults(t, store)
 				assertArtifactRevision(t, store, record.Revision)
