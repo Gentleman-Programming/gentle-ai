@@ -215,6 +215,24 @@ func TestIntendedUntrackedSelectionSubmissionNamesMissingFields(t *testing.T) {
 		})
 	}
 
+	// Issue #4370: clients build the answer from the collect arguments. The
+	// refusal must name the fields that do not belong instead of "exact".
+	t.Run("copied-collect-arguments", func(t *testing.T) {
+		arguments, err := reviewTransitionArgumentMap(offer.NextTransition.Collect.Inputs[0].Arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := map[string]any{"schema": submission.Value.Schema, "intended_untracked": []string{path}}
+		for _, name := range []string{"target_identity", "projection", "base_tree", "candidate_tree", "expected_untracked_inventory"} {
+			answer[name] = arguments[name]
+		}
+		raw, err := json.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused(t, "--intended-untracked-selection has unknown JSON fields: base_tree, candidate_tree, projection, target_identity; it takes only schema, untracked_scope, expected_untracked_inventory, intended_untracked"+schemaHint, replay(t, raw)...)
+	})
+
 	for _, paths := range [][]string{{}, {path}} {
 		mode := "exclude"
 		if len(paths) != 0 {
