@@ -789,6 +789,17 @@ func TestReferenceOutsideRepositoryRecognizesOnlyCanonicalRepositoryPaths(t *tes
 	}
 }
 
+func TestAmbiguousCitationRefusalCause(t *testing.T) {
+	for token, want := range map[string]string{
+		"tip.md:1": `reviewer citation "tip.md:1" is ambiguous without quotes`,
+		"":         "reviewer citation is ambiguous without quotes",
+	} {
+		if got := outOfScopeCitationCause(token, artifactAmbiguousCitationReason).Error(); got != want {
+			t.Errorf("cause for token %q = %q, want %q", token, got, want)
+		}
+	}
+}
+
 func TestReferenceOutsideRepositoryOrdinaryCitationNeedsNoInventory(t *testing.T) {
 	_, frozen, _ := admittedArtifactFixture(t)
 	repository, cleanup, err := newFrozenRepositoryPathLookup(t.Context(), frozen)

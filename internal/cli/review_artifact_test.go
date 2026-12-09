@@ -145,14 +145,20 @@ func TestReviewCaptureResultRejectsSemanticAdmissionBeforePublication(t *testing
 }
 
 func TestReviewCaptureResultPublishesExternalRepositoryProofExactlyOnce(t *testing.T) {
-	assertReviewCaptureRepositoryProofExactlyOnce(t, "support.go", "service-token.ts", false)
+	assertReviewCaptureRepositoryProofExactlyOnce(t, "support.go", "service-token.ts", "service-token.ts:1", false)
 }
 
 func TestReviewCaptureResultSpacedRepositoryProof(t *testing.T) {
-	assertReviewCaptureRepositoryProofExactlyOnce(t, "release archive/previous note, guide.md", "release note (08-09-2026).md", true)
+	assertReviewCaptureRepositoryProofExactlyOnce(t, "release archive/previous note, guide.md", "release note (08-09-2026).md", "release note (08-09-2026).md:1", true)
 }
 
-func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, candidatePath string, spaced bool) {
+// The finding's own location may be a spaced-directory range while its proof
+// cites the same frozen path with a single line.
+func TestReviewCaptureResultSpacedDirectoryLocationRange(t *testing.T) {
+	assertReviewCaptureRepositoryProofExactlyOnce(t, "dir name/file.ext", "dir name/file.ext", "dir name/file.ext:2-3", false)
+}
+
+func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, candidatePath, location string, spaced bool) {
 	t.Helper()
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
@@ -193,7 +199,7 @@ func assertReviewCaptureRepositoryProofExactlyOnce(t *testing.T, supportPath, ca
 			"For input/output see `" + candidatePath + ":1`", "see `archive/index plans/release tip.md:1`"}
 	}
 	result.Findings = []facadeFinding{{
-		Location: candidatePath + ":1", Severity: "WARNING", Claim: "candidate behavior depends on supporting code",
+		Location: location, Severity: "WARNING", Claim: "candidate behavior depends on supporting code",
 		ProofRefs: proofs,
 	}}
 	input := filepath.Join(t.TempDir(), "result.json")
