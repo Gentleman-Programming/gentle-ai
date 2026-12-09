@@ -78,7 +78,8 @@ func TestUserWindowsLaunchEnvironmentAddsOnlyEngramEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := append(append([]string{}, provision...), userEngramDisabled(userEngramNoDecisionNotice)...); !reflect.DeepEqual(undecided, want) {
+	launchBase := userWindowsWithPowerShellPath(provision)
+	if want := append(append([]string{}, launchBase...), userEngramDisabled(userEngramNoDecisionNotice)...); !reflect.DeepEqual(undecided, want) {
 		t.Fatalf("launch environment without a decision = %q, want %q", undecided, want)
 	}
 	t.Setenv("ENGRAM_STARTUP_POLICY", "allow")
@@ -88,7 +89,7 @@ func TestUserWindowsLaunchEnvironmentAddsOnlyEngramEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := append(append([]string{}, provision...), "ENGRAM_URL="+userEngramDefaultURL, "ENGRAM_STARTUP_POLICY=allow"); !reflect.DeepEqual(env, want) {
+	if want := append(append([]string{}, launchBase...), "ENGRAM_URL="+userEngramDefaultURL, "ENGRAM_STARTUP_POLICY=allow"); !reflect.DeepEqual(env, want) {
 		t.Fatalf("launch environment = %q, want %q", env, want)
 	}
 	if again, err := userWindowsEnvironment(root); err != nil || !reflect.DeepEqual(again, provision) {

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1209,6 +1211,54 @@ func TestReviewLensContextBudgetProbeReportsFailureInsteadOfUnderBudget(t *testi
 				t.Fatalf("probe that failed to evaluate the budget answered %v, inventing a verdict about the candidate: %v", outcome, err)
 			}
 		})
+	}
+}
+
+// TestReviewLensContextBudgetProbeReadsEachPatchOnce pins the STATUS cost of
+// the over-budget probe (issue #4655, #5595). The probe measures the lens
+// blocks and then the refuter/validator envelope floor over the same frozen
+// candidate; the floor used to prepare a second inspector, so every changed
+// path's patch was read from Git twice. The count is of Git patch spawns, so
+// the assertion does not depend on timing.
+func TestReviewLensContextBudgetProbeReadsEachPatchOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Git spawn counter is a POSIX shell shim")
+	}
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	const paths = 4
+	writeLensContextPathFixture(t, repo, paths)
+	started := runNegotiatedReviewStart(t, repo, "budget-probe-patch-reads")
+	store, err := reviewtransaction.CompactAuthoritativeStore(t.Context(), repo, started.LineageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shimDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "patch-reads.log")
+	shim := "#!/bin/sh\ncase \" $* \" in *\" --patch \"*) echo patch >> \"" + logPath + "\";; esac\nexec \"" + realGit + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(shimDir, "git"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	outcome, err := reviewLensContextBudgetProbe(t.Context(), reviewLensContextDependencies(), repo, record.State, record.Revision, "")
+	if err != nil || outcome != reviewLensContextRepresentable {
+		t.Fatalf("probe outcome=%v err=%v, want representable", outcome, err)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(log), "patch"); got != paths {
+		t.Fatalf("probe spawned %d Git patch reads for %d changed paths, want exactly one per path", got, paths)
 	}
 }
 

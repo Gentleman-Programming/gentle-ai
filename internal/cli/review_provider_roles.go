@@ -382,6 +382,15 @@ func reviewProviderMaterializeEvidence(ctx context.Context, repo, runtime string
 		return nil, reviewLensContextInspectionFailure(ctx, err)
 	}
 	defer deps.close(inspector)
+	return reviewProviderMaterializeEvidenceFrom(ctx, deps, inspector, runtime)
+}
+
+// reviewProviderMaterializeEvidenceFrom reads the evidence through an inspector
+// the caller already prepared and owns. A caller that has just measured the same
+// frozen candidate (the STATUS budget probe) passes its inspector so the
+// per-path patch reads it memoized are served from that cache instead of
+// spawning Git again (issue #4655).
+func reviewProviderMaterializeEvidenceFrom(ctx context.Context, deps reviewLensContextDeps, inspector reviewLensCandidateInspector, runtime string) ([]reviewProviderEvidence, error) {
 	frozen := inspector.FrozenCandidateContext()
 	budget := reviewLensContextRuntimeBudget(runtime)
 	rawNumstat, err := deps.inspect(ctx, inspector, "numstat", -1, "")
@@ -943,8 +952,8 @@ func providerSHA256(value string) bool {
 // not exist until a lens has run. Guessing them would refuse candidates that
 // fit, so they stay bounded where they are produced, by reviewProviderRolePrompt
 // itself and by the corrective retry.
-func reviewProviderRoleEnvelopeFloor(ctx context.Context, repo, runtime, frozenPolicy, requestContext string, snapshot reviewtransaction.Snapshot) error {
-	evidence, err := reviewProviderMaterializeEvidence(ctx, repo, runtime, snapshot)
+func reviewProviderRoleEnvelopeFloor(ctx context.Context, deps reviewLensContextDeps, inspector reviewLensCandidateInspector, runtime, frozenPolicy, requestContext string) error {
+	evidence, err := reviewProviderMaterializeEvidenceFrom(ctx, deps, inspector, runtime)
 	if err != nil {
 		return err
 	}

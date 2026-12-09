@@ -50,7 +50,9 @@ FLAGS
                                      auto inherits managed on/off, unsupported/unknown stays foreground, off removes only owned launchers
   --pi-background-subagents=auto|on|off
                                      Project the resolved Pi background-subagent policy for gentle-pi; env: GENTLE_AI_PI_BACKGROUND_SUBAGENTS
-                                     auto inherits managed on/off and never enables by itself; only managed policy files are ever overwritten
+                                     auto inherits a saved on/off; with none saved, gentle-pi's default (on) applies and no file is written
+                                     a saved off from before the default became on switches to on once; a later explicit off sticks
+                                     only managed policy files are ever overwritten
   --pi-exclude-package <list>        Skip these managed Pi packages (exact sources, e.g. npm:gentle-pi; not npm:gentle-engram)
                                      during the pi install (env: GENTLE_AI_PI_EXCLUDE_PACKAGES); not saved in state
   --force-community-tools            Reinstall the selected community tools at @latest and re-run their reconcile
@@ -66,6 +68,10 @@ ISOLATED INSTALLS (absolute paths; all unset by default)
                                      instead of ~/.pi/gentle-ai (same folder as gentle-pi's GENTLE_PI_CONFIG_HOME)
   GENTLE_AI_ENGRAM_BIN=<file>        Use this Engram executable: no brew, download, go install or PATH change,
                                      and dependency detection runs no git, curl, node, npm, brew or go command
+
+PI ENGRAM
+  If the local Engram core lacks instance-id, install keeps the managed files
+  but exits with a verification error. Upgrade the named core before retrying.
 
 ORPHAN MODIFIERS
   Rerun gentle-ai install with the required consumer added to your existing

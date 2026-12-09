@@ -230,7 +230,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("prepare OpenCode background activation: %w", err)
 	}
-	piBackground, err := resolvePiBackgroundCLI(flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
+	piBackground, err := resolvePiBackgroundCLI(homeDir, containsAgent(resolved.Agents, model.AgentPi), flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -340,13 +340,12 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if backgroundActivation != nil {
 		result.Background.Activation = backgroundActivation.Report()
 	}
+	var verificationErr error
 	if !result.Verify.Ready {
-		verificationErr := fmt.Errorf("post-apply verification failed:\n%s", verify.RenderReport(result.Verify))
-		rollback := orchestrator.Rollback(result.Execution)
-		if rollback.Err != nil {
-			verificationErr = errors.Join(verificationErr, rollback.Err)
+		verificationErr = fmt.Errorf("post-apply verification failed:\n%s", verify.RenderReport(result.Verify))
+		if result.Verify.RollbackRequired {
+			return result, rollbackPostApplyError(orchestrator, result.Execution, verificationErr)
 		}
-		return result, verificationErr
 	}
 
 	// Persist the user's agent selection and model assignments so that future
@@ -381,9 +380,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if background.Persist != "" {
 		newState.BackgroundIntent = background.Persist
 	}
-	if piBackground.Persist != "" {
-		newState.PiBackgroundIntent = piBackground.Persist
-	}
+	newState.RecordPiBackground(piBackground.Persist)
 	writer, err := deriveManagedAssetWriter()
 	if err != nil {
 		return result, rollbackPostApplyError(orchestrator, result.Execution, fmt.Errorf("derive managed asset writer identity: %w", err))
@@ -401,8 +398,10 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 		return result, persistErr
 	}
 
-	TelemetryTrigger(homeDir)
-	return result, nil
+	if verificationErr == nil {
+		TelemetryTrigger(homeDir)
+	}
+	return result, verificationErr
 }
 
 func rollbackPostApplyError(orchestrator *pipeline.Orchestrator, execution pipeline.ExecutionResult, cause error) error {
@@ -447,9 +446,7 @@ func mergeFullInstallState(existing, fresh state.InstallState) state.InstallStat
 	if fresh.BackgroundIntent != "" {
 		merged.BackgroundIntent = fresh.BackgroundIntent
 	}
-	if fresh.PiBackgroundIntent != "" {
-		merged.PiBackgroundIntent = fresh.PiBackgroundIntent
-	}
+	merged.RecordPiBackground(fresh.PiBackgroundIntent)
 	return merged
 }
 
@@ -529,9 +526,7 @@ func mergeExplicitAgentInstallState(homeDir string, newState state.InstallState,
 	if newState.BackgroundIntent != "" {
 		merged.BackgroundIntent = newState.BackgroundIntent
 	}
-	if newState.PiBackgroundIntent != "" {
-		merged.PiBackgroundIntent = newState.PiBackgroundIntent
-	}
+	merged.RecordPiBackground(newState.PiBackgroundIntent)
 	return merged, nil
 }
 
@@ -1046,6 +1041,8 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 			codexPhaseModels: r.selection.CodexPhaseModelAssignments,
 			codexEfforts:     r.selection.CodexModelAssignments,
 			codexCarrils:     r.selection.CodexCarrilModelAssignments,
+			claudeModels:     r.selection.ClaudeModelAssignments,
+			claudePhases:     r.selection.ClaudePhaseAssignments,
 			backgroundPolicy: r.backgroundActivation != nil && r.backgroundActivation.Capability().Ready() && r.background.Effective == model.OpenCodeBackgroundOn,
 			legacySDD:        false,
 			id:               "agent-guidance:" + string(agent),
@@ -1438,14 +1435,14 @@ var openCodeSDKInstallTimeout = 2 * time.Minute
 // OpenCodeSDKInstallProposal returns nil when no SDK operation is needed.
 // A conflicting or unavailable package manager is never guessed.
 func OpenCodeSDKInstallProposal(homeDir string) (*OpenCodeSDKConsent, error) {
-	major, err := openCodeRuntimeMajorForManagedAssets()
+	needed, err := openCodeNeedsLocalPluginSDK()
 	if err != nil {
 		return nil, err
 	}
-	if major != opencodeactivation.RuntimeV2 {
+	if !needed {
 		return nil, nil
 	}
-	dependency, err := major.PluginDependency()
+	dependency, err := opencodeactivation.RuntimeV2.PluginDependency()
 	if err != nil {
 		return nil, err
 	}
@@ -1697,14 +1694,14 @@ func openCodeSDKDisplayVersion(version string) string {
 func (s openCodePluginDependencyPreflightStep) ID() string { return s.id }
 
 func (s openCodePluginDependencyPreflightStep) Run() error {
-	major, err := openCodeRuntimeMajorForManagedAssets()
+	needed, err := openCodeNeedsLocalPluginSDK()
 	if err != nil {
 		return err
 	}
-	if major != opencodeactivation.RuntimeV2 {
+	if !needed {
 		return nil
 	}
-	dependency, err := major.PluginDependency()
+	dependency, err := opencodeactivation.RuntimeV2.PluginDependency()
 	if err != nil {
 		return err
 	}
@@ -2024,8 +2021,11 @@ type agentRoutingGuidanceStep struct {
 	codexPhaseModels map[string]string
 	codexEfforts     map[string]model.CodexEffort
 	codexCarrils     map[string]string
+	claudeModels     map[string]model.ClaudeModelAlias
+	claudePhases     map[string]model.ClaudePhaseAssignment
 	backgroundPolicy bool
 	legacySDD        bool
+	promptOnly       bool // refresh prompt guidance only, installing no hooks
 	id               string
 	agent            model.AgentID
 	homeDir          string
@@ -2055,6 +2055,10 @@ func (s agentRoutingGuidanceStep) Run() error {
 		return err
 	}
 
+	if s.promptOnly {
+		return s.applyGuidance(adapter, options)
+	}
+
 	// Claude loads both global and project settings. Keep its hooks within
 	// the selected scope without changing Codex's home-level hook delivery.
 	hookRoot := s.homeDir
@@ -2082,7 +2086,10 @@ func (s agentRoutingGuidanceStep) Run() error {
 	if s.changedFiles != nil && hooks.Changed {
 		*s.changedFiles = append(*s.changedFiles, hooks.Files...)
 	}
+	return s.applyGuidance(adapter, options)
+}
 
+func (s agentRoutingGuidanceStep) applyGuidance(adapter agents.Adapter, options agentguidance.RoutingOptions) error {
 	// Pi owns its prompt delivery, but old installs left only allowlisted
 	// Gentle AI sections in APPEND_SYSTEM.md. Retire those before skipping prompt
 	// injection so install and every sync path converge without recreating routing.
@@ -2107,6 +2114,7 @@ func (s agentRoutingGuidanceStep) Run() error {
 		settingsPath := routingGuidanceOptions(s.homeDir, s.workspaceDir, adapter).SettingsPath
 		// The default-agent plan must observe settings before the managed
 		// orchestrator is merged below; see opencodedefault.PrepareInstall.
+		var err error
 		defaultAgentPlan, err = opencodedefault.PrepareInstall(settingsPath)
 		if err != nil {
 			return fmt.Errorf("prepare OpenCode default agent: %w", err)
@@ -2148,6 +2156,10 @@ func (s agentRoutingGuidanceStep) Run() error {
 		options.CodexPhaseModelAssignments = s.codexPhaseModels
 		options.CodexModelAssignments = s.codexEfforts
 		options.CodexCarrilModelAssignments = s.codexCarrils
+	}
+	if s.agent == model.AgentClaudeCode {
+		options.ClaudeModelAssignments = s.claudeModels
+		options.ClaudePhaseAssignments = s.claudePhases
 	}
 	injected, err := agentguidance.InjectRoutingWithOptions(targetDir, s.agent, options)
 	if err != nil {
@@ -4899,7 +4911,22 @@ func runPostApplyVerification(input postApplyVerificationInput) verify.Report {
 	checks = append(checks, antigravityCollisionCheck(input.Resolved.Agents)...)
 	checks = append(checks, openCodeConfigChecks(input.HomeDir, input.WorkspaceDir, input.Resolved.Agents)...)
 
-	return verify.BuildReport(verify.RunChecks(context.Background(), checks))
+	results := verify.RunChecks(context.Background(), checks)
+	return verify.BuildReport(withPiEngramCompatibility(results, input.Resolved.Agents, input.Resolved.OrderedComponents))
+}
+
+// Only add a result for a confirmed incompatibility, keeping the normal
+// verification output unchanged. Existing hard failures still roll back.
+func withPiEngramCompatibility(results []verify.CheckResult, agents []model.AgentID, components []model.ComponentID) []verify.CheckResult {
+	if !containsAgent(agents, model.AgentPi) || !hasComponent(components, model.ComponentEngram) {
+		return results
+	}
+	if err := engram.VerifyPiInstanceIdentity(context.Background()); err != nil {
+		return append(results, verify.CheckResult{
+			ID: "verify:pi:engram:instance-id", Status: verify.CheckStatusFailed, Error: err.Error(), NoRollback: true,
+		})
+	}
+	return results
 }
 
 func openCodeConfigChecks(homeDir, workspaceDir string, agentIDs []model.AgentID) []verify.Check {

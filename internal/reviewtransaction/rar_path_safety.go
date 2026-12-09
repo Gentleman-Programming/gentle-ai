@@ -84,7 +84,7 @@ func ensureRARRepositoryRoot(commonDir, root string, create bool) error {
 	)
 	// rar-authority and every descendant are owner-only; gentle-ai and
 	// review-transactions are the shared ancestors above it.
-	return ensureRARDirectoryChain(commonDir, root, want, 2, create)
+	return ensureRARDirectoryChain(commonDir, root, want, 2, create, validateRARRepositoryParent)
 }
 
 // ensureRARSwitchRoot validates the kill switch's own root, a sibling of
@@ -97,10 +97,39 @@ func ensureRARSwitchRoot(commonDir, root string, create bool) error {
 	// then owner-only from rar-authority down -- so the switch inherits the
 	// proven permission layout and differs only in its second component.
 	want := filepath.Join("gentle-ai", rddModeSwitchDirectory, rarAuthorityDirectory, rarAuthorityVersion)
-	return ensureRARDirectoryChain(commonDir, root, want, 2, create)
+	return ensureRARDirectoryChain(commonDir, root, want, 2, create, validateRARSwitchParent)
 }
 
-func ensureRARDirectoryChain(commonDir, root, want string, privateFrom int, create bool) error {
+// validateRARSwitchParent is validateRARRepositoryParent for the kill switch.
+// The switch stores only an off record, never review lineage or receipts, so a
+// clone on an SMB/UNC share or mapped network drive must still be able to
+// record its opt-out (#6321). Only a refusal that names a remote volume is
+// tolerated; reviewed operations keep using validateRARRepositoryParent.
+func validateRARSwitchParent(path string) error {
+	return validateRARSwitchParentWith(path, validateRARRepositoryParent)
+}
+
+func validateRARSwitchParentWith(path string, validate func(string) error) error {
+	err := validate(path)
+	var refusal *UnsupportedAuthorityFilesystemError
+	if err == nil || !errors.As(err, &refusal) || !refusal.Remote {
+		return err
+	}
+	// The ownership and filesystem probes are what a remote volume cannot
+	// answer; the entry must still be a real, non-reparse directory.
+	info, statErr := os.Lstat(path)
+	if statErr != nil {
+		return statErr
+	}
+	if rarPathUnsafe(path, info) || !info.IsDir() {
+		return errUnsafeRARAuthorityPath
+	}
+	return nil
+}
+
+func ensureRARDirectoryChain(
+	commonDir, root, want string, privateFrom int, create bool, validateParent func(string) error,
+) error {
 	commonDir = filepath.Clean(commonDir)
 	root = filepath.Clean(root)
 	relative, err := filepath.Rel(commonDir, root)
@@ -112,7 +141,7 @@ func ensureRARDirectoryChain(commonDir, root, want string, privateFrom int, crea
 	if relative != want {
 		return errors.New("RAR authority root is not the canonical Git-common-dir path")
 	}
-	if err := validateRARRepositoryParent(commonDir); err != nil {
+	if err := validateParent(commonDir); err != nil {
 		return fmt.Errorf("validate RAR Git common directory %q: %w", commonDir, err)
 	}
 	current := commonDir
@@ -165,7 +194,7 @@ func ensureRARDirectoryChain(commonDir, root, want string, privateFrom int, crea
 			if err := repairAndValidatePrivateRARDirectory(current); err != nil {
 				return fmt.Errorf("validate private RAR directory %q: %w", current, err)
 			}
-		} else if err := validateRARRepositoryParent(current); err != nil {
+		} else if err := validateParent(current); err != nil {
 			return fmt.Errorf("validate RAR repository parent %q: %w", current, err)
 		}
 	}
@@ -345,7 +374,7 @@ func publishPrivateRARImmutable(path string, payload []byte) error {
 	if err := validatePrivateRARFile(tempPath); err != nil {
 		return err
 	}
-	if err := publishNoReplace(tempPath, path); err != nil {
+	if err := publishNoReplaceRetrying(tempPath, path); err != nil {
 		if !errors.Is(err, fs.ErrExist) {
 			return err
 		}

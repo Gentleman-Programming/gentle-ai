@@ -8,7 +8,7 @@ assert re.search(r'^NoNewPrivs:\s+1$',status,re.M)
 member=p('/proc/self/cgroup').read_text().strip().removeprefix('0::')
 group=p('/sys/fs/cgroup')/member.lstrip('/')
 limits={n:(group/n).read_text().strip() for n in ['memory.max','memory.swap.max','cpu.max','pids.max']}
-assert list(limits.values())==['3221225472','0','100000 100000','64']
+assert list(limits.values())==['8589934592','0','400000 100000','512']
 assert os.statvfs('/tmp').f_blocks*os.statvfs('/tmp').f_frsize==2147483648
 parent=p('/fixture/install-parent')
 assert parent.is_dir() and parent.stat().st_mode&0o7777==0o700 and parent.stat().st_uid==1000

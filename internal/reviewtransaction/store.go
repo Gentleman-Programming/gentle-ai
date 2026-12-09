@@ -309,7 +309,7 @@ func (store Store) append(expectedRevision string, record Record) (string, error
 		return "", err
 	}
 	eventPath := filepath.Join(store.Dir, "events", strings.TrimPrefix(revision, "sha256:")+".json")
-	if err := publishNoReplace(tempPath, eventPath); err != nil {
+	if err := publishNoReplaceRetrying(tempPath, eventPath); err != nil {
 		if os.IsExist(err) {
 			existing, readErr := os.ReadFile(eventPath)
 			if readErr != nil {
@@ -946,7 +946,7 @@ func writeAtomic(path string, payload []byte, mode os.FileMode) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	if err := replaceFileAtomic(tempPath, path); err != nil {
+	if err := replaceFileAtomicRetrying(tempPath, path); err != nil {
 		return err
 	}
 	if err := SyncReviewDirectory(filepath.Dir(path)); err != nil {

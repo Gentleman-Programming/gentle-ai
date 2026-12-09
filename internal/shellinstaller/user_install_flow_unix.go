@@ -545,15 +545,15 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	if err = userTools(ctx, root, agent, !scope.reused[UserComponentSDK]); err != nil {
 		return result, privateError("source", err)
 	}
-	if req.Mode == "separate" && !scope.reused[UserComponentSDK] {
+	var carryWindow *userCarryWindow
+	if req.Mode == "separate" {
 		// A rebuilt agent must not look like a fresh installation to the
 		// operator: provider logins, sessions, project state and user models
-		// survive every update through the recorded installation's agent.
-		if recorded, ok := userRecordedAgent(req.Destination, existing); ok {
-			userShellDetail(ctx, 4, 5, "Carrying the installation's operator state")
-			if err = userCarryAgentState(ctx, recorded, agent); err != nil {
-				return result, fmt.Errorf("operator state carry: %w", err)
-			}
+		// survive every update through the recorded installation's agent; the
+		// isolated home, config and state hold the logins, links to the real
+		// home, model profiles and hook state.
+		if carryWindow, err = userCarryOperatorState(ctx, req.Destination, existing, !scope.reused[UserComponentSDK], root, agent, os.Stderr); err != nil {
+			return result, err
 		}
 	}
 	userShellDetail(ctx, 4, 5, "Recording supervisor provenance")
@@ -619,6 +619,9 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	userShellStepBegin(ctx, 5, 5, "Publish, verify and register the installation")
 	userShellDetail(ctx, 5, 5, "Publishing the staged installation")
 	result, err = userPublishManifest(ctx, root, prefix, agent, manifest)
+	if err == nil {
+		userReportCarryWindow(carryWindow, req.Destination, os.Stderr)
+	}
 	if err == nil {
 		userShellDetail(ctx, 5, 5, "Registering the published installation")
 		userShellStep(ctx, 5, 5, "Published, verified and registered")
@@ -1356,7 +1359,12 @@ func userLaunchCommand(ctx context.Context, root string, manifest userManifest, 
 	cmd := exec.CommandContext(ctx, filepath.Join(root, "runtime/node/bin/node"), append([]string{cli}, args...)...)
 	// Read-only stock Git probes must not refresh the caller's index. Explicit
 	// Git writes still take their mandatory locks.
-	cmd.Env = append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0")
+	// The launched program is Gentle Shell: gentle-pi publishes its desktop feed only when
+	// the program identity says so (Gentleman-Programming/gentle-shell#3419). The service env
+	// below is replaced here, so the entry belongs to this list. Stock `pi` and
+	// `gentle-shell` share this launch (one binding, hash-verified on reread), so both carry
+	// the identity by design; the PNPM launcher splits roles instead.
+	cmd.Env = append(append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0"), userProgramIdentityEnv()...)
 	// Shared memory: only the outer entry's Engram decision, never caller env;
 	// a Separate launch without one runs with memory disabled.
 	cmd.Env = append(cmd.Env, userEngramSeparateLaunch(manifest.Mode, userEngramContextEnv(ctx))...)
