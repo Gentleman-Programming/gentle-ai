@@ -318,12 +318,15 @@ func TestReviewProviderArtifactStatusV7ContractsArePinned(t *testing.T) {
 // re-declares only the unachievable_lens_slot stop, whose withdraw command is
 // now anchored to the executable the caller runs -- the same identity every
 // other stop's continuation carries -- instead of the canonical `gentle-ai`
-// tool name alone. status/v7, /v8 and /v9 are unchanged, so their digests stay
-// exactly as pinned above. Deliberate, not drift.
+// tool name alone. It is a strict superset of status/v9: the chained branch is
+// unrestricted, so a slotless unachievable stop and the producer's bare-tool
+// fallback keep validating, and the new branch excludes the bare form so the
+// two branches never both match. status/v7, /v8 and /v9 are unchanged, so their
+// digests stay exactly as pinned above. Deliberate, not drift.
 func TestReviewProviderArtifactStatusV10ContractsArePinned(t *testing.T) {
 	root := filepath.Join("..", "..", "contracts", "review-integration", "v2")
 	want := map[string]string{
-		"schemas/status-v10.schema.json": "7584c0feea7d71a15824a718b353fa6e6ee27cee60e531005b7578b2be28138e",
+		"schemas/status-v10.schema.json": "7170aa4c28519e28951abd8f33f1781e55c909bad166960cca4df93062e98061",
 	}
 	for name, expected := range want {
 		payload, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))

@@ -26,12 +26,9 @@
   "dependentRequired": {"forecast": ["next_transition"]},
   "$defs": {
     "next_transition": {
-      "description": "Issue #5698: the unachievable_lens_slot stop keeps its exact shape, and its withdraw command is now anchored to the executable the caller runs -- the same `managedAssetsContinuationExecutable()` identity every other stop's continuation carries -- instead of the canonical `gentle-ai` tool name alone. Everything else chains status/v9 unchanged.",
+      "description": "Issue #5698: the unachievable_lens_slot stop keeps its exact shape, and its withdraw command is now anchored to the executable the caller runs -- the same `managedAssetsContinuationExecutable()` identity every other stop's continuation carries -- instead of the canonical `gentle-ai` tool name alone. This version is a strict superset of status/v9: the chained branch is unrestricted, so every next_transition status/v9 admits is still admitted here, and the unit case below adds only the anchored form. The two branches cannot both match: the unit case requires `unachievable_lens_slots`, which the status/v5 chain forbids (additionalProperties: false), so a declared slot reaches status/v9 only through the status/v7 branch, whose command must be the bare `gentle-ai` form -- exactly the one the unit case's `not` excludes. The bare `gentle-ai` fallback managedAssetsContinuationExecutable still returns when it resolves no identity keeps validating through the chained branch, and the bare slotless stop status/v9 admits keeps validating unchanged.",
       "oneOf": [
-        {"allOf": [
-          {"$ref": "status-v9.schema.json#/$defs/next_transition"},
-          {"not": {"properties": {"reason_code": {"const": "unachievable_lens_slot"}}, "required": ["reason_code"]}}
-        ]},
+        {"$ref": "status-v9.schema.json#/$defs/next_transition"},
         {
           "type": "object", "additionalProperties": false, "required": ["kind", "reason_code", "unachievable_lens_slots"],
           "properties": {
@@ -47,7 +44,14 @@
                   "type": "object", "additionalProperties": false, "required": ["operation", "command", "arguments", "binding"],
                   "properties": {
                     "operation": {"const": "review.capture-unachievable"},
-                    "command": {"type": "string", "minLength": 1, "pattern": "^(?:[A-Za-z0-9/._+=@:,-]+|\"(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"|'(?:[^'\\r\\n]|'\\\\'')*') review capture-unachievable "},
+                    "command": {
+                      "description": "The executable-anchored form of the retraction (#5698), using the same executable token encoding status/v9 already uses for the correction-release `review abandon` continuation. The `not` keeps this branch disjoint from the chained status/v9 branch, which owns the canonical bare `gentle-ai` form.",
+                      "type": "string", "minLength": 1,
+                      "allOf": [
+                        {"pattern": "^(?:[A-Za-z0-9/._+=@:,-]+|\"(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"|'(?:[^'\\r\\n]|'\\\\'')*') review capture-unachievable "},
+                        {"not": {"pattern": "^gentle-ai review capture-unachievable "}}
+                      ]
+                    },
                     "arguments": {"type": "array", "items": {"$ref": "transition-execution.schema.json#/$defs/executable_transition_argument"}},
                     "binding": {"$ref": "transition-binding.schema.json"}
                   }
