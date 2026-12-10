@@ -97,6 +97,12 @@ func userCarryOperatorState(ctx context.Context, destination string, existing *u
 	return window, nil
 }
 
+// carryEntryInfo reads one carried entry's metadata. It is a seam for tests
+// that need the read to fail, which no portable fixture can force.
+var carryEntryInfo = func(_ string, entry fs.DirEntry) (fs.FileInfo, error) {
+	return entry.Info()
+}
+
 // walk visits every carried entry below base, skipping what the carry did not
 // copy. A path that cannot be read goes to failed (when set) instead of being
 // skipped silently; a missing carried root is not a failure.
@@ -124,10 +130,16 @@ func (w *userCarryWindow) walk(base string, visit func(rel string, stamp userCar
 				}
 				return nil
 			}
-			info, infoErr := entry.Info()
+			info, infoErr := carryEntryInfo(path, entry)
 			if infoErr != nil {
 				if failed != nil {
 					failed(filepath.ToSlash(rel), infoErr)
+				}
+				// A directory that cannot be stamped must not be descended into:
+				// its children would be stamped alone, and the report would call
+				// them removed after the carry.
+				if entry.IsDir() {
+					return filepath.SkipDir
 				}
 				return nil
 			}
