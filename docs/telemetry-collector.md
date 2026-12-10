@@ -459,6 +459,21 @@ sudo ./deploy/telemetry/install.sh --local-source /path/to/gentle-ai/checkout \
 where to render `apache/telemetry-vhost.conf.tmpl` yourself; omit
 `--with-grafana` to skip Grafana entirely.)
 
+**Restarts after a `SIGPIPE`**: all three services log to the journal, so
+restarting `systemd-journald` (e.g. a `dnf update` of `glibc`) breaks
+their stdout/stderr pipes and the next write kills them with `SIGPIPE`.
+systemd counts that as a clean exit (`Result=success`,
+`ExecMainStatus=13`), which `Restart=on-failure` alone does not cover, so
+both units here set `RestartForceExitStatus=SIGPIPE`. Grafana's unit
+belongs to its RPM, so `install.sh --with-grafana` writes the same setting
+to `/etc/systemd/system/grafana-server.service.d/restart-on-sigpipe.conf`
+plus `RestartSec=5s`, matching these units: Grafana's packaged 100ms retry
+exhausts its own `StartLimitBurst=5` per 10s once journald flaps, and a
+start-limited unit stays down. `daemon-reload` exits 0 even when a drop-in
+never applied, so before enabling Grafana the script asserts
+the setting systemd actually holds (`systemctl show grafana-server -p
+RestartForceExitStatus --value` must print `PIPE`) and aborts otherwise.
+
 ### Why a static user, not DynamicUser
 
 `gentle-telemetry.service` used to run with `DynamicUser=yes`. With
