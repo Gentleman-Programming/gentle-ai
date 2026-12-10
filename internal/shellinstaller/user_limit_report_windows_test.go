@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -30,7 +31,7 @@ const (
 	limitReportRun   = "-test.run=^TestUserWindowsLimitReportChild$"
 	limitReportStep  = 16 << 20 // bytes committed per step
 	limitReportSteps = 32       // at most 512 MiB of commit charge, never written
-	limitReportSpawn = 8        // grandchildren attempted, each sleeping 2 seconds
+	limitReportSpawn = 8        // grandchildren attempted, each held until the spawn loop ends
 )
 
 // Child side. Runs only when the parent test re-executes this test binary.
@@ -53,10 +54,15 @@ func TestUserWindowsLimitReportChild(t *testing.T) {
 	case "spawn":
 		failed := false
 		var started []*exec.Cmd
+		var gates []io.Closer // one stdin pipe per started grandchild
 		for index := 1; index <= limitReportSpawn; index++ {
 			grandchild := exec.Command(os.Args[0], limitReportRun)
-			grandchild.Env = []string{limitReportEnv + "=sleep", "SystemRoot=" + os.Getenv("SystemRoot")}
-			if err := grandchild.Start(); err != nil {
+			grandchild.Env = []string{limitReportEnv + "=hold", "SystemRoot=" + os.Getenv("SystemRoot")}
+			gate, err := grandchild.StdinPipe()
+			if err == nil {
+				err = grandchild.Start() // a failed Start closes both ends of the pipe
+			}
+			if err != nil {
 				var errno syscall.Errno
 				errors.As(err, &errno)
 				fmt.Fprintf(os.Stderr, "spawn %d start failed: errno=%d\n", index, uintptr(errno))
@@ -64,6 +70,10 @@ func TestUserWindowsLimitReportChild(t *testing.T) {
 				continue
 			}
 			started = append(started, grandchild)
+			gates = append(gates, gate)
+		}
+		for _, gate := range gates { // release every grandchild only now, so they all overlap
+			_ = gate.Close()
 		}
 		for _, grandchild := range started {
 			failed = grandchild.Wait() != nil || failed
@@ -72,8 +82,8 @@ func TestUserWindowsLimitReportChild(t *testing.T) {
 			os.Exit(3)
 		}
 		os.Exit(0)
-	case "sleep":
-		time.Sleep(2 * time.Second)
+	case "hold": // until the spawning child closes, or dies holding, the stdin pipe
+		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	case "fail": // a failure the budget has no part in
 		fmt.Fprintln(os.Stderr, "synthetic failure")
