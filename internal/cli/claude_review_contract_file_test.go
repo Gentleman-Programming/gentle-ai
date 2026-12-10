@@ -83,3 +83,47 @@ func TestSyncRefreshesStaleClaudeReviewContractFile(t *testing.T) {
 		t.Errorf("changed files %v do not report the contract file", changed)
 	}
 }
+
+// A deleted contract file is recreated by sync with the exact contract bytes,
+// and the path is among the sync snapshot targets.
+func TestSyncRecreatesDeletedClaudeReviewContractFile(t *testing.T) {
+	home, workspace := t.TempDir(), t.TempDir()
+	selection := model.Selection{Agents: []model.AgentID{model.AgentClaudeCode}}
+	runInstallInjectionSteps(t, newTestInstallRuntime(t, home, selection))
+	path := claudeContractFilePath(t, home)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	adapter, err := agents.NewAdapter(model.AgentClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := syncBackupTargetsScoped(home, workspace, ScopeGlobal, selection, []agents.Adapter{adapter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsPath(targets, path) {
+		t.Fatalf("sync snapshot targets miss the contract file: %v", targets)
+	}
+
+	changed := []string{}
+	step := nativeReviewAgentStep{id: "sync-test", agent: model.AgentClaudeCode, homeDir: home, workspaceDir: workspace, scope: ScopeGlobal, selection: selection, changedFiles: &changed}
+	if err := step.Run(); err != nil {
+		t.Fatal(err)
+	}
+	want, err := reviewassets.ReviewExecutionContractFor(model.AgentClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("contract file not recreated: %v", err)
+	}
+	if string(got) != want {
+		t.Error("recreated contract differs from ReviewExecutionContractFor(claude-code)")
+	}
+	if !containsPath(changed, path) {
+		t.Errorf("changed files %v do not report the recreated file", changed)
+	}
+}

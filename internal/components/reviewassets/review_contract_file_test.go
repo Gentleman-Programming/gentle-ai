@@ -131,3 +131,31 @@ func TestReviewExecutionContractFileIsClaudeOnly(t *testing.T) {
 		t.Errorf("non-Claude runtimes wrote into home: %v, %v", entries, err)
 	}
 }
+
+func TestInstallReviewExecutionContractRefusesWhenSharedIsAFile(t *testing.T) {
+	home := t.TempDir()
+	adapter := claudeAdapter(t)
+	path := reviewassets.ReviewExecutionContractPath(home, adapter)
+	shared := filepath.Dir(path)
+	if err := os.MkdirAll(filepath.Dir(shared), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blocker := []byte("not a directory")
+	if err := os.WriteFile(shared, blocker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := reviewassets.InstallReviewExecutionContract(home, adapter)
+	if err == nil {
+		t.Fatal("install succeeded although _shared is a regular file")
+	}
+	if result.Changed || len(result.Files) != 0 {
+		t.Errorf("result = %+v, want nothing changed", result)
+	}
+	if _, statErr := os.Lstat(path); statErr == nil {
+		t.Error("a contract file exists beneath a regular file")
+	}
+	if got, readErr := os.ReadFile(shared); readErr != nil || string(got) != string(blocker) {
+		t.Errorf("blocking file changed: %q, %v", got, readErr)
+	}
+}

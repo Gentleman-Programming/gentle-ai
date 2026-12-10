@@ -94,3 +94,48 @@ func TestNonClaudeOrchestratorsKeepInlineReviewContract(t *testing.T) {
 		})
 	}
 }
+
+// Every contract section other than the title and the entry rule moved into
+// the installed file, and the entry rule body appears once, verbatim.
+func TestClaudeOrchestratorDropsEveryNonEntryContractHeading(t *testing.T) {
+	t.Parallel()
+
+	contract, err := reviewassets.ReviewExecutionContractFor(model.AgentClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := agentguidance.RenderOrchestrator(model.AgentClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headings := 0
+	for _, line := range strings.Split(contract, "\n") {
+		if !strings.HasPrefix(line, "## ") && !strings.HasPrefix(line, "### ") {
+			continue
+		}
+		if line == "## Entry rule" {
+			continue
+		}
+		headings++
+		if strings.Contains(rendered, line+"\n") {
+			t.Errorf("Claude orchestrator still carries contract heading %q", line)
+		}
+	}
+	if headings == 0 {
+		t.Fatal("contract has no headings to check; the assertion would be vacuous")
+	}
+
+	const marker = "## Entry rule\n\n"
+	start := strings.Index(contract, marker)
+	if start < 0 {
+		t.Fatal("contract has no Entry rule section")
+	}
+	body := contract[start+len(marker):]
+	if end := strings.Index(body, "\n## "); end >= 0 {
+		body = body[:end]
+	}
+	body = strings.TrimSpace(body)
+	if got := strings.Count(rendered, body); got != 1 {
+		t.Errorf("Entry rule body appears %d times in the Claude orchestrator, want 1", got)
+	}
+}
