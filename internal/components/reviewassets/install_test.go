@@ -19,12 +19,14 @@ import (
 // shared reviewerprovider.SeverityRules joined the rendered severity section,
 // when those rules gained the observable-harm qualification, and when lens
 // output stopped asking for the provider-owned subject hash; the input-side
-// binding/context comparison remains.
+// binding/context comparison remains. The Claude review-refuter hash moved once
+// more when the refuter body's inspection charge was matched with its tool
+// grant (#6437).
 // Review agents ship only to receipt-driven development runtimes: Cursor
 // and Kiro receive only Judgment Day, and Kimi keeps its main agent.
 var installedHashes = map[model.AgentID]map[string]string{
 	model.AgentClaudeCode: {
-		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "dbafe28fd5edc2c17ed5a2740c0eddd3c9f63243e7fae0f57341df073b6c1481", "jd-judge-b.md": "cade29de02c602dd316e20fc77a0756d2be136c6538f520a16c070ffc90e3d62", "review-readability.md": "40659de8f1a8d96ed164daeddf8980230f490f7766703c920ce2e238ef9d6d2d", "review-refuter.md": "fa58bacaa0af136963db25d25abe7fccad91a87f3454024f3d283339308976db", "review-reliability.md": "7019b0424634f509387861c3aa9c8bc83fbb4a36188721862336d874a548ed0a", "review-resilience.md": "e773341fb7a36cb0a0beaca08d3f840b09c0758302def379f6079f0fcba47838", "review-risk.md": "330cd9bb9a6233bc997ff00cb03cb8874a214b12924df06308071f6cc8f99b90",
+		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "dbafe28fd5edc2c17ed5a2740c0eddd3c9f63243e7fae0f57341df073b6c1481", "jd-judge-b.md": "cade29de02c602dd316e20fc77a0756d2be136c6538f520a16c070ffc90e3d62", "review-readability.md": "40659de8f1a8d96ed164daeddf8980230f490f7766703c920ce2e238ef9d6d2d", "review-refuter.md": "9a1dd181fe6c3482be8db06ed8c1c7b673ed47aeac5030ac58c2f17fc31650ba", "review-reliability.md": "7019b0424634f509387861c3aa9c8bc83fbb4a36188721862336d874a548ed0a", "review-resilience.md": "e773341fb7a36cb0a0beaca08d3f840b09c0758302def379f6079f0fcba47838", "review-risk.md": "330cd9bb9a6233bc997ff00cb03cb8874a214b12924df06308071f6cc8f99b90",
 	},
 	model.AgentKimi: {
 		"gentleman.yaml": "4fd319f06d3381954556e7828c96bfc0901c428c1f00bacc407d1f63342349b1",
@@ -72,6 +74,9 @@ func TestAllUnknownNativeAgentsLeaveLedgerAbsent(t *testing.T) {
 }
 
 // This pins the installed YAML configuration, not Claude's runtime enforcement.
+// The review-refuter's non-empty read-only grant is owned by
+// TestInstalledClaudeReviewAgentToolListsMatchTheirBodies; these are the four
+// lens agents, whose shipped body is the tool-free Claude lens transport.
 func TestInstalledClaudeReviewAgentsHaveExplicitEmptyTools(t *testing.T) {
 	adapter, err := agents.NewAdapter(model.AgentClaudeCode)
 	if err != nil {
@@ -97,7 +102,7 @@ func TestInstalledClaudeReviewAgentsHaveExplicitEmptyTools(t *testing.T) {
 			}
 			for _, name := range []string{
 				"review-risk.md", "review-readability.md", "review-reliability.md",
-				"review-resilience.md", "review-refuter.md",
+				"review-resilience.md",
 			} {
 				t.Run(name, func(t *testing.T) {
 					data, err := os.ReadFile(filepath.Join(adapter.SubAgentsDir(home), name))
