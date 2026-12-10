@@ -2,6 +2,9 @@ package shellinstaller
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -46,6 +49,29 @@ type userManifest struct {
 
 const userSchema = "gentle-shell-user-install/v1"
 const userCapabilityDrop = "/usr/bin/setpriv"
+
+// userCapabilityHelper picks the capability-clearing helper from the search
+// order (#6429): the stock distribution path while it exists, otherwise the
+// host's PATH resolution — where NixOS ships setpriv. Without a candidate the
+// distribution path is kept, so the qualification still refuses it by that
+// name.
+func userCapabilityHelper(distribution, resolved string) string {
+	if _, err := os.Stat(distribution); err == nil {
+		return distribution
+	}
+	if filepath.IsAbs(resolved) {
+		return resolved
+	}
+	return distribution
+}
+
+// CapabilityDropPath resolves the capability-clearing helper of this host.
+// Callers must qualify the result with QualifyCapabilityDrop before running it,
+// so resolving never bypasses executable custody.
+func CapabilityDropPath() string {
+	resolved, _ := exec.LookPath("setpriv")
+	return userCapabilityHelper(userCapabilityDrop, resolved)
+}
 
 func userBinding(root, name string) string {
 	root = strings.ReplaceAll(root, "'", "'\\''")
@@ -111,7 +137,7 @@ func userServiceArgs(unit string, interactive bool, self, cwd string, args, env 
 	result := append([]string{"--user"}, userServicePropertyBase(unit, interactive, cwd, env)...)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
-	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
+	return append(append(result, CapabilityDropPath(), "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
 }
 
 // rootServiceArgs mirrors the user unit for the system manager: root has no
@@ -121,7 +147,7 @@ func rootServiceArgs(unit string, interactive bool, self, cwd string, args, env 
 	result := userServicePropertyBase(unit, interactive, cwd, env)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
-	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
+	return append(append(result, CapabilityDropPath(), "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
 }
 
 // Keep npm bytes intact; construct the PNPM command without rewriting path text.

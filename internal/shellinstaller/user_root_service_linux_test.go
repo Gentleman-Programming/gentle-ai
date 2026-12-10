@@ -22,7 +22,7 @@ func TestRootServiceArgsMirrorUserSandbox(t *testing.T) {
 	joined := strings.Join(root, " ")
 	for _, want := range []string{
 		"MemoryMax=8589934592", "MemorySwapMax=0", "TasksMax=512", "NoNewPrivileges=yes",
-		"/usr/bin/setpriv", "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
+		CapabilityDropPath(), "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
 		"/bin/self", "shell", "internal-check",
 	} {
 		if !strings.Contains(joined, want) {

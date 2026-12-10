@@ -45,8 +45,8 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	if _, err := userSupervisorSHA(ctx, userCapabilityDrop); err != nil {
-		return fmt.Errorf("qualify capability-clearing helper %s: %w", userCapabilityDrop, err)
+	if err := QualifyCapabilityDrop(ctx, CapabilityDropPath()); err != nil {
+		return err
 	}
 	env, err := rootServiceEnvironment()
 	if err != nil {

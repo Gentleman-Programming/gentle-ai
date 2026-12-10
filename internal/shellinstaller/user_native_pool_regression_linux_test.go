@@ -103,7 +103,7 @@ func TestIndependentNativePoolPrivate(t *testing.T) {
 				if value == "/usr/bin/env" && index+1 < len(actual) && actual[index+1] == "-i" {
 					start = index + 2
 				}
-				if start >= 0 && value == userCapabilityDrop {
+				if start >= 0 && value == CapabilityDropPath() {
 					end = index
 					break
 				}
