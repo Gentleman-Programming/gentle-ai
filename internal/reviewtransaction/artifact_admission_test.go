@@ -40,7 +40,7 @@ func admittedArtifactFixture(t *testing.T) (ArtifactSubject, FrozenCandidateCont
 		Lens: LensReliability,
 		Findings: []Finding{{
 			ID: "R3-001", Lens: "reliability", Location: "internal/a.go:7", Severity: "WARNING",
-			Claim: "the candidate loses the retry error", ProofRefs: []string{"diff: internal/a.go:7"},
+			Claim: "the candidate loses the retry error", ProofRefs: []string{"diff: internal/a.go:3"},
 		}},
 		Evidence: []string{"inspection: internal/a.go:7 and internal/b.go:1", "test: go test ./internal/reviewtransaction"},
 	}
@@ -325,7 +325,7 @@ func TestAdmitArtifactAllowsSupportingProofOutsideChangedManifest(t *testing.T) 
 	gitSnapshot(t, request.FrozenContext.repositoryRoot, "rm", "--", "secret.go")
 	writeSnapshotFile(t, request.FrozenContext.repositoryRoot, "live-only.go", "package liveonly\n")
 	request.Result.Evidence = append(request.Result.Evidence, "supporting implementation: internal/secret.go:7")
-	request.Result.Findings[0].ProofRefs = []string{"repository proof: secret.go:42"}
+	request.Result.Findings[0].ProofRefs = []string{"repository proof: secret.go:1"}
 
 	canonical, admission, err := AdmitArtifact(t.Context(), request)
 	if err != nil || admission.Decision != ArtifactAdmissionCompleted {
@@ -986,6 +986,115 @@ func TestAdmitArtifactResolvesUnambiguousBasenameCitations(t *testing.T) {
 	})
 }
 
+// TestAdmitArtifactRefusesProofCitationsPastTheFrozenFileEnd is the RED-first
+// proof for #6450: a proof_refs citation was cut at its line separator and only
+// the path half was proven, so a citation naming a line -- or a whole line
+// range -- that no frozen blob holds was admitted exactly like a real one. A
+// path-only citation stays unadjudicated, and a line the candidate deleted is
+// still frozen in the base tree.
+func TestAdmitArtifactRefusesProofCitationsPastTheFrozenFileEnd(t *testing.T) {
+	// internal/a.go holds three lines in both frozen trees; a.go is its unique
+	// candidate basename.
+	for _, tc := range []struct {
+		name  string
+		proof string
+		// want is the citation the refusal must name verbatim; empty admits.
+		want string
+	}{
+		{name: "line range past the frozen end", proof: "diff: internal/a.go:2-9", want: "internal/a.go:2-9"},
+		{name: "line past the frozen end", proof: "diff: internal/a.go:4", want: "internal/a.go:4"},
+		{name: "line range that fits", proof: "diff: internal/a.go:1-3"},
+		{name: "last frozen line", proof: "diff: internal/a.go:3"},
+		{name: "basename range past the frozen end", proof: "diff: a.go:2-9", want: "a.go:2-9"},
+		{name: "basename line that fits", proof: "diff: a.go:3"},
+		{name: "path-only citation keeps today's behavior", proof: "diff: internal/a.go"},
+		{name: "path-only unknown citation keeps today's behavior", proof: "diff: missing.go"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, request := admittedArtifactFixture(t)
+			request.Result.Findings[0].ProofRefs = []string{tc.proof}
+			canonical, admission, err := AdmitArtifact(t.Context(), request)
+			if tc.want == "" {
+				if err != nil || admission.Decision != ArtifactAdmissionCompleted {
+					t.Fatalf("AdmitArtifact(%q) = %q, %v; want completed", tc.proof, admission.Decision, err)
+				}
+				if !equalStrings(canonical.Findings[0].ProofRefs, request.Result.Findings[0].ProofRefs) {
+					t.Fatalf("admitted proof %q was not preserved: %#v", tc.proof, canonical.Findings[0].ProofRefs)
+				}
+				return
+			}
+			const message = "reviewer proof references a path outside the frozen repository"
+			var admissionErr *ArtifactAdmissionError
+			if err == nil || admission.Decision != ArtifactAdmissionOutOfScope || admission.Diagnostic != message {
+				t.Fatalf("AdmitArtifact(%q) = %q, %q, %v; want out-of-scope %q",
+					tc.proof, admission.Decision, admission.Diagnostic, err, message)
+			}
+			if !errors.As(err, &admissionErr) || admissionErr.Diagnostic == nil ||
+				admissionErr.Diagnostic.Code != "proof_path_out_of_scope" ||
+				admissionErr.Diagnostic.FindingID != "R3-001" ||
+				admissionErr.Diagnostic.Location != tc.want ||
+				admissionErr.Diagnostic.Reason != "unknown_or_malformed_repository_path" ||
+				!strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("proof diagnostic for %q = %#v, %v", tc.proof, admissionErr, err)
+			}
+		})
+	}
+	t.Run("a line the candidate deleted is still a frozen line", func(t *testing.T) {
+		requireSnapshotGit(t)
+		repo := initSnapshotRepo(t)
+		writeSnapshotFile(t, repo, "internal/long.go", strings.Repeat("base line\n", 9))
+		gitSnapshot(t, repo, "add", "-A", "--")
+		gitSnapshot(t, repo, "commit", "-m", "base")
+		writeSnapshotFile(t, repo, "internal/long.go", "candidate line\n")
+		gitSnapshot(t, repo, "add", "-A", "--")
+		gitSnapshot(t, repo, "commit", "-m", "candidate")
+		snapshot, err := (SnapshotBuilder{Repo: repo}).Build(t.Context(), Target{Kind: TargetExactRevision, Revision: strings.TrimSpace(gitSnapshot(t, repo, "rev-parse", "HEAD"))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frozen, err := (SnapshotBuilder{Repo: repo}).FrozenCandidateContext(t.Context(), snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := CompactState{LineageID: "review-citation-lines", SelectedLenses: []string{LensReliability}, InitialSnapshot: snapshot}
+		subject, err := NewArtifactSubject(state, "sha256:"+strings.Repeat("4", 64), frozen, LensReliability, 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ proof, want string }{
+			{proof: "diff: internal/long.go:9"},
+			{proof: "diff: internal/long.go:10", want: "internal/long.go:10"},
+		} {
+			request := ArtifactAdmissionRequest{
+				ExpectedSubject:      subject,
+				FrozenContext:        frozen,
+				CanonicalSubjectHash: subject.SubjectHash,
+				Inspection:           ArtifactInspection{Status: ArtifactInspectionCompleted, Paths: []string{"internal/long.go"}},
+				Result: LensResult{
+					Lens: LensReliability,
+					Findings: []Finding{{
+						ID: "R3-001", Lens: "reliability", Location: "internal/long.go:1", Severity: "WARNING",
+						Claim: "the candidate truncates the file", ProofRefs: []string{tc.proof},
+					}},
+					Evidence: []string{"inspection: internal/long.go:1"},
+				},
+				RawPayload:       []byte("review complete\n{\"subject_hash\":\"" + subject.SubjectHash + "\"}"),
+				CanonicalPayload: []byte("{\"findings\":[],\"evidence\":[\"inspection\"]}\n"),
+			}
+			_, admission, err := AdmitArtifact(t.Context(), request)
+			if tc.want == "" {
+				if err != nil || admission.Decision != ArtifactAdmissionCompleted {
+					t.Fatalf("AdmitArtifact(%q) = %q, %v; want completed", tc.proof, admission.Decision, err)
+				}
+				continue
+			}
+			if err == nil || admission.Decision != ArtifactAdmissionOutOfScope {
+				t.Fatalf("AdmitArtifact(%q) = %q, %v; want out of scope", tc.proof, admission.Decision, err)
+			}
+		}
+	})
+}
+
 // TestExtractBoundedSingleJSONObjectReportsStructuralCensus is #2791: a
 // truncated reviewer payload used to be refused with one bare sentence, so a
 // report could not say whether an array, an object, or the whole payload was
@@ -1050,8 +1159,10 @@ func TestEvidenceReportsUnavailableInspectionPhrases(t *testing.T) {
 }
 
 // referenceOutsideRepository keeps the boolean shape the grammar tests read.
+// The line counter is nil here: these cases pin the token grammar, while the
+// frozen line check is proven through AdmitArtifact.
 func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
 	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
-	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced)
+	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced, nil)
 	return reason != "", offender, err
 }

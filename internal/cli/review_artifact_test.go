@@ -415,7 +415,7 @@ func TestReviewCaptureResultRejectsInvalidLocationWithActionableDiagnostic(t *te
 // downgrade is observable on the returned admission diagnostic.
 func TestReviewCaptureResultPreflightSurfacesUnverifiedCausalDowngrade(t *testing.T) {
 	reviewEnabledHome(t)
-	repo, started, _, record := newArtifactReview(t, false)
+	repo, started, _, record := newCitableArtifactReview(t, false)
 	result := admittedReviewerResultForTest(t, repo, record, record.State.SelectedLenses[0], 0)
 	result.Findings = []facadeFinding{
 		{
@@ -460,7 +460,7 @@ func TestReviewCaptureResultPreflightSurfacesUnverifiedCausalDowngrade(t *testin
 // note, distinct from the ordinary partial-downgrade case above.
 func TestReviewCaptureResultPreflightNotesFullyDegradedCausalAdmission(t *testing.T) {
 	reviewEnabledHome(t)
-	repo, started, _, record := newArtifactReview(t, false)
+	repo, started, _, record := newCitableArtifactReview(t, false)
 	result := admittedReviewerResultForTest(t, repo, record, record.State.SelectedLenses[0], 0)
 	result.Findings = []facadeFinding{
 		{
@@ -513,7 +513,7 @@ func TestReviewCaptureResultPreflightNotesFullyDegradedCausalAdmission(t *testin
 // review and short-circuit into the terminal-closure response shape.
 func TestReviewCaptureResultPersistsAndReplaysUnverifiedCausalDowngrade(t *testing.T) {
 	reviewEnabledHome(t)
-	repo, started, store, record := newArtifactReview(t, true)
+	repo, started, store, record := newCitableArtifactReview(t, true)
 	if len(record.State.SelectedLenses) < 2 {
 		t.Fatalf("fixture selected %d lens(es), want at least 2 so capturing order 0 leaves the review open", len(record.State.SelectedLenses))
 	}
@@ -733,12 +733,34 @@ func TestReviewCaptureResultConcurrentSelectedLenses(t *testing.T) {
 }
 func newArtifactReview(t *testing.T, high bool) (string, ReviewFacadeStartResult, reviewtransaction.CompactStore, reviewtransaction.CompactRecord) {
 	t.Helper()
+	return newArtifactReviewWithCandidate(t, high, "", "candidate\n")
+}
+
+// newCitableArtifactReview is newArtifactReview for the citations that name a
+// line: the reviewed file carries reviewCLIUnchangedFixtureLines, so line 2 and
+// line 3 exist in the frozen candidate and the candidate's own diff never
+// touches them.
+func newCitableArtifactReview(t *testing.T, high bool) (string, ReviewFacadeStartResult, reviewtransaction.CompactStore, reviewtransaction.CompactRecord) {
+	t.Helper()
+	return newArtifactReviewWithCandidate(t, high, "base\n"+reviewCLIUnchangedFixtureLines, "candidate\n"+reviewCLIUnchangedFixtureLines)
+}
+
+// newArtifactReviewWithCandidate builds the artifact-review fixture for one
+// reviewed file of the base repository fixture. An empty baseContents leaves
+// that file to the candidate, so the candidate adds it.
+func newArtifactReviewWithCandidate(t *testing.T, high bool, baseContents, candidateContents string) (string, ReviewFacadeStartResult, reviewtransaction.CompactStore, reviewtransaction.CompactRecord) {
+	t.Helper()
 	repo := initReviewCLIRepo(t)
 	name := "tracked.txt"
 	if high {
 		name = "service-token.ts"
 	}
-	writeReviewStartCandidate(t, repo, name, "candidate\n", 0o644)
+	if baseContents != "" {
+		writeReviewStartCandidate(t, repo, name, baseContents, 0o644)
+		runReviewCLIGit(t, repo, "add", "--", name)
+		runReviewCLIGit(t, repo, "commit", "-qm", "frozen fixture base")
+	}
+	writeReviewStartCandidate(t, repo, name, candidateContents, 0o644)
 	started := startFacadeReview(t, repo)
 	store, _ := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, started.LineageID)
 	record, err := store.Load()

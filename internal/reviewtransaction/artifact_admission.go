@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -537,7 +539,7 @@ func AdmitArtifact(ctx context.Context, request ArtifactAdmissionRequest) (LensR
 			// claim no test can hold.
 		}
 		for _, proof := range finding.ProofRefs {
-			reason, offender, lookupErr := referenceRefusal(proof, repository.contains, resolveBasename, repository.containsSpaced)
+			reason, offender, lookupErr := referenceRefusal(proof, repository.contains, resolveBasename, repository.containsSpaced, repository.lineCount)
 			if lookupErr != nil {
 				return fail(ArtifactAdmissionBindingMismatch, "frozen repository path lookup failed")
 			}
@@ -825,6 +827,12 @@ type frozenRepositoryPathLookup struct {
 	isolation []string
 	trees     []string
 	cache     map[string]bool
+	// blobs records the blob that holds each resolved path in every frozen
+	// tree that contains it, so a citation's line can be proven against the
+	// exact bytes it names (#6450). A candidate-lines citation and a citation
+	// of a line the candidate deleted are both read from their own side.
+	blobs map[string][]string
+	lines map[string]int
 }
 
 // candidateBasenameResolver answers the one citation shape a Go-owned reviewer
@@ -880,7 +888,8 @@ func newFrozenRepositoryPathLookup(ctx context.Context, frozen FrozenCandidateCo
 		trees = append(trees, frozen.CandidateTree)
 	}
 	return &frozenRepositoryPathLookup{
-		ctx: ctx, repo: frozen.repositoryRoot, isolation: isolation, trees: trees, cache: make(map[string]bool),
+		ctx: ctx, repo: frozen.repositoryRoot, isolation: isolation, trees: trees,
+		cache: make(map[string]bool), blobs: make(map[string][]string), lines: make(map[string]int),
 	}, func() { _ = cleanup() }, nil
 }
 
@@ -935,14 +944,8 @@ func hasVolumePrefix(path string) bool {
 func (lookup *frozenRepositoryPathLookup) resolveGroup(paths []string) error {
 	files := make(map[string]bool, len(paths))
 	for _, tree := range lookup.trees {
-		var unresolved []string
-		for _, path := range paths {
-			if !files[path] {
-				unresolved = append(unresolved, path)
-			}
-		}
 		fixed := []string{"ls-tree", "-z", "--full-tree", tree, "--"}
-		for _, batch := range batchLiteralPathspecs(unresolved, gitArgvPrefixLength(lookup.repo, fixed...)) {
+		for _, batch := range batchLiteralPathspecs(paths, gitArgvPrefixLength(lookup.repo, fixed...)) {
 			limit := 0
 			for _, pathspec := range batch {
 				limit += len(pathspec) - len(literalPathspec("")) + len("160000 commit ") + 64 + 2
@@ -957,11 +960,16 @@ func (lookup *frozenRepositoryPathLookup) resolveGroup(paths []string) error {
 				if !terminated || !found || !slices.Contains(batch, literalPathspec(string(path))) {
 					return errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
 				}
-				file, err := frozenRepositoryFileEntry(header)
+				file, oid, err := frozenRepositoryFileEntry(header)
 				if err != nil {
 					return err
 				}
-				files[string(path)] = file
+				if file {
+					lookup.rememberBlob(string(path), oid)
+				}
+				// Every frozen tree that holds the path counts as holding it, so
+				// a later tree never withdraws an entry an earlier one proved.
+				files[string(path)] = files[string(path)] || file
 				output = rest
 			}
 		}
@@ -972,19 +980,67 @@ func (lookup *frozenRepositoryPathLookup) resolveGroup(paths []string) error {
 	return nil
 }
 
-func frozenRepositoryFileEntry(header []byte) (bool, error) {
+func frozenRepositoryFileEntry(header []byte) (bool, string, error) {
 	fields := bytes.Split(header, []byte{' '})
 	if len(fields) != 3 || !validGitTree(string(fields[2])) {
-		return false, errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
+		return false, "", errors.New("literal repository path lookup returned a non-exact result") // refusal:by-design world-action: contradictory Git plumbing output cannot establish immutable path authority
 	}
 	switch string(fields[0]) + " " + string(fields[1]) {
 	case "040000 tree":
-		return false, nil
-	case "100644 blob", "100755 blob", "120000 blob", "160000 commit":
-		return true, nil
+		return false, "", nil
+	case "100644 blob", "100755 blob", "120000 blob":
+		return true, string(fields[2]), nil
+	case "160000 commit":
+		// A gitlink names a commit in another repository: its path is frozen
+		// but its bytes are not, so no line can be proven against them.
+		return true, "", nil
 	default:
-		return false, errors.New("literal repository path lookup returned an invalid file entry") // refusal:by-design world-action: contradictory Git mode and type cannot establish immutable path authority
+		return false, "", errors.New("literal repository path lookup returned an invalid file entry") // refusal:by-design world-action: contradictory Git mode and type cannot establish immutable path authority
 	}
+}
+
+// rememberBlob records the blob a frozen tree holds at logicalPath, so the
+// line a citation names can later be proven against that exact blob.
+func (lookup *frozenRepositoryPathLookup) rememberBlob(logicalPath, oid string) {
+	if oid == "" || slices.Contains(lookup.blobs[logicalPath], oid) {
+		return
+	}
+	if lookup.blobs == nil {
+		lookup.blobs = make(map[string][]string)
+	}
+	lookup.blobs[logicalPath] = append(lookup.blobs[logicalPath], oid)
+}
+
+// lineCount reports how many lines the frozen trees hold at logicalPath: the
+// largest count among the blobs resolved for it, because a proof citation may
+// name a candidate line or a line the candidate deleted. The boolean reports
+// whether any blob was measured at all; a path nobody resolved is never
+// measured, so no citation is refused on a count that was not read.
+func (lookup *frozenRepositoryPathLookup) lineCount(logicalPath string) (int, bool, error) {
+	if lines, known := lookup.lines[logicalPath]; known {
+		return lines, true, nil
+	}
+	oids := lookup.blobs[logicalPath]
+	if len(oids) == 0 {
+		return 0, false, nil
+	}
+	lines := 0
+	for _, oid := range oids {
+		blob, err := runGitIsolated(lookup.ctx, lookup.repo, lookup.isolation, nil, "cat-file", "blob", oid)
+		if err != nil {
+			return 0, false, err
+		}
+		count := bytes.Count(blob, []byte{'\n'})
+		if len(blob) > 0 && blob[len(blob)-1] != '\n' {
+			count++
+		}
+		lines = max(lines, count)
+	}
+	if lookup.lines == nil {
+		lookup.lines = make(map[string]int)
+	}
+	lookup.lines[logicalPath] = lines
+	return lines, true, nil
 }
 
 // Bound the number of unquoted candidate starts checked per citation. Past
@@ -1056,25 +1112,30 @@ func scanSpacedReference(value string, preceding []artifactReferenceToken, token
 // quoting it is the correction.
 const artifactAmbiguousCitationReason = "ambiguous_unquoted_repository_path"
 
-// referenceRefusal recognizes canonical path:positive-line tokens
+// referenceRefusal recognizes canonical path:line and path:start-end tokens
 // and requires each one to exist in the immutable base/candidate repository
-// universe. It adjudicates the fields that claim the reviewer read a file
-// (finding.location and proof_refs); free-form evidence prose never reaches it
-// (#5624). Bare root names need a dot; extensionless root paths remain
-// available through quoting. This keeps status:500 and digest/timestamp labels
-// out of the path grammar while rejecting malformed or unknown path claims.
+// universe, including the lines it names. It adjudicates the fields that claim
+// the reviewer read a file (finding.location and proof_refs); free-form
+// evidence prose never reaches it (#5624). Bare root names need a dot;
+// extensionless root paths remain available through quoting. This keeps
+// status:500 and digest/timestamp labels out of the path grammar while
+// rejecting malformed, unknown or out-of-file path claims.
 // The offender return names the first malformed or unknown token verbatim so
 // a rejection is diagnosable after the fact; detection semantics are
 // unchanged unless that token is the suffix of an exact spaced repository path.
 // It returns the refusal reason, so an ambiguous citation is not reported as
 // an unknown path; an empty reason means every citation resolved.
+//
+// lines answers the frozen line count for an already resolved path; it may be
+// nil for a caller that pins the token grammar alone.
 func referenceRefusal(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
-	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (reason, offender string, err error) {
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error),
+	lines func(string) (int, bool, error)) (reason, offender string, err error) {
 	const unknown = "unknown_or_malformed_repository_path"
 	tokens := artifactReferenceTokens(value)
 	first, pathLikeSpan := 0, false
 	for i, token := range tokens {
-		path, malformed := artifactRepositoryPathReference(token)
+		path, endLine, malformed := artifactRepositoryPathReference(token)
 		if malformed {
 			return unknown, token.value, nil
 		}
@@ -1106,24 +1167,32 @@ func referenceRefusal(value string, lookup func(string) (bool, error), resolveBa
 		if err != nil {
 			return "", "", err
 		}
-		if known {
-			continue
-		}
-		// A literal miss may still resolve as a unique candidate basename.
-		resolved, unique, err := resolveBasename(path)
-		if err != nil {
-			return "", "", err
-		}
-		if unique {
-			known, err = lookup(resolved)
+		if !known {
+			// A literal miss may still resolve as a unique candidate basename.
+			resolved, unique, err := resolveBasename(path)
 			if err != nil {
 				return "", "", err
 			}
-			if known {
-				continue
+			if unique {
+				path = resolved
+				if known, err = lookup(path); err != nil {
+					return "", "", err
+				}
 			}
 		}
-		return unknown, token.value, nil
+		if !known {
+			return unknown, token.value, nil
+		}
+		// The path exists; the line it names must exist in it too (#6450).
+		if lines != nil {
+			frozenLines, measured, err := lines(path)
+			if err != nil {
+				return "", "", err
+			}
+			if measured && endLine > frozenLines {
+				return unknown, token.value, nil
+			}
+		}
 	}
 	return "", "", nil
 }
@@ -1144,52 +1213,88 @@ func outOfScopeCitationCause(safeToken, reason string) error {
 	return fmt.Errorf("reviewer citation %q names an unknown or malformed repository path", safeToken) // refusal:by-design world-action: the reviewer's free text cited a path the frozen repository does not contain; only a re-run lens with corrected citations can continue
 }
 
-func artifactRepositoryPathReference(token artifactReferenceToken) (string, bool) {
+// artifactRepositoryPathReference parses a canonical path:line or
+// path:start-end token, reporting the citation's last line so a range past the
+// frozen end is refused like an unknown path. A token that names no line at
+// all is not a citation.
+func artifactRepositoryPathReference(token artifactReferenceToken) (path string, endLine int, malformed bool) {
 	value := token.value
 	if !token.quoted {
 		value = strings.TrimLeft(value, artifactReferenceOpenDelimiters)
 		value = strings.TrimRight(value, artifactReferenceCloseDelimiters)
 	}
-	separator := artifactReferenceLineSeparator(value)
+	separator, _, end := artifactReferenceLineRange(value)
 	if separator < 0 {
-		return "", false
+		return "", 0, false
 	}
 	logicalPath := value[:separator]
 	// Numeric host:port literals are not file citations.
 	if !strings.Contains(logicalPath, "/") && strings.Trim(logicalPath, "0123456789.") == "" {
-		return "", false
+		return "", 0, false
 	}
 	if strings.Contains(logicalPath, "://") {
-		return "", false
+		return "", 0, false
 	}
 	pathLike := token.quoted || strings.Contains(logicalPath, "/") || strings.Contains(logicalPath, ".")
 	if !pathLike {
-		return "", false
+		return "", 0, false
 	}
 	canonical, err := normalizeLogicalPath(logicalPath)
 	if err != nil || canonical != logicalPath {
-		return "", true
+		return "", 0, true
 	}
-	return canonical, false
+	return canonical, end, false
 }
 
-// artifactReferenceLineSeparator locates the colon before a positive line.
+// artifactReferenceLineSeparator locates the colon before a positive line or
+// an ascending line range.
 func artifactReferenceLineSeparator(value string) int {
-	separator := strings.LastIndexByte(value, ':')
+	separator, _, _ := artifactReferenceLineRange(value)
+	return separator
+}
+
+// artifactReferenceLineRange parses the line or ascending line range a path
+// citation carries after its last colon. A suffix that is not a positive
+// decimal line, or a range that descends, is not a citation: like a token with
+// no line at all it stays prose and is never adjudicated as a path.
+func artifactReferenceLineRange(value string) (separator, start, end int) {
+	separator = strings.LastIndexByte(value, ':')
 	if separator <= 0 || separator == len(value)-1 {
-		return -1
+		return -1, 0, 0
 	}
-	line, nonzero := value[separator+1:], false
-	for i := range line {
-		if line[i] < '0' || line[i] > '9' {
-			return -1
+	startText, endText, ranged := strings.Cut(value[separator+1:], "-")
+	start, ok := artifactReferenceLine(startText)
+	if !ok {
+		return -1, 0, 0
+	}
+	end = start
+	if ranged {
+		if end, ok = artifactReferenceLine(endText); !ok || end < start {
+			return -1, 0, 0
 		}
-		nonzero = nonzero || line[i] != '0'
+	}
+	return separator, start, end
+}
+
+// artifactReferenceLine parses one positive decimal line number. A value past
+// the platform's int range is a line no file can hold rather than a malformed
+// citation, so it keeps the citation shape and is refused as out of range.
+func artifactReferenceLine(value string) (int, bool) {
+	nonzero := false
+	for i := range value {
+		if value[i] < '0' || value[i] > '9' {
+			return 0, false
+		}
+		nonzero = nonzero || value[i] != '0'
 	}
 	if !nonzero {
-		return -1
+		return 0, false
 	}
-	return separator
+	line, err := strconv.ParseUint(value, 10, strconv.IntSize-1)
+	if err != nil {
+		return math.MaxInt, true
+	}
+	return int(line), true
 }
 
 func artifactReferenceTokens(value string) []artifactReferenceToken {
