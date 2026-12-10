@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
@@ -181,7 +182,9 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 			// step genuinely republishes the core with the current contract.
 			prior := func(agent model.AgentID) (string, error) {
 				contract, err := routingReviewContract(agent)
-				return contract + "\nPrior contract revision.\n", err
+				// Claude Code inlines only the entry rule, so the prior
+				// revision must differ inside that section.
+				return strings.Replace(contract, "## Entry rule\n", "## Entry rule\n\nPrior contract revision.\n", 1), err
 			}
 			options := agentguidance.RoutingOptions{ClaudeGlobalModules: true, ReviewContract: prior}
 			if _, err := agentguidance.InjectRoutingWithOptions(home, model.AgentClaudeCode, options); err != nil {

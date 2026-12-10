@@ -23,7 +23,10 @@ func swapPackageReviewContractSource(t *testing.T, source ReviewContractSource) 
 
 func fixedReviewContract(text string) ReviewContractSource {
 	return func(agent model.AgentID) (string, error) {
-		return text + " for " + string(agent), nil
+		// The Entry rule section lets Claude Code, which inlines only that
+		// section, render the same text.
+		body := text + " for " + string(agent)
+		return body + "\n\n## Entry rule\n\n" + body, nil
 	}
 }
 

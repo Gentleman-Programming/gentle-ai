@@ -17,8 +17,9 @@ import (
 // proves that a model reads a module when its pointer fires.
 
 const (
-	testModuleDir      = "~/.claude/gentle-ai/orchestrator"
-	testModuleContract = "Fake native review execution contract for module tests."
+	testModuleDir       = "~/.claude/gentle-ai/orchestrator"
+	testModuleEntryRule = "Fake entry rule for module tests."
+	testModuleContract  = "Fake native review execution contract for module tests.\n\n## Entry rule\n\n" + testModuleEntryRule + "\n\n## Atomic lifecycle\n\nFake lifecycle."
 )
 
 func fakeModuleContract(model.AgentID) (string, error) { return testModuleContract, nil }
@@ -173,7 +174,7 @@ func TestOrchestratorModuleCoreKeepsAuthorityAndSafety(t *testing.T) {
 		"### Identity Contract", "### Lossless Blocking Prompts (MANDATORY)",
 		"#### Gentle AI Provider Defect Handoff (MANDATORY)", "When delegating, forward this contract",
 		"#### Delegation Triggers", "#### Delegated Verification Gate (MANDATORY)", // S9 C4 renamed the heading
-		"#### Native Checking Contract", "#### Review Execution Contract\n\n" + testModuleContract,
+		"#### Native Checking Contract", "#### Review Execution Contract\n\n# Native Compact Review Orchestration\n\n## Entry rule\n\n" + testModuleEntryRule,
 		"#### 1. Inline Direct", "Inline evidence uses one parallel batch", "#### 2. Simple Delegation",
 		"### Allowed edit surfaces (MANDATORY)", "### Delivery strategy",
 		"### Safety", "Ask before destructive git operations", "### Skill Registry Protocol",

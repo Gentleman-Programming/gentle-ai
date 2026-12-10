@@ -235,6 +235,12 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 		return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
 	}
 	if reviews {
+		if agent == model.AgentClaudeCode {
+			contract, err = claudeReviewContractPointer(contract)
+			if err != nil {
+				return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
+			}
+		}
 		content = replaceSectionBody(content, reviewExecutionHeading, reviewExecutionNextHeading, contract)
 	} else {
 		content = removeSection(content, reviewExecutionHeading, reviewExecutionNextHeading)
@@ -255,6 +261,38 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 		return "", fmt.Errorf("render orchestrator for %q: malformed module fragment marker survived the render", agent)
 	}
 	return strings.TrimSpace(content) + "\n", nil
+}
+
+const (
+	reviewContractTitle     = "# Native Compact Review Orchestration"
+	reviewContractEntryRule = "## Entry rule"
+	// ClaudeReviewContractFile is the path, relative to the runtime's skills
+	// directory, of the installed file that carries the full Claude Code review
+	// execution contract.
+	ClaudeReviewContractFile = "_shared/review-execution-contract.md"
+)
+
+// claudeReviewContractPointer replaces the full review execution contract in
+// the Claude Code orchestrator with its title, its entry rule, and an
+// instruction to read the installed file that carries the whole contract. The
+// entry rule is cut from the contract itself, so the pointer cannot drift from
+// the file it points at.
+func claudeReviewContractPointer(contract string) (string, error) {
+	start := strings.Index(contract, "\n"+reviewContractEntryRule+"\n")
+	if start < 0 {
+		return "", fmt.Errorf("review contract has no %q section", reviewContractEntryRule)
+	}
+	body := contract[start+len(reviewContractEntryRule)+2:]
+	if end := strings.Index(body, "\n## "); end >= 0 {
+		body = body[:end]
+	}
+	entry := strings.TrimSpace(body)
+	if entry == "" {
+		return "", fmt.Errorf("review contract %q section is empty", reviewContractEntryRule)
+	}
+	instruction := "Before running any review lifecycle command (status, start, capture, acknowledge, recover, abandon), read `" + ClaudeReviewContractFile +
+		"` from the runtime's installed skills directory and follow it. If that file is not installed, do not start a review and tell the user to run `gentle-ai sync`."
+	return reviewContractTitle + "\n\n" + reviewContractEntryRule + "\n\n" + entry + "\n\n" + instruction, nil
 }
 
 // stripReceiptDrivenDevelopment turns a rendered orchestrator into its ODD-only

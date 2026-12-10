@@ -117,8 +117,13 @@ func TestOrchestratorModuleBudgetClaudeGlobal(t *testing.T) {
 	}
 
 	core := read(files[0])
-	if got := strings.Count(core, contract); got != 1 {
-		t.Fatalf("pilot core carries the review contract %d times, want 1", got)
+	// Claude Code reads the contract from an installed file on demand: the
+	// core keeps only the pointer, never the contract itself.
+	if got := strings.Count(core, contract); got != 0 {
+		t.Fatalf("pilot core carries the review contract %d times, want 0", got)
+	}
+	if !strings.Contains(core, claudeReviewContractFile) {
+		t.Fatalf("pilot core does not point at %s", claudeReviewContractFile)
 	}
 	allLoaded := len(core)
 	installed := map[string]bool{}

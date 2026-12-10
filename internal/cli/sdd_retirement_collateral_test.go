@@ -55,10 +55,15 @@ func installFullGentleman(t *testing.T, agent model.AgentID) string {
 func TestInstallLeavesNoDanglingSharedReferences(t *testing.T) {
 	// Preserve the historical inventory and explicitly include the new ODD
 	// method and the provider-defect report workflow (harness-continuity S9).
-	wantShared := append(append([]string{}, v370SharedReferences...), "verify-method.md", "provider-defect-report.md")
-	sort.Strings(wantShared)
+	baseShared := append(append([]string{}, v370SharedReferences...), "verify-method.md", "provider-defect-report.md")
 	for _, agent := range skillRuntimes {
 		t.Run(string(agent), func(t *testing.T) {
+			// Claude Code also gets the review contract its orchestrator points at.
+			wantShared := append([]string{}, baseShared...)
+			if agent == model.AgentClaudeCode {
+				wantShared = append(wantShared, "review-execution-contract.md")
+			}
+			sort.Strings(wantShared)
 			home := installFullGentleman(t, agent)
 			adapter, err := agents.NewAdapter(agent)
 			if err != nil {

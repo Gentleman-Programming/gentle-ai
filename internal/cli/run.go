@@ -1121,6 +1121,13 @@ func (s nativeReviewAgentStep) Run() error {
 	if err != nil {
 		return fmt.Errorf("install native review agents for %q: %w", s.agent, err)
 	}
+	// Claude Code reads the full review contract from this file on demand
+	// instead of carrying it in its orchestrator.
+	contract, err := reviewassets.InstallReviewExecutionContract(target, adapter)
+	if err != nil {
+		return fmt.Errorf("install review execution contract for %q: %w", s.agent, err)
+	}
+	res.Files = append(res.Files, contract.Files...)
 	if s.changedFiles != nil {
 		*s.changedFiles = append(*s.changedFiles, res.Files...)
 	}
@@ -4232,6 +4239,9 @@ func installBackupTargets(homeDir, workspaceDir string, scope InstallScope, sele
 			for _, name := range names {
 				paths[filepath.Join(dir, name)] = struct{}{}
 			}
+		}
+		if path := reviewassets.ReviewExecutionContractPath(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter), adapter); path != "" {
+			paths[path] = struct{}{}
 		}
 		// The managed plugin step writes and retires plugins in the global
 		// config root for every plugin-receiving agent, whatever the scope.
