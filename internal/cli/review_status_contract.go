@@ -33,8 +33,10 @@ const ReviewIntegrationStatusSchemaV8 = "gentle-ai.review-integration.status/v8"
 const ReviewIntegrationStatusSchemaIDV8 = "https://gentle-ai.dev/contracts/review-integration/v2/schemas/status-v8.schema.json"
 const ReviewIntegrationStatusSchemaV9 = "gentle-ai.review-integration.status/v9"
 const ReviewIntegrationStatusSchemaIDV9 = "https://gentle-ai.dev/contracts/review-integration/v2/schemas/status-v9.schema.json"
-const ReviewIntegrationStatusSchema = ReviewIntegrationStatusSchemaV9
-const ReviewIntegrationStatusSchemaID = ReviewIntegrationStatusSchemaIDV9
+const ReviewIntegrationStatusSchemaV10 = "gentle-ai.review-integration.status/v10"
+const ReviewIntegrationStatusSchemaIDV10 = "https://gentle-ai.dev/contracts/review-integration/v2/schemas/status-v10.schema.json"
+const ReviewIntegrationStatusSchema = ReviewIntegrationStatusSchemaV10
+const ReviewIntegrationStatusSchemaID = ReviewIntegrationStatusSchemaIDV10
 const ReviewIntegrationProjectionSchema = "gentle-ai.review-integration.projection/v1"
 const ReviewIntegrationProjectionSchemaID = "https://gentle-ai.dev/contracts/review-integration/v1/schemas/projection.schema.json"
 
@@ -270,7 +272,7 @@ func newReviewTargetStatusResultForContract(native reviewtransaction.TargetStatu
 		native.AuthorityTargetIdentity != "" && native.AuthorityTargetIdentity != native.TargetIdentity {
 		result.AuthorityTargetIdentity = native.AuthorityTargetIdentity
 	}
-	if native.Escalation != nil && (schema == ReviewIntegrationStatusSchemaV7 || schema == ReviewIntegrationStatusSchemaV8 || schema == ReviewIntegrationStatusSchemaV9) {
+	if native.Escalation != nil && (schema == ReviewIntegrationStatusSchemaV7 || schema == ReviewIntegrationStatusSchemaV8 || schema == ReviewIntegrationStatusSchemaV9 || schema == ReviewIntegrationStatusSchemaV10) {
 		result.Escalation = native.Escalation
 	}
 	if native.Applicability != reviewtransaction.TargetApplicabilityCurrent {
@@ -356,7 +358,7 @@ func (result ReviewTargetStatusResult) Validate() error {
 
 func (result ReviewTargetStatusResult) validateWithCompactAuthority(authority *reviewStatusCompactAuthority) error {
 	legacyTransport := result.Schema == ReviewIntegrationStatusSchemaV2 && result.Contract == ReviewIntegrationContractV1
-	nativeGitTransport := (result.Schema == ReviewIntegrationStatusSchemaV3 || result.Schema == ReviewIntegrationStatusSchemaV4 || result.Schema == ReviewIntegrationStatusSchemaV5 || result.Schema == ReviewIntegrationStatusSchemaV6 || result.Schema == ReviewIntegrationStatusSchemaV7 || result.Schema == ReviewIntegrationStatusSchemaV8 || result.Schema == ReviewIntegrationStatusSchemaV9) && result.Contract == ReviewIntegrationContractV2
+	nativeGitTransport := (result.Schema == ReviewIntegrationStatusSchemaV3 || result.Schema == ReviewIntegrationStatusSchemaV4 || result.Schema == ReviewIntegrationStatusSchemaV5 || result.Schema == ReviewIntegrationStatusSchemaV6 || result.Schema == ReviewIntegrationStatusSchemaV7 || result.Schema == ReviewIntegrationStatusSchemaV8 || result.Schema == ReviewIntegrationStatusSchemaV9 || result.Schema == ReviewIntegrationStatusSchemaV10) && result.Contract == ReviewIntegrationContractV2
 	if (!legacyTransport && !nativeGitTransport) || result.Operation != "review.status" {
 		return errors.New("invalid negotiated review status identity")
 	}
@@ -557,10 +559,10 @@ func (result ReviewTargetStatusResult) validateWithCompactAuthority(authority *r
 	default:
 		return errors.New("unsupported review status recovery disposition")
 	}
-	if result.Escalation != nil && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 {
+	if result.Escalation != nil && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 && result.Schema != ReviewIntegrationStatusSchemaV10 {
 		return errors.New("status escalation requires review status schema v7") // refusal:by-design world-action: only the provider can omit escalation from a pre-v7 envelope or publish the v7 identity that defines it
 	}
-	escalationRequired := (result.Schema == ReviewIntegrationStatusSchemaV7 || result.Schema == ReviewIntegrationStatusSchemaV8 || result.Schema == ReviewIntegrationStatusSchemaV9) && result.Authority != nil &&
+	escalationRequired := (result.Schema == ReviewIntegrationStatusSchemaV7 || result.Schema == ReviewIntegrationStatusSchemaV8 || result.Schema == ReviewIntegrationStatusSchemaV9 || result.Schema == ReviewIntegrationStatusSchemaV10) && result.Authority != nil &&
 		result.Authority.Version == reviewtransaction.AuthorityVersionCompact && result.Authority.State == reviewtransaction.StateEscalated
 	if escalationRequired != (result.Escalation != nil) {
 		return errors.New("status escalation must match escalated authority") // refusal:by-design world-action: only the provider can project canonical escalation evidence for a v7 compact authority
@@ -594,7 +596,7 @@ func (result ReviewTargetStatusResult) validateSubmissionDescriptors() error {
 		}
 		return nil
 	}
-	if result.Schema != ReviewIntegrationStatusSchemaV4 && result.Schema != ReviewIntegrationStatusSchemaV5 && result.Schema != ReviewIntegrationStatusSchemaV6 && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 {
+	if result.Schema != ReviewIntegrationStatusSchemaV4 && result.Schema != ReviewIntegrationStatusSchemaV5 && result.Schema != ReviewIntegrationStatusSchemaV6 && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 && result.Schema != ReviewIntegrationStatusSchemaV10 {
 		return errors.New("submission descriptor status schema is unsupported") // refusal:by-design world-action: only a provider code fix can select a supported descriptor schema
 	}
 	for _, input := range transition.Collect.Inputs {
@@ -609,7 +611,7 @@ func (result ReviewTargetStatusResult) validateSubmissionDescriptors() error {
 			return err
 		}
 		if input.CaptureOperation == reviewCaptureResultCaptureOperation {
-			if result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 {
+			if result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 && result.Schema != ReviewIntegrationStatusSchemaV10 {
 				return errors.New("pre-v8 negotiated status contains a lens provider task") // refusal:by-design world-action: only status/v8 may publish provider-owned lens tasks
 			}
 			if err := validateReviewLensProviderTaskInput(input, arguments); err != nil {
@@ -617,7 +619,7 @@ func (result ReviewTargetStatusResult) validateSubmissionDescriptors() error {
 			}
 			continue
 		}
-		if result.Schema != ReviewIntegrationStatusSchemaV5 && result.Schema != ReviewIntegrationStatusSchemaV6 && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 {
+		if result.Schema != ReviewIntegrationStatusSchemaV5 && result.Schema != ReviewIntegrationStatusSchemaV6 && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 && result.Schema != ReviewIntegrationStatusSchemaV10 {
 			return errors.New("v4 negotiated status contains a provider role task") // refusal:by-design world-action: only the v5 provider can emit a Go-issued provider task
 		}
 		if err := validateReviewProviderTaskInput(input, arguments); err != nil {
@@ -773,7 +775,7 @@ func validateReviewLensProviderTaskInput(input ReviewTransitionInput, arguments 
 }
 
 func (result ReviewTargetStatusResult) validateTargetedValidatorProviderTaskInput(input ReviewTransitionInput) error {
-	if (result.Schema != ReviewIntegrationStatusSchemaV5 && result.Schema != ReviewIntegrationStatusSchemaV6 && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9) || result.Authority == nil || result.ValidationRequest == nil ||
+	if (result.Schema != ReviewIntegrationStatusSchemaV5 && result.Schema != ReviewIntegrationStatusSchemaV6 && result.Schema != ReviewIntegrationStatusSchemaV7 && result.Schema != ReviewIntegrationStatusSchemaV8 && result.Schema != ReviewIntegrationStatusSchemaV9 && result.Schema != ReviewIntegrationStatusSchemaV10) || result.Authority == nil || result.ValidationRequest == nil ||
 		input.Name != reviewProviderRoleInputName(reviewerprovider.RoleTargetedValidator) || input.ProviderTask == nil ||
 		input.ProviderTask.Role != string(reviewerprovider.RoleTargetedValidator) || input.Submission != nil {
 		return errors.New("targeted validator provider task is not bound to the correction authority") // refusal:by-design world-action: only Go may issue a targeted validator task for the current correction authority
@@ -991,14 +993,14 @@ func (result ReviewTargetStatusResult) validateIntendedUntrackedSelectionTransit
 		return errors.New("fresh target lacks an intended-untracked selection transition; rerun `gentle-ai review status --next-transition`")
 	}
 	if input.Submission != nil {
-		if result.Schema == ReviewIntegrationStatusSchemaV9 && input.Submission.OperationToken != "status" {
+		if (result.Schema == ReviewIntegrationStatusSchemaV9 || result.Schema == ReviewIntegrationStatusSchemaV10) && input.Submission.OperationToken != "status" {
 			return errors.New("selected STATUS submission differs from its operation") // refusal:by-design world-action: selection can only re-enter read-only STATUS
 		}
 		lineage, selector, _ := reviewIntendedUntrackedSubmissionSelectors(input.Submission.ArgumentTokens)
-		if lineage != "" && (result.Schema != ReviewIntegrationStatusSchemaV9 || result.Authority == nil || lineage != result.Authority.LineageID) {
+		if lineage != "" && ((result.Schema != ReviewIntegrationStatusSchemaV9 && result.Schema != ReviewIntegrationStatusSchemaV10) || result.Authority == nil || lineage != result.Authority.LineageID) {
 			return errors.New("selected STATUS submission differs from its authority lineage") // refusal:by-design world-action: only STATUS can bind the lineage selector
 		}
-		if result.Schema == ReviewIntegrationStatusSchemaV9 && !reflect.DeepEqual(selector, reviewIntendedUntrackedSelectorTokens(result.Projection.Kind, result.Projection.BaseTree)) {
+		if (result.Schema == ReviewIntegrationStatusSchemaV9 || result.Schema == ReviewIntegrationStatusSchemaV10) && !reflect.DeepEqual(selector, reviewIntendedUntrackedSelectorTokens(result.Projection.Kind, result.Projection.BaseTree)) {
 			return errors.New("selected STATUS submission differs from its target selector") // refusal:by-design world-action: only STATUS can bind the target selector
 		}
 	}

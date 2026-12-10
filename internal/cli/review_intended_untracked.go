@@ -178,7 +178,7 @@ func reviewIntendedUntrackedCollection(status ReviewTargetStatusResult, scope re
 	// decode STATUS, but it cannot replay a bound selection with that tuple.
 	if agent != "" {
 		tokens := []string{"--contract=" + ReviewIntegrationContractV2, "--next-transition=true", "--agent=" + string(agent)}
-		bound := status.Schema == ReviewIntegrationStatusSchemaV9 && requestedLineage != "" && status.Authority != nil && requestedLineage == status.Authority.LineageID
+		bound := (status.Schema == ReviewIntegrationStatusSchemaV9 || status.Schema == ReviewIntegrationStatusSchemaV10) && requestedLineage != "" && status.Authority != nil && requestedLineage == status.Authority.LineageID
 		if bound && os.Getenv(reviewBoundSelectionContractEnv) == reviewBoundSelectionContract {
 			tokens = append(tokens, "--lineage="+requestedLineage)
 		}

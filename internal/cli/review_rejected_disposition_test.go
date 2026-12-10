@@ -120,7 +120,7 @@ func testRejectedValidatorDispositionCompiledCLI(t *testing.T, backtickPath bool
 		status.Authority.LineageID != closure.LineageID || status.Authority.Revision != closure.StoreRevision {
 		t.Fatalf("unchanged rejection must still stop on the exact closure authority: %s", statusJSON)
 	}
-	validatePublishedReviewSchema(t, compileWholeNativeStatusSchema(t, "status-v9.schema.json"), statusJSON)
+	validatePublishedReviewSchema(t, compileWholeNativeStatusSchema(t, "status-v10.schema.json"), statusJSON)
 	if status.Forecast == nil || status.Forecast.Horizon != ForecastHorizonTerminal || len(status.Forecast.Steps) != 1 ||
 		status.Forecast.Steps[0].Step != 1 || status.Forecast.Steps[0].Kind != status.NextTransition.Kind ||
 		status.Forecast.Steps[0].ReasonCode != status.NextTransition.ReasonCode {

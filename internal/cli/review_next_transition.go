@@ -733,7 +733,10 @@ func reviewUnachievableLensSlotEntry(binding ReviewTransitionBinding, attempt re
 		Reason: attempt.Reason, Detail: attempt.Detail,
 		Withdraw: ReviewUnachievableLensWithdraw{
 			Operation: reviewCaptureUnachievableCaptureOperation,
-			Command:   reviewTransitionCommandLine(reviewCaptureUnachievableCaptureOperation, tokenized),
+			// Anchored to the executable the caller runs, exactly like every
+			// other stop's continuation (#5698): a relay on an install that is
+			// not on PATH must be able to paste this retraction verbatim.
+			Command:   reviewTransitionCommandLineFor(managedAssetsContinuationExecutable(), reviewCaptureUnachievableCaptureOperation, tokenized),
 			Arguments: tokenized, Binding: binding,
 		},
 	}
@@ -1373,12 +1376,21 @@ func reviewTransitionCommandVerb(operation string) (string, bool) {
 // family). An operation with no resolvable verb yields no command at all
 // rather than a half-assembled one.
 func reviewTransitionCommandLine(operation string, arguments []ReviewTransitionArgument) string {
+	return reviewTransitionCommandLineFor(reviewTransitionCommandTool, operation, arguments)
+}
+
+// reviewTransitionCommandLineFor assembles the same literally runnable command
+// line anchored to any resolved executable. The withdraw binding uses it to
+// anchor on managedAssetsContinuationExecutable() -- the executable the caller
+// actually runs -- exactly like every other stop's continuation (#5698), while
+// the negotiated execute transitions keep the canonical published tool name.
+func reviewTransitionCommandLineFor(executable, operation string, arguments []ReviewTransitionArgument) string {
 	verb, resolved := reviewTransitionCommandVerb(operation)
 	if !resolved {
 		return ""
 	}
 	parts := make([]string, 0, len(arguments)+3)
-	parts = append(parts, reviewTransitionCommandTool, "review", verb)
+	parts = append(parts, executable, "review", verb)
 	for _, argument := range arguments {
 		if argument.Token == "" {
 			return ""

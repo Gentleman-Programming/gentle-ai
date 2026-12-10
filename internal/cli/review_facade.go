@@ -29,7 +29,8 @@ const reviewContractRequiredForActionEligibilityReason = "--action-eligibility a
 
 // reviewNonBlockingFindingsRequiresContractReason refuses the
 // --non-blocking-findings opt-in outside the contract whose STATUS schema
-// (status/v9) declares non_blocking_findings.
+// (status/v10, chained from the v9 definition that introduced it) declares
+// non_blocking_findings.
 const reviewNonBlockingFindingsRequiresContractReason = "--non-blocking-findings requires --contract " + ReviewIntegrationContractV2
 
 // reviewStatusTargetSelectorsRequireContractReason is the sibling of

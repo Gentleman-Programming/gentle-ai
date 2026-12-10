@@ -105,14 +105,14 @@ func TestReviewCaptureUnachievableLensSlotStopsStatusFromReofferingIt(t *testing
 	if after.NextTransition.Collect != nil {
 		t.Fatalf("a typed stop must never also carry a collect offer: %#v", after.NextTransition.Collect)
 	}
-	validatePublishedReviewSchema(t, compileWholeNativeStatusSchema(t, "status-v9.schema.json"), afterRaw)
+	validatePublishedReviewSchema(t, compileWholeNativeStatusSchema(t, "status-v10.schema.json"), afterRaw)
 	if after.NextTransition.UnachievableLensSlots == nil || len(*after.NextTransition.UnachievableLensSlots) != 1 {
 		t.Fatalf("stop carries %#v, want exactly one recoverable declared slot", after.NextTransition.UnachievableLensSlots)
 	}
 	declaredSlot := (*after.NextTransition.UnachievableLensSlots)[0]
 	if declaredSlot.Lens != started.SelectedLenses[0] || declaredSlot.SelectedOrder != 0 || declaredSlot.SubjectHash != subjectHash ||
 		declaredSlot.Reason != "relay_transport_bound_exceeded" || declaredSlot.Withdraw.Operation != reviewCaptureUnachievableCaptureOperation ||
-		!strings.HasPrefix(declaredSlot.Withdraw.Command, "gentle-ai review capture-unachievable ") {
+		!strings.HasPrefix(declaredSlot.Withdraw.Command, managedAssetsContinuationExecutable()+" review capture-unachievable ") {
 		t.Fatalf("declared slot on the stop = %#v", declaredSlot)
 	}
 

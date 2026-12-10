@@ -265,7 +265,7 @@ The refuter may confirm or drop a severe claim with one isolated reproducing com
 - Authority admitted before this change replays unchanged: a deterministic finding the refuter did not answer stays corroborated.
 - The single corrective re-invocation keeps the probe copy and its source root, so a corrective Codex refuter still runs in the confined candidate scratch.
 
-The role submission descriptor is a negotiated status contract change, so the negotiated status schema for this lifecycle is `gentle-ai.review-integration.status/v9` (v5 forbade a `submission` field on role inputs). Go no longer owns a pi adapter or the `~/.pi/gentle-ai/models.json` model-routing lookup it used to read before spawning a role process for pi; `gentle-pi`'s own host relay owns that routing now, the same way it already owns routing for the lens path.
+The role submission descriptor is a negotiated status contract change, so the negotiated status schema for this lifecycle is `gentle-ai.review-integration.status/v10` (v5 forbade a `submission` field on role inputs; v9 first admitted it, and v10 anchors a stop's rendered command — the `unachievable_lens_slot` withdraw binding — to the executable that emitted it instead of the bare tool name). Go no longer owns a pi adapter or the `~/.pi/gentle-ai/models.json` model-routing lookup it used to read before spawning a role process for pi; `gentle-pi`'s own host relay owns that routing now, the same way it already owns routing for the lens path.
 
 ## Corrections and consent
 

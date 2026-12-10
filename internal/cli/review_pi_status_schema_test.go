@@ -27,7 +27,7 @@ func TestPiReviewerCollectStatusMatchesPublishedSchema(t *testing.T) {
 	var status ReviewTargetStatusResult
 	decodeStrictReviewJSON(t, output.Bytes(), &status)
 	transition := status.NextTransition
-	if status.Schema != ReviewIntegrationStatusSchemaV9 || transition == nil || transition.Kind != "collect" ||
+	if status.Schema != ReviewIntegrationStatusSchema || transition == nil || transition.Kind != "collect" ||
 		transition.ReasonCode != "reviewer_results_required" || transition.Collect == nil || len(transition.Collect.Inputs) != 1 {
 		t.Fatalf("want current reviewer collect STATUS, got %s", output.Bytes())
 	}
@@ -58,7 +58,7 @@ func TestPiReviewerCollectStatusMatchesPublishedSchema(t *testing.T) {
 		t.Fatalf("unexpected Pi submission: %+v; want tokens %q and value %+v", submission, wantTokens, wantValue)
 	}
 
-	current := compileWholeNativeStatusSchema(t, "status-v9.schema.json")
+	current := compileWholeNativeStatusSchema(t, "status-v10.schema.json")
 	t.Run("emitted Pi submission", func(t *testing.T) {
 		validatePublishedReviewSchema(t, current, output.Bytes())
 	})
@@ -145,7 +145,7 @@ func TestPiReviewerCollectStatusMatchesPublishedSchema(t *testing.T) {
 		}
 		validatePublishedReviewSchema(t, older, payload)
 
-		document.Schema = ReviewIntegrationStatusSchemaV9
+		document.Schema = ReviewIntegrationStatusSchemaV10
 		payload, err = json.Marshal(document)
 		if err != nil {
 			t.Fatal(err)

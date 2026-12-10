@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gentle-ai.dev/contracts/review-integration/v2/schemas/status-v10.schema.json",
+  "title": "Gentle AI Review Integration native Git target status v10",
+  "type": "object", "additionalProperties": false,
+  "required": [
+    "schema", "contract", "operation", "applicability", "action", "replayability",
+    "target_identity", "projection", "repair", "candidates"
+  ],
+  "properties": {
+    "schema": {"const": "gentle-ai.review-integration.status/v10"},
+    "contract": {"$ref": "status-v9.schema.json#/properties/contract"}, "operation": {"$ref": "status-v9.schema.json#/properties/operation"},
+    "applicability": {"$ref": "status-v9.schema.json#/properties/applicability"}, "authority": {"$ref": "status-v9.schema.json#/properties/authority"},
+    "action": {"$ref": "status-v9.schema.json#/properties/action"}, "action_disposition": {"$ref": "status-v9.schema.json#/properties/action_disposition"},
+    "replayability": {"$ref": "status-v9.schema.json#/properties/replayability"}, "frozen": {"$ref": "status-v9.schema.json#/properties/frozen"},
+    "target_identity": {"$ref": "status-v9.schema.json#/properties/target_identity"}, "authority_target_identity": {"$ref": "status-v9.schema.json#/properties/authority_target_identity"},
+    "projection": {"$ref": "status-v9.schema.json#/properties/projection"}, "repair": {"$ref": "status-v9.schema.json#/properties/repair"},
+    "candidates": {"$ref": "status-v9.schema.json#/properties/candidates"}, "reconciliation": {"$ref": "status-v9.schema.json#/properties/reconciliation"},
+    "eligibility": {"$ref": "status-v9.schema.json#/properties/eligibility"}, "forecast": {"$ref": "status-v9.schema.json#/properties/forecast"},
+    "next_transition": {"$ref": "#/$defs/next_transition"}, "validation_request": {"$ref": "status-v9.schema.json#/properties/validation_request"},
+    "repository_context": {"$ref": "status-v9.schema.json#/properties/repository_context"}, "disposition": {"$ref": "status-v9.schema.json#/properties/disposition"},
+    "eligible_untracked_inventory": {"$ref": "status-v9.schema.json#/properties/eligible_untracked_inventory"},
+    "escalation": {"$ref": "status-v9.schema.json#/properties/escalation"},
+    "non_blocking_findings": {"$ref": "status-v9.schema.json#/$defs/non_blocking_findings"}
+  },
+  "dependentRequired": {"forecast": ["next_transition"]},
+  "$defs": {
+    "next_transition": {
+      "description": "Issue #5698: the unachievable_lens_slot stop keeps its exact shape, and its withdraw command is now anchored to the executable the caller runs -- the same `managedAssetsContinuationExecutable()` identity every other stop's continuation carries -- instead of the canonical `gentle-ai` tool name alone. Everything else chains status/v9 unchanged.",
+      "oneOf": [
+        {"allOf": [
+          {"$ref": "status-v9.schema.json#/$defs/next_transition"},
+          {"not": {"properties": {"reason_code": {"const": "unachievable_lens_slot"}}, "required": ["reason_code"]}}
+        ]},
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "reason_code", "unachievable_lens_slots"],
+          "properties": {
+            "kind": {"const": "stop"}, "reason_code": {"const": "unachievable_lens_slot"},
+            "unachievable_lens_slots": {"type": "array", "minItems": 1, "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["lens", "selected_order", "subject_hash", "reason", "withdraw"],
+              "properties": {
+                "lens": {"type": "string", "minLength": 1}, "selected_order": {"type": "integer", "minimum": 0},
+                "subject_hash": {"$ref": "status-v5.schema.json#/$defs/sha256"}, "reason": {"type": "string", "minLength": 1},
+                "detail": {"type": "string"},
+                "withdraw": {
+                  "type": "object", "additionalProperties": false, "required": ["operation", "command", "arguments", "binding"],
+                  "properties": {
+                    "operation": {"const": "review.capture-unachievable"},
+                    "command": {"type": "string", "minLength": 1, "pattern": "^(?:[A-Za-z0-9/._+=@:,-]+|\"(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"|'(?:[^'\\r\\n]|'\\\\'')*') review capture-unachievable "},
+                    "arguments": {"type": "array", "items": {"$ref": "transition-execution.schema.json#/$defs/executable_transition_argument"}},
+                    "binding": {"$ref": "transition-binding.schema.json"}
+                  }
+                }
+              }
+            }}
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {"$ref": "status-v9.schema.json#/allOf/0"}, {"$ref": "status-v9.schema.json#/allOf/1"},
+    {"$ref": "status-v9.schema.json#/allOf/2"}, {"$ref": "status-v9.schema.json#/allOf/3"},
+    {"$ref": "status-v9.schema.json#/allOf/4"}, {"$ref": "status-v9.schema.json#/allOf/5"},
+    {"$ref": "status-v9.schema.json#/allOf/6"}
+  ]
+}
