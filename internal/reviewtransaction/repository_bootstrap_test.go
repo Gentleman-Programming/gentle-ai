@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/pathidentity"
@@ -72,6 +73,56 @@ func TestPrepareReviewRepositoryRootInitializesOnlyGenuinelyUnversionedWorkspace
 		}
 		if !bytes.Equal(after, before) {
 			t.Fatalf("Git metadata changed:\nbefore: %q\nafter:  %q", before, after)
+		}
+	})
+}
+
+// bootstrapGitHome points HOME at a throwaway directory so a test can decide
+// which personal Git configuration the bootstrapped `git init` sees.
+func bootstrapGitHome(t *testing.T) string {
+	t.Helper()
+	requireSnapshotGit(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", "") // Exercise Git's default $HOME/.config/git paths.
+	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func TestPrepareReviewRepositoryRootUsesConfiguredDefaultBranch(t *testing.T) {
+	t.Run("honors init.defaultBranch", func(t *testing.T) {
+		home := bootstrapGitHome(t)
+		writeSnapshotFile(t, home, ".gitconfig", "[init]\n\tdefaultBranch = trunk\n")
+		repo := t.TempDir()
+
+		if _, err := PrepareReviewRepositoryRoot(context.Background(), repo); err != nil {
+			t.Fatalf("prepare local Git repository: %v", err)
+		}
+		branch := strings.TrimSpace(gitSnapshot(t, repo, "symbolic-ref", "--short", "HEAD"))
+		if branch != "trunk" {
+			t.Fatalf("bootstrapped branch = %q, want the configured %q", branch, "trunk")
+		}
+	})
+
+	t.Run("falls back to the Git default when unset", func(t *testing.T) {
+		bootstrapGitHome(t)
+		// The control is a plain `git init` under the same HOME, so the
+		// expectation follows whatever default this Git actually uses.
+		control := t.TempDir()
+		gitSnapshot(t, control, "init", "--quiet")
+		want := strings.TrimSpace(gitSnapshot(t, control, "symbolic-ref", "--short", "HEAD"))
+
+		repo := t.TempDir()
+		if _, err := PrepareReviewRepositoryRoot(context.Background(), repo); err != nil {
+			t.Fatalf("prepare local Git repository: %v", err)
+		}
+		branch := strings.TrimSpace(gitSnapshot(t, repo, "symbolic-ref", "--short", "HEAD"))
+		if branch != want {
+			t.Fatalf("bootstrapped branch = %q, want the Git default %q", branch, want)
 		}
 	})
 }
