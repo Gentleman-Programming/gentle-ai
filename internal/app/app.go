@@ -396,15 +396,17 @@ func gentleAIUpgradeVersionFromTUI(finalModel tea.Model) (string, bool) {
 
 func runSkillRegistry(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: gentle-ai skill-registry <refresh|list> [flags]")
+		return fmt.Errorf("usage: gentle-ai skill-registry <refresh|list|load> [flags]")
 	}
 	switch args[0] {
 	case "refresh":
 		return runSkillRegistryRefresh(args[1:], stdout)
 	case "list":
 		return runSkillRegistryList(args[1:], stdout)
+	case "load":
+		return runSkillRegistryLoad(args[1:], stdout)
 	default:
-		return fmt.Errorf("unknown skill-registry command %q (want refresh or list)", args[0])
+		return fmt.Errorf("unknown skill-registry command %q (want refresh, list, or load)", args[0])
 	}
 }
 
@@ -485,6 +487,48 @@ func runSkillRegistryRefresh(args []string, stdout io.Writer) error {
 			_, _ = fmt.Fprintf(stdout, "Skill registry up to date (%s): %s\n", result.Reason, result.Registry)
 		}
 	}
+	return nil
+}
+
+func runSkillRegistryLoad(args []string, stdout io.Writer) error {
+	cwd := ""
+	loadPath := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--cwd":
+			if i+1 >= len(args) {
+				return fmt.Errorf("--cwd requires a value")
+			}
+			cwd = args[i+1]
+			i++
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				return fmt.Errorf("unknown skill-registry load argument %q", args[i])
+			}
+			if loadPath != "" {
+				return fmt.Errorf("skill-registry load takes a single curated registry path")
+			}
+			loadPath = args[i]
+		}
+	}
+	if loadPath == "" {
+		return fmt.Errorf("usage: gentle-ai skill-registry load <path> [--cwd dir]")
+	}
+	cwd, home, err := resolveSkillRegistryDirs(cwd)
+	if err != nil {
+		return err
+	}
+	if reason := skillregistry.RefreshSkip(cwd, home); reason != skillregistry.SkipNone {
+		return fmt.Errorf("skill-registry load skipped (%s): %s is not a project root; run it from a project directory (one containing .git or .atl)", reason, cwd)
+	}
+	if err := skillregistry.EnsureATLIgnored(cwd); err != nil {
+		return err
+	}
+	result, err := skillregistry.Load(cwd, home, loadPath)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "Skill registry loaded (%s): %s\n", result.Reason, result.Registry)
 	return nil
 }
 

@@ -50,6 +50,10 @@ gentle-ai skill-registry refresh
    └─ Compare rendered index bytes, then repair the cache hint
 ```
 
+## Curated Load
+
+`gentle-ai skill-registry load <path>` installs a user-curated registry verbatim into `.atl/skill-registry.md` and marks it loaded. A normal `refresh` then **preserves** the curated registry instead of regenerating it; `refresh --force` deliberately returns to generated mode and clears the loaded marker. The curated document must carry the skill-registry structure (a `# Skill Registry` header and a `| Skill |` table); invalid input is refused before any write. Like refresh, load refuses to initialize in the filesystem root, `$HOME`, or a markerless directory.
+
 ## Registry Contract
 
 The registry is an **index**, not a generated summary. Direct readers and `list` see disk skills only; Pi delegators select from the current effective session view instead. A selected subagent still reads the exact skill file.
