@@ -479,7 +479,7 @@ func TestBoundEscalatedCommittedStatusPreservesFrozenUntrackedExclusion(t *testi
 		t.Setenv(boundSelectionEnv, "gentle-ai.review-bound-selection/v1")
 		status, raw := runStatus(t, validatorStatusArgs)
 		digest, eligible := intendedUntrackedSelection(t, status)
-		schema := compileWholeNativeStatusSchema(t, "status-v9.schema.json")
+		schema := compileWholeNativeStatusSchema(t, "status-v10.schema.json")
 		manual, manualRaw := runStatus(t, continuation)
 		intendedUntrackedSelection(t, manual)
 		if input := manual.NextTransition.Collect.Inputs[0]; input.Submission != nil {

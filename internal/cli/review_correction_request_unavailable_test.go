@@ -80,7 +80,7 @@ func TestStatusReportsUnbuildableCorrectionRequestTruthfully(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("v9 whole envelope", func(t *testing.T) {
-		schema := compileWholeNativeStatusSchema(t, "status-v9.schema.json")
+		schema := compileWholeNativeStatusSchema(t, "status-v10.schema.json")
 		validatePublishedReviewSchema(t, schema, payload)
 		for _, reason := range []string{"correction_request_unavailable", reviewCorrectionContextBudgetCode} {
 			for _, mutation := range []string{"absent", "wrong reason", "non-stop", "extra", "wrong operation", "missing detail", "blank detail", "multiline", "authorization"} {

@@ -76,7 +76,7 @@ func TestV1StatusPublishedSchemaCompatibility(t *testing.T) {
 	if err := RunReview([]string{"status", "--cwd", repo, "--contract", ReviewIntegrationContractV2, "--next-transition"}, &modern); err != nil {
 		t.Fatal(err)
 	}
-	validatePublishedReviewSchema(t, compileWholeNativeStatusSchema(t, "status-v9.schema.json"), modern.Bytes())
+	validatePublishedReviewSchema(t, compileWholeNativeStatusSchema(t, "status-v10.schema.json"), modern.Bytes())
 	var doc map[string]any
 	if err := json.Unmarshal(modern.Bytes(), &doc); err != nil {
 		t.Fatal(err)

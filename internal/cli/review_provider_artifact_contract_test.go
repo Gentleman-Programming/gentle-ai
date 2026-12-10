@@ -313,6 +313,33 @@ func TestReviewProviderArtifactStatusV7ContractsArePinned(t *testing.T) {
 	}
 }
 
+// TestReviewProviderArtifactStatusV10ContractsArePinned pins the status schema
+// issue #5698 first published: status/v10 keeps every status/v9 rule and
+// re-declares only the unachievable_lens_slot stop, whose withdraw command is
+// now anchored to the executable the caller runs -- the same identity every
+// other stop's continuation carries -- instead of the canonical `gentle-ai`
+// tool name alone. It is a strict superset of status/v9: the chained branch is
+// unrestricted, so a slotless unachievable stop and the producer's bare-tool
+// fallback keep validating, and the new branch excludes the bare form so the
+// two branches never both match. status/v7, /v8 and /v9 are unchanged, so their
+// digests stay exactly as pinned above. Deliberate, not drift.
+func TestReviewProviderArtifactStatusV10ContractsArePinned(t *testing.T) {
+	root := filepath.Join("..", "..", "contracts", "review-integration", "v2")
+	want := map[string]string{
+		"schemas/status-v10.schema.json": "7170aa4c28519e28951abd8f33f1781e55c909bad166960cca4df93062e98061",
+	}
+	for name, expected := range want {
+		payload, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(payload)
+		if actual := hex.EncodeToString(digest[:]); actual != expected {
+			t.Fatalf("%s digest = %s, want %s", name, actual, expected)
+		}
+	}
+}
+
 // TestManagedAssetsContinuationSchemaRuleIsExercised is the RED-first proof
 // for the corroborated review finding on #3299/#4170: failure.schema.json's
 // if/then rule tying `continuation` to `code: managed_assets_outdated` (and
@@ -376,14 +403,14 @@ func TestManagedAssetsContinuationSchemaRuleIsExercised(t *testing.T) {
 		}
 	}
 
-	// --- status-v9.schema.json, exercised against the real STATUS stop transition ---
+	// --- status-v10.schema.json, exercised against the real STATUS stop transition ---
 	var stopOutput bytes.Buffer
 	if err := RunReview([]string{
 		"status", "--cwd", repo, "--contract", ReviewIntegrationContractV2, "--agent", "opencode", "--next-transition",
 	}, &stopOutput); err != nil {
 		t.Fatalf("stale managed assets STATUS: %v\n%s", err, stopOutput.String())
 	}
-	statusV9Schema := compileWholeNativeStatusSchema(t, "status-v9.schema.json")
+	statusV10Schema := compileWholeNativeStatusSchema(t, "status-v10.schema.json")
 
 	statusDoc := decodeJSONObjectCopy(t, stopOutput.Bytes())
 	nextTransition, ok := statusDoc["next_transition"].(map[string]any)
@@ -392,7 +419,7 @@ func TestManagedAssetsContinuationSchemaRuleIsExercised(t *testing.T) {
 	}
 
 	// (a) the real envelope validates.
-	validatePublishedReviewSchema(t, statusV9Schema, stopOutput.Bytes())
+	validatePublishedReviewSchema(t, statusV10Schema, stopOutput.Bytes())
 
 	// (b) the same stop with continuation removed must fail: nothing else in
 	// the oneOf admits a managed_assets_outdated stop without it.
@@ -400,8 +427,8 @@ func TestManagedAssetsContinuationSchemaRuleIsExercised(t *testing.T) {
 	withoutTransition := decodeJSONObjectCopy(t, stopOutput.Bytes())["next_transition"].(map[string]any)
 	delete(withoutTransition, "continuation")
 	withoutStopContinuation["next_transition"] = withoutTransition
-	if err := statusV9Schema.Validate(withoutStopContinuation); err == nil {
-		t.Fatal("status-v9.schema.json accepted a managed_assets_outdated stop with no continuation")
+	if err := statusV10Schema.Validate(withoutStopContinuation); err == nil {
+		t.Fatal("status-v10.schema.json accepted a managed_assets_outdated stop with no continuation")
 	}
 
 	// (c) the same continuation attached to an unrelated reason code (still a
@@ -412,8 +439,8 @@ func TestManagedAssetsContinuationSchemaRuleIsExercised(t *testing.T) {
 	unrelatedTransition := decodeJSONObjectCopy(t, stopOutput.Bytes())["next_transition"].(map[string]any)
 	unrelatedTransition["reason_code"] = "rdd_disabled"
 	unrelatedReason["next_transition"] = unrelatedTransition
-	if err := statusV9Schema.Validate(unrelatedReason); err == nil {
-		t.Fatal("status-v9.schema.json accepted a continuation attached to an unrelated stop reason code")
+	if err := statusV10Schema.Validate(unrelatedReason); err == nil {
+		t.Fatal("status-v10.schema.json accepted a continuation attached to an unrelated stop reason code")
 	}
 	for _, command := range []string{
 		"'/tmp/gentle\nai' sync --agent opencode",
@@ -423,8 +450,8 @@ func TestManagedAssetsContinuationSchemaRuleIsExercised(t *testing.T) {
 		multilineTransition := multilineCommand["next_transition"].(map[string]any)
 		multilineContinuation := multilineTransition["continuation"].(map[string]any)
 		multilineContinuation["command"] = command
-		if err := statusV9Schema.Validate(multilineCommand); err == nil {
-			t.Fatalf("status-v9.schema.json accepted multiline continuation command %q", command)
+		if err := statusV10Schema.Validate(multilineCommand); err == nil {
+			t.Fatalf("status-v10.schema.json accepted multiline continuation command %q", command)
 		}
 	}
 }
@@ -548,6 +575,7 @@ func TestReviewProviderArtifactSchemasAreStrictAndBound(t *testing.T) {
 		{name: "status-v7.schema.json", id: ReviewIntegrationStatusSchemaIDV7},
 		{name: "status-v8.schema.json", id: ReviewIntegrationStatusSchemaIDV8},
 		{name: "status-v9.schema.json", id: ReviewIntegrationStatusSchemaIDV9},
+		{name: "status-v10.schema.json", id: ReviewIntegrationStatusSchemaIDV10},
 		{name: "capabilities.schema.json", id: ReviewIntegrationCapabilitiesSchemaIDV2},
 		{name: "capabilities-v2.1.schema.json", id: ReviewIntegrationCapabilitiesSchemaIDV21},
 		{name: "capabilities-v2.2.schema.json", id: ReviewIntegrationCapabilitiesSchemaIDV22},

@@ -57,13 +57,13 @@ func assertOptInOnlyAddsNonBlockingFindings(t *testing.T, plain, opted []byte) *
 
 func assertStatusSchemaKeepsNonBlockingFindingsSeparate(t *testing.T, opted []byte) {
 	t.Helper()
-	schema := compileWholeNativeStatusSchema(t, "status-v9.schema.json")
+	schema := compileWholeNativeStatusSchema(t, "status-v10.schema.json")
 	validatePublishedReviewSchema(t, schema, opted)
 	for _, key := range []string{"advisory_findings", "reviewer_results"} {
 		document := decodeJSONObjectCopy(t, opted)
 		document[key] = document["non_blocking_findings"]
 		if err := schema.Validate(document); err == nil {
-			t.Fatalf("status-v9 schema accepted %s outside approved", key)
+			t.Fatalf("status-v10 schema accepted %s outside approved", key)
 		}
 	}
 	document := decodeJSONObjectCopy(t, opted)
@@ -71,7 +71,7 @@ func assertStatusSchemaKeepsNonBlockingFindingsSeparate(t *testing.T, opted []by
 	if len(findings) > 0 {
 		delete(findings[0].(map[string]any), "claim")
 		if err := schema.Validate(document); err == nil {
-			t.Fatal("status-v9 schema accepted a non-blocking finding without its claim")
+			t.Fatal("status-v10 schema accepted a non-blocking finding without its claim")
 		}
 	}
 }
@@ -188,12 +188,12 @@ func TestApprovedStatusIgnoresNonBlockingFindingsOptIn(t *testing.T) {
 	if got := assertOptInOnlyAddsNonBlockingFindings(t, plain, opted); got != nil || !bytes.Equal(plain, opted) {
 		t.Fatalf("approved STATUS changed with opt-in:\nplain %s\nopted %s", plain, opted)
 	}
-	schema := compileWholeNativeStatusSchema(t, "status-v9.schema.json")
+	schema := compileWholeNativeStatusSchema(t, "status-v10.schema.json")
 	validatePublishedReviewSchema(t, schema, plain)
 	document := decodeJSONObjectCopy(t, plain)
 	document["non_blocking_findings"] = map[string]any{"statement": reviewtransaction.NonBlockingStatement, "findings": []any{}}
 	if err := schema.Validate(document); err == nil {
-		t.Fatal("status-v9 schema accepted non_blocking_findings on an approved authority")
+		t.Fatal("status-v10 schema accepted non_blocking_findings on an approved authority")
 	}
 }
 
