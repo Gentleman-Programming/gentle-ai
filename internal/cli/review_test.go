@@ -182,6 +182,12 @@ func initReviewCLIRepo(t *testing.T) string {
 	return repo
 }
 
+// reviewCLIUnchangedFixtureLines is the frozen tail the artifact-review fixture
+// carries. Line 1 is the file's changed line; these lines are never touched by
+// a candidate, so a reviewer citation of line 2 or 3 names a line the frozen
+// candidate really holds and the candidate's own diff never changed.
+const reviewCLIUnchangedFixtureLines = "unchanged one\nunchanged two\n"
+
 func runReviewCLIGit(t *testing.T, repo string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", append([]string{"-C", repo}, args...)...)
