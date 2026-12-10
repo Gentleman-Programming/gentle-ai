@@ -27,6 +27,11 @@ ExecStart=/usr/local/bin/victoria-metrics \
 	-promscrape.maxScrapeSize=64MiB \
 	-selfScrapeInterval=0
 Restart=on-failure
+# When journald restarts (e.g. during a dnf update of glibc) the stdout/
+# stderr pipe breaks and the next write kills the process with SIGPIPE,
+# which systemd counts as a clean exit; Restart=on-failure alone would
+# leave the unit down.
+RestartForceExitStatus=SIGPIPE
 RestartSec=5s
 TimeoutStopSec=15s
 
