@@ -562,6 +562,113 @@ func TestChangedLinesAndInspectorDegradeConsistentlyWhenRenamePairingFails(t *te
 	}
 }
 
+// moveDominatedSnapshot builds a staged candidate that mostly relocates
+// notes of 100 lines each and authors exactly one new line inside one of the
+// moved files. It is the fixture for issue #6331's assess/START sizing.
+func moveDominatedSnapshot(t *testing.T, movedFiles int) (string, Snapshot) {
+	t.Helper()
+	requireSnapshotGit(t)
+	repo := initSnapshotRepo(t)
+	var content strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&content, "line %d\n", i)
+	}
+	for i := 0; i < movedFiles; i++ {
+		writeSnapshotFile(t, repo, fmt.Sprintf("notes/move-%02d.md", i), content.String())
+	}
+	gitSnapshot(t, repo, "add", "--", "notes")
+	gitSnapshot(t, repo, "commit", "-m", "add moving notes")
+	if err := os.MkdirAll(filepath.Join(repo, "moved"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < movedFiles; i++ {
+		gitSnapshot(t, repo, "mv", fmt.Sprintf("notes/move-%02d.md", i), fmt.Sprintf("moved/move-%02d.md", i))
+	}
+	writeSnapshotFile(t, repo, "moved/move-00.md", content.String()+"one authored line\n")
+	gitSnapshot(t, repo, "add", "-A", "--")
+	snapshot, err := (SnapshotBuilder{Repo: repo}).Build(context.Background(), Target{Kind: TargetCurrentChanges, Projection: ProjectionStaged, IntendedUntracked: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, snapshot
+}
+
+// TestAssessSnapshotRiskIsRenameAwareForAMoveDominatedCandidate is issue
+// #6331. AssessSnapshotRisk is the sizing assess and START share, but it
+// charged DiffStats' --no-renames numstat directly: every relocated file was
+// billed as a full delete plus a full insert, so a candidate that authored
+// one line inside 24 moved files was billed 4801 lines (24x) and refused
+// against the review budget. It must size the frozen boundary the same
+// rename-aware way ChangedLines already does.
+func TestAssessSnapshotRiskIsRenameAwareForAMoveDominatedCandidate(t *testing.T) {
+	repo, snapshot := moveDominatedSnapshot(t, 24)
+	builder := SnapshotBuilder{Repo: repo}
+
+	assessment, err := builder.AssessSnapshotRisk(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("AssessSnapshotRisk() error = %v", err)
+	}
+	if assessment.ChangedLines != 1 {
+		t.Fatalf("AssessSnapshotRisk() changed lines = %d, want 1: only the one authored line may be charged, not 24 moved files of 100 lines as delete-plus-insert (4801)", assessment.ChangedLines)
+	}
+	lines, err := builder.ChangedLines(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("ChangedLines() error = %v", err)
+	}
+	if lines != assessment.ChangedLines {
+		t.Fatalf("ChangedLines() = %d but AssessSnapshotRisk() changed lines = %d for the same frozen boundary", lines, assessment.ChangedLines)
+	}
+}
+
+// TestAssessSnapshotRiskKeepsRenameSizingAdvisory is the same fallback rule
+// ChangedLines states, asserted on the assess/START path this change moved
+// onto that sizing: a failed rename-aware diff may not hard-fail the
+// assessment, it falls back to the conservative no-rename total.
+func TestAssessSnapshotRiskKeepsRenameSizingAdvisory(t *testing.T) {
+	repo, snapshot := pureMoveSnapshotForAgreement(t)
+
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if slices.Contains(args, "-M") {
+			return exec.CommandContext(ctx, "git", "not-a-real-git-subcommand-for-testing")
+		}
+		return original(ctx, name, args...)
+	}
+
+	assessment, err := (SnapshotBuilder{Repo: repo}).AssessSnapshotRisk(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("AssessSnapshotRisk() error = %v, want the conservative no-rename total instead of a hard failure", err)
+	}
+	if assessment.ChangedLines != 200 {
+		t.Fatalf("AssessSnapshotRisk() changed lines = %d, want 200 (100 deletions + 100 insertions) when rename sizing degrades", assessment.ChangedLines)
+	}
+}
+
+// TestAssessSnapshotRiskStillChargesAuthoredNonRenameChanges preserves the
+// sizing every candidate without a rename already got on this path.
+func TestAssessSnapshotRiskStillChargesAuthoredNonRenameChanges(t *testing.T) {
+	requireSnapshotGit(t)
+	repo := initSnapshotRepo(t)
+	writeSnapshotFile(t, repo, "notes/edited.md", "line 0\nline 1\nline 2\n")
+	gitSnapshot(t, repo, "add", "--", "notes/edited.md")
+	gitSnapshot(t, repo, "commit", "-m", "add notes")
+	writeSnapshotFile(t, repo, "notes/edited.md", "line 1\nline 2\nline 3\nline 4\n")
+	gitSnapshot(t, repo, "add", "-A", "--")
+
+	snapshot, err := (SnapshotBuilder{Repo: repo}).Build(context.Background(), Target{Kind: TargetCurrentChanges, Projection: ProjectionStaged, IntendedUntracked: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assessment, err := (SnapshotBuilder{Repo: repo}).AssessSnapshotRisk(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("AssessSnapshotRisk() error = %v", err)
+	}
+	if assessment.ChangedLines != 3 {
+		t.Fatalf("AssessSnapshotRisk() changed lines = %d, want 3 (one deleted line plus two added lines)", assessment.ChangedLines)
+	}
+}
+
 func TestConfigurationReviewPathRecognizesDotEnvVariants(t *testing.T) {
 	tests := []struct {
 		path string
