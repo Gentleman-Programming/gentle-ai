@@ -247,6 +247,16 @@ func userSourceFile(ctx context.Context, path string, size int64, pin string) (s
 	return stamp, nil
 }
 
+// QualifyCapabilityDrop applies the executable custody check the delegated
+// unit's helper gets, so a caller that runs the helper itself cannot bypass it.
+// The refusal carries the manager route's message unchanged.
+func QualifyCapabilityDrop(ctx context.Context, path string) error {
+	if _, err := userSupervisorSHA(ctx, path); err != nil {
+		return fmt.Errorf("qualify capability-clearing helper %s: %w", path, err)
+	}
+	return nil
+}
+
 // Distribution provenance belongs to the separately trusted source build, not
 // this mutable checksum. It witnesses cooperative preimages, not loaded bytes.
 func userSupervisorSHA(ctx context.Context, source string) (string, error) {
