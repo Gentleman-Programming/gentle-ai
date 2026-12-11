@@ -1962,19 +1962,27 @@ func TestUntrackedProofBatchedListingMatchesPerPathReference(t *testing.T) {
 	}
 }
 
-// gitSubcommandFromArgs returns the git subcommand from a review git argv,
+// gitArgsAfterGlobalOptions returns a review git argv from the subcommand on,
 // skipping leading global options (--no-replace-objects, -C <repo>, and any
-// -c <key=value> config pins) so invocation counting is independent of the
-// neutralizeRepoConfigPins overrides (#6053).
-func gitSubcommandFromArgs(args []string) string {
+// -c <key=value> config pins) so tests that match or count git invocations are
+// independent of the neutralizeRepoConfigPins overrides (#6053).
+func gitArgsAfterGlobalOptions(args []string) []string {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-C", "-c":
 			i++
 		case "--no-replace-objects":
 		default:
-			return args[i]
+			return args[i:]
 		}
+	}
+	return nil
+}
+
+// gitSubcommandFromArgs returns the git subcommand from a review git argv.
+func gitSubcommandFromArgs(args []string) string {
+	if rest := gitArgsAfterGlobalOptions(args); len(rest) > 0 {
+		return rest[0]
 	}
 	return ""
 }
