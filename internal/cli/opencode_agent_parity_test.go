@@ -118,7 +118,7 @@ func TestOpenCodeInstallParityAgentsAreIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	changed, err := installOpenCodeODDParityAgents(settingsPath)
+	changed, err := installOpenCodeODDParityAgents(settingsPath, home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestOpenCodeFamilyWorkerUpgradeAndUninstallPreserveOwnership(t *testing.T) 
 				}
 			}
 			if tc.upgrade {
-				if changed, err := installOpenCodeFamilyParityAgents(path, tc.agent); err != nil || !changed {
+				if changed, err := installOpenCodeFamilyParityAgents(path, home, tc.agent); err != nil || !changed {
 					t.Fatalf("parity upgrade: changed=%v, err=%v", changed, err)
 				}
 				upgraded := readAgents(true)
