@@ -39,23 +39,26 @@ var reviewValidatorRecipeFlags = []string{
 	"--request-hash", "--repository-context", "--operation", "--path-index", "--side",
 }
 
-func TestTargetedValidatorPromptCarriesTheInspectionRecipe(t *testing.T) {
+func TestTargetedValidatorPromptWithholdsTheRecipeWithoutARuntime(t *testing.T) {
 	reviewEnabledHome(t)
 	repo, state, revision := driveReviewToOpenTargetedValidation(t)
+	// This lineage froze no runtime, and a runtime that never identified
+	// itself has no proven tools -- the same stance the refuter briefing takes
+	// with "probe unavailable on an unspecified runtime". Issue #6404: the
+	// briefing must say that no command exists instead of offering one the
+	// validator may never be able to run.
+	if state.RuntimeAgent != "" {
+		t.Fatalf("fixture froze runtime %q; this test pins the unspecified-runtime contract", state.RuntimeAgent)
+	}
 	prompt := string(targetedValidatorProviderPrompt(t, repo, state, revision))
 
-	for _, want := range []string{
-		"gentle-ai review inspect-candidate",
-		reviewTargetedValidationPurpose,
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("targeted validator prompt does not name %q; the validator cannot inspect what it is never told to run\nprompt:\n%s", want, prompt)
+	for _, unwanted := range []string{"gentle-ai review inspect-candidate", "--lineage <validation_request.lineage_id>", "--path-index <n>"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("runtime-less targeted validator prompt still offers the inspection command %q\nprompt:\n%s", unwanted, prompt)
 		}
 	}
-	for _, flag := range reviewValidatorRecipeFlags {
-		if !strings.Contains(prompt, flag) {
-			t.Errorf("targeted validator prompt does not name inspection flag %q", flag)
-		}
+	if !strings.Contains(prompt, "holds no tools") {
+		t.Errorf("runtime-less targeted validator prompt does not say why no command is offered\nprompt:\n%s", prompt)
 	}
 }
 
