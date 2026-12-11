@@ -307,6 +307,9 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 	}()
 	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+filepath.Join(receiptDir, "kernel.json"))
 	env = append(env, userProgressEnvironment(ctx)...)
+	// The desktop-host marker rides inside the `env -i` allowlist, or the
+	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
+	env = append(env, userInteractiveHostEnvironment()...)
 	// The unit sees only this list: forward the registry, reconfigure and
 	// Main fallback intents explicitly or the worker silently loses them.
 	env = append(env, userServiceIntentEnvironment(os.Getenv("HOME"))...)
