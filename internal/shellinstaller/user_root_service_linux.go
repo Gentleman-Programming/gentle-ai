@@ -92,6 +92,9 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 	}()
 	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+filepath.Join(receiptDir, "kernel.json"))
 	env = append(env, userProgressEnvironment(ctx)...)
+	// The desktop-host marker rides inside the `env -i` allowlist, or the
+	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
+	env = append(env, userInteractiveHostEnvironment()...)
 	// The unit's PATH is the fixed system one: the launcher step needs the
 	// caller terminal's decision, never its PATH.
 	env = append(env, userLauncherIntentEnvironment(os.Getenv("HOME"))...)
