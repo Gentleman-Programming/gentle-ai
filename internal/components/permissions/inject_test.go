@@ -1301,7 +1301,7 @@ func TestInjectClaudeCodeDefaultDenyRulesApplied(t *testing.T) {
 	}
 
 	// Sensitive-path rules must be present after overlay application.
-	for _, rule := range []string{"Read(~/.ssh/**)", "Read(**/*.pem)", "Read(**/*.key)"} {
+	for _, rule := range []string{"Read(~/.ssh/**)", "Read(**/*.pem)", "Read(**/*.key)", "Read(~/.engram/vault/**)", "Edit(~/.engram/vault/**)"} {
 		if !denySet[rule] {
 			t.Errorf("default deny rule %q was not present; got: %v", rule, denyList)
 		}
@@ -1366,6 +1366,13 @@ func TestInjectOpenCodePreservesExistingDenyRules(t *testing.T) {
 	// New sensitive-path rules must also be present
 	if readNode["**/.ssh/**"] != "deny" {
 		t.Errorf("default read deny rule '**/.ssh/**' was not added; got: %v", readNode)
+	}
+	// The Engram credential vault is denied to read and to edit.
+	editNode, _ := permNode["edit"].(map[string]any)
+	for _, pattern := range []string{".engram/vault/**", "**/.engram/vault/**"} {
+		if readNode[pattern] != "deny" || editNode[pattern] != "deny" {
+			t.Errorf("vault deny rule %q missing; read: %v, edit: %v", pattern, readNode[pattern], editNode[pattern])
+		}
 	}
 }
 
