@@ -316,6 +316,36 @@ func (builder SnapshotBuilder) ClassifySnapshotRisk(ctx context.Context, snapsho
 	return assessment.Level, assessment.ChangedLines, err
 }
 
+// classifyRecordedSnapshotRisk re-derives the tier of a persisted start
+// snapshot and reports whether its recorded original changed lines are
+// repository tree evidence for it. Every equality site that checks persisted
+// risk inputs (chain load, bundle import, initial appends) calls this one
+// helper. New records carry the rename-aware total (#6331).
+//
+// LEGACY: records persisted before #6331 froze AssessSnapshotRisk's raw
+// CountChangedLines total, which charges a rename as a full delete plus a full
+// insert. That total is still accepted so existing lineages and bundles keep
+// loading. The tier never depended on changed lines, so it is returned for
+// the caller's exact comparison unchanged.
+func (builder SnapshotBuilder) classifyRecordedSnapshotRisk(ctx context.Context, snapshot Snapshot, recordedLines int) (RiskLevel, bool, error) {
+	assessment, err := builder.AssessSnapshotRisk(ctx, snapshot)
+	if err != nil {
+		return "", false, err
+	}
+	if assessment.ChangedLines == recordedLines {
+		return assessment.Level, true, nil
+	}
+	stats, err := builder.DiffStats(ctx, snapshot)
+	if err != nil {
+		return "", false, err
+	}
+	legacyRawTotal, err := CountChangedLines(stats)
+	if err != nil {
+		return "", false, err
+	}
+	return assessment.Level, legacyRawTotal == recordedLines, nil
+}
+
 // AssessSnapshotRisk derives the tier, authored size, and canonical reasons
 // from one immutable Git tree boundary.
 func (builder SnapshotBuilder) AssessSnapshotRisk(ctx context.Context, snapshot Snapshot) (RiskAssessment, error) {
@@ -1150,6 +1180,16 @@ func (builder SnapshotBuilder) changedLinesFromStats(ctx context.Context, snapsh
 // size an already-frozen pair; snapshot paths, the manifest, and candidate
 // identity are untouched.
 func (builder SnapshotBuilder) renameAwareSavings(ctx context.Context, snapshot Snapshot, stats []DiffStat) (int, error) {
+	// A rename can only save lines when the stats hold at least one pure
+	// deletion and one pure addition; without that pair skip the git call.
+	deleted, added := false, false
+	for _, stat := range stats {
+		deleted = deleted || stat.Additions == 0 && stat.Deletions > 0
+		added = added || stat.Deletions == 0 && stat.Additions > 0
+	}
+	if !deleted || !added {
+		return 0, nil
+	}
 	repo, err := builder.repositoryRoot(ctx)
 	if err != nil {
 		return 0, err

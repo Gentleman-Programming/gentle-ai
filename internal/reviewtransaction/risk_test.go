@@ -669,6 +669,127 @@ func TestAssessSnapshotRiskStillChargesAuthoredNonRenameChanges(t *testing.T) {
 	}
 }
 
+// persistedRenameGenesis freezes a review/start transaction for a pure file
+// move whose recorded original changed lines are originalLines, and returns
+// the repository, its snapshot, and the tier the classifier derives for it.
+func persistedRenameGenesis(t *testing.T, lineage string, originalLines int) (string, Snapshot, RiskLevel, *Transaction) {
+	t.Helper()
+	repo, snapshot := pureMoveSnapshotForAgreement(t)
+	risk, renameAware, err := (SnapshotBuilder{Repo: repo}).ClassifySnapshotRisk(context.Background(), snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renameAware != 0 {
+		t.Fatalf("precondition: rename-aware total = %d, want 0 for a pure move", renameAware)
+	}
+	tx, err := NewTransaction(Start{
+		LineageID: lineage, Mode: ModeOrdinaryBounded, Generation: 1, Snapshot: snapshot,
+		PolicyHash: hash("d"), RiskLevel: risk, SelectedLenses: []string{LensReliability}, OriginalChangedLines: &originalLines,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.StartReview(); err != nil {
+		t.Fatal(err)
+	}
+	return repo, snapshot, risk, tx
+}
+
+// TestStoreKeepsLoadingGenesisSizedByTheLegacyRawTotal is the persisted-data
+// side of #6331. Before #6331 a review/start froze the raw CountChangedLines
+// total (200 for a 100-line pure move); the rename-aware total for the same
+// tree boundary is 0. A chain persisted by that code must keep loading, the
+// rename-aware total must load too, and any other count is still forged.
+func TestStoreKeepsLoadingGenesisSizedByTheLegacyRawTotal(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		lines    int
+		wantLoad bool
+	}{
+		{name: "legacy raw total", lines: 200, wantLoad: true},
+		{name: "rename-aware total", lines: 0, wantLoad: true},
+		{name: "forged total", lines: 100, wantLoad: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, _, _, tx := persistedRenameGenesis(t, "legacy-rename-genesis", tt.lines)
+			store, err := AuthoritativeStore(context.Background(), repo, tx.LineageID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeStoreEvent(t, store, Record{Operation: "review/start", Transaction: *tx})
+			_, err = store.LoadChain()
+			if tt.wantLoad && err != nil {
+				t.Fatalf("LoadChain() error = %v, want the persisted genesis (original changed lines %d) to load", err, tt.lines)
+			}
+			if !tt.wantLoad && (err == nil || !strings.Contains(err.Error(), "original risk inputs do not match repository tree evidence")) {
+				t.Fatalf("LoadChain() error = %v, want original risk inputs mismatch", err)
+			}
+		})
+	}
+}
+
+// TestCompactStartEvidenceAcceptsTheLegacyRawTotal pins the compact-store
+// equality site to the same two accepted derivations.
+func TestCompactStartEvidenceAcceptsTheLegacyRawTotal(t *testing.T) {
+	repo, snapshot, risk, _ := persistedRenameGenesis(t, "compact-rename-genesis", 0)
+	for _, tt := range []struct {
+		name    string
+		lines   int
+		wantErr bool
+	}{
+		{name: "legacy raw total", lines: 200},
+		{name: "rename-aware total", lines: 0},
+		{name: "forged total", lines: 100, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := CompactState{InitialSnapshot: snapshot, RiskLevel: risk, OriginalChangedLines: tt.lines}
+			err := validateCompactRepositoryEvidence(context.Background(), repo, nil, state, "review/start")
+			if tt.wantErr != (err != nil) {
+				t.Fatalf("validateCompactRepositoryEvidence(original changed lines %d) error = %v, want error %v", tt.lines, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestAssessSnapshotRiskSkipsRenamePairingWithoutADeletedAndAddedPair proves
+// the rename-pairing git invocation only runs when a rename is possible: a
+// candidate without one pure deletion and one pure addition never pays for it.
+func TestAssessSnapshotRiskSkipsRenamePairingWithoutADeletedAndAddedPair(t *testing.T) {
+	requireSnapshotGit(t)
+	repo := initSnapshotRepo(t)
+	writeSnapshotFile(t, repo, "notes/edited.md", "line 0\nline 1\n")
+	gitSnapshot(t, repo, "add", "--", "notes/edited.md")
+	gitSnapshot(t, repo, "commit", "-m", "add notes")
+	writeSnapshotFile(t, repo, "notes/edited.md", "line 1\nline 2\n")
+	writeSnapshotFile(t, repo, "notes/added.md", "new\n")
+	gitSnapshot(t, repo, "add", "-A", "--")
+	snapshot, err := (SnapshotBuilder{Repo: repo}).Build(context.Background(), Target{Kind: TargetCurrentChanges, Projection: ProjectionStaged, IntendedUntracked: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	pairings := 0
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if slices.Contains(args, "-M") {
+			pairings++
+		}
+		return original(ctx, name, args...)
+	}
+
+	assessment, err := (SnapshotBuilder{Repo: repo}).AssessSnapshotRisk(context.Background(), snapshot)
+	if err != nil {
+		t.Fatalf("AssessSnapshotRisk() error = %v", err)
+	}
+	if assessment.ChangedLines != 3 {
+		t.Fatalf("AssessSnapshotRisk() changed lines = %d, want 3", assessment.ChangedLines)
+	}
+	if pairings != 0 {
+		t.Fatalf("rename-pairing git invocations = %d, want 0 without a deleted+added pair", pairings)
+	}
+}
+
 func TestConfigurationReviewPathRecognizesDotEnvVariants(t *testing.T) {
 	tests := []struct {
 		path string
