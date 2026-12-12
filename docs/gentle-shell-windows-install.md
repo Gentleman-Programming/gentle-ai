@@ -37,7 +37,7 @@ already contains this unreleased installer.
 
 ## Session limits
 
-Each launch runs in a Job Object with an exact budget. The default is 4 CPUs, 8 GiB committed memory and 512 processes. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or fail for lack of memory:
+Each launch runs in a Job Object with an exact budget. The default is 4 CPUs, 8 GiB committed memory and 512 processes. When Windows reports that the job hit its memory or process limit, the launcher prints the limit, its value and the flag that raises it after the session ends. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or fail for lack of memory:
 
 ```powershell
 gentle-ai shell limits                                   # show the current budget
