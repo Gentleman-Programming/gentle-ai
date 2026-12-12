@@ -4,8 +4,11 @@ package shellinstaller
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/update"
 )
 
 func TestUserHomebrewHintNamesPrivateRemediationForHomebrewAncestors(t *testing.T) {
@@ -14,10 +17,15 @@ func TestUserHomebrewHintNamesPrivateRemediationForHomebrewAncestors(t *testing.
 		if hint == "" {
 			t.Fatalf("userHomebrewHint(%q) is empty, want a remediation", path)
 		}
-		for _, want := range []string{"Homebrew", "go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.0.0", "user-owned 0755 directory", "do not change Homebrew permissions"} {
+		for _, want := range []string{"Homebrew", update.GentleAISourceInstallCommand(""), "user-owned 0755 directory", "do not change Homebrew permissions"} {
 			if !strings.Contains(hint, want) {
 				t.Fatalf("userHomebrewHint(%q) = %q, want it to contain %q", path, hint, want)
 			}
+		}
+		// The hint outlives the release that emitted it, so it must never pin one:
+		// a pinned tag sends the reader back to an older version (issue #6442).
+		if pinned := regexp.MustCompile(`@v\d+\.\d+\.\d+`).FindString(hint); pinned != "" {
+			t.Fatalf("userHomebrewHint(%q) pins %q: %q", path, pinned, hint)
 		}
 		for _, refused := range []string{"chmod", "chgrp", "chown"} {
 			if strings.Contains(hint, refused) {
