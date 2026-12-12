@@ -141,6 +141,48 @@ func TestReviewProviderRefuterPromptIsRuntimeConditional(t *testing.T) {
 	}
 }
 
+// TestReviewProviderTargetedValidatorInspectionIsRuntimeConditional pins
+// gentle-ai#6404: the targeted-validator briefing names the immutable
+// inspection command only on a runtime that holds tools. A tool-free runtime
+// receives no command at all, instead of an offer it can never run, while
+// every tool-capable runtime keeps the existing recipe unchanged.
+func TestReviewProviderTargetedValidatorInspectionIsRuntimeConditional(t *testing.T) {
+	validator, err := reviewProviderRoleContractFor(reviewProviderRoleTargetedValidator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, runtime := range []model.AgentID{model.AgentCodex, model.AgentClaudeCode, model.AgentPi, model.AgentOpenCode} {
+		prompt, err := reviewProviderRolePrompt(validator, reviewProviderTargetedValidatorRequest{}, string(runtime))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCommand := runtime == model.AgentCodex || runtime == model.AgentOpenCode
+		offered := strings.Contains(string(prompt), "gentle-ai review inspect-candidate --purpose targeted-validation")
+		if offered != wantCommand {
+			t.Fatalf("%s targeted-validator prompt offers inspect-candidate = %t, want %t:\n%s", runtime, offered, wantCommand, prompt)
+		}
+		if !wantCommand {
+			if !strings.Contains(string(prompt), "no tools") {
+				t.Fatalf("%s tool-free validator prompt does not say why no command is offered:\n%s", runtime, prompt)
+			}
+			continue
+		}
+		for _, required := range []string{
+			"--purpose targeted-validation", "--lineage <validation_request.lineage_id>",
+			"--expected-revision <validation_request.expected_revision>",
+			"--target <validation_request.correction_target_identity>",
+			"--request-hash <validation_request.request_hash>",
+			"--repository-context <repository_context>",
+			"--operation <name-status|numstat|stat|patch|object>",
+			"Never pass `--lens` or `--order`",
+		} {
+			if !strings.Contains(string(prompt), required) {
+				t.Fatalf("%s targeted-validator prompt omits the unchanged inspection recipe %q:\n%s", runtime, required, prompt)
+			}
+		}
+	}
+}
+
 // TestReviewProviderRefuterAdmissionNotesProbeUnavailable pins the explicit
 // no-probe note: on every runtime whose adapter cannot isolate a probe, each
 // admitted refuter result carries "probe unavailable on <runtime>" in its
