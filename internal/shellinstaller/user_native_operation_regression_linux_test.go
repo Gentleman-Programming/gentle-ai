@@ -37,7 +37,7 @@ func TestIndependentNativePlanBounds(t *testing.T) {
 	if e != nil || p == nil || p.cancel != nil {
 		t.Fatal("read-only plan differs", e)
 	}
-	if args, e := p.arguments("probe", false, "/probe/self", "/fixture", nil, nil); e == nil || args != nil {
+	if args, e := p.arguments("/usr/bin/setpriv", "probe", false, "/probe/self", "/fixture", nil, nil); e == nil || args != nil {
 		t.Fatal("unbound operation reached service", args, e)
 	}
 	if e := op.stop(ctx); e == nil {
@@ -80,11 +80,11 @@ func TestIndependentNativePlanPrivate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	args, e := p.arguments("independent-native", false, "/probe/self", "/fixture", []string{"internal-native-produce"}, s.env)
+	args, e := p.arguments("/usr/bin/setpriv", "independent-native", false, "/probe/self", "/fixture", []string{"internal-native-produce"}, s.env)
 	if e != nil {
 		t.Fatal(e)
 	}
-	sealed, e := c.args(ctx, "independent-native", false, "/probe/self", "/fixture", []string{"internal-native-produce"}, append(append([]string(nil), s.env...), "GOMAXPROCS=1"))
+	sealed, e := c.args(ctx, "/usr/bin/setpriv", "independent-native", false, "/probe/self", "/fixture", []string{"internal-native-produce"}, append(append([]string(nil), s.env...), "GOMAXPROCS=1"))
 	if e != nil {
 		t.Fatal(e)
 	}

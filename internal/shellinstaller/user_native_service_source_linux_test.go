@@ -22,12 +22,12 @@ func userNativeServiceFileFixture(ctx context.Context, root string, artifact use
 	return custody, nil
 }
 
-func userNativeServiceFileArguments(custody *userNativeServiceCustody, ctx context.Context, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
+func userNativeServiceFileArguments(custody *userNativeServiceCustody, ctx context.Context, helper, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
 	identities, err := custody.captureFiles(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return custody.argsForIdentities(identities, unit, interactive, self, cwd, args, env)
+	return custody.argsForIdentities(identities, helper, unit, interactive, self, cwd, args, env)
 }
 
 func TestUserNativeServiceRequiresProcessAdmission(t *testing.T) {
@@ -59,7 +59,7 @@ func TestUserNativeServiceRequiresProcessAdmission(t *testing.T) {
 	}
 	kernelErr := UserKernelCheck()
 	prepared, prepareErr := prepareUserNativeService(ctx, root, artifact, mask, runtime)
-	built, buildErr := files.args(ctx, "owned-unit", false, "/qualified/self", parent, args, env)
+	built, buildErr := files.args(ctx, "/usr/bin/setpriv", "owned-unit", false, "/qualified/self", parent, args, env)
 	if kernelErr != nil {
 		if prepareErr == nil || prepareErr.Error() != kernelErr.Error() || prepared != nil {
 			t.Fatal("preparation bypassed or replaced kernel refusal", prepared, prepareErr, kernelErr)
@@ -71,11 +71,11 @@ func TestUserNativeServiceRequiresProcessAdmission(t *testing.T) {
 		if prepareErr != nil || prepared == nil || buildErr != nil {
 			t.Fatal("qualified public boundary refused valid custody", prepareErr, buildErr)
 		}
-		wanted, err := userNativeServiceFileArguments(files, ctx, "owned-unit", false, "/qualified/self", parent, args, env)
+		wanted, err := userNativeServiceFileArguments(files, ctx, "/usr/bin/setpriv", "owned-unit", false, "/qualified/self", parent, args, env)
 		if err != nil || !reflect.DeepEqual(built, wanted) || !reflect.DeepEqual(prepared.identities, files.identities) {
 			t.Fatal("qualified wrapper changed the file/argument contract", built, wanted, err)
 		}
-		fromPrepared, err := prepared.args(ctx, "owned-unit", false, "/qualified/self", parent, args, env)
+		fromPrepared, err := prepared.args(ctx, "/usr/bin/setpriv", "owned-unit", false, "/qualified/self", parent, args, env)
 		if err != nil || !reflect.DeepEqual(fromPrepared, wanted) {
 			t.Fatal("prepared public custody changed the argument contract", fromPrepared, wanted, err)
 		}

@@ -123,17 +123,17 @@ func (c *userNativeServiceCustody) captureFiles(ctx context.Context) (map[string
 
 // args preserves generic supervision and adds only the native custody boundary.
 // Launching and checking actual mounts remain the ordinary bridge's job.
-func (c *userNativeServiceCustody) args(ctx context.Context, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
+func (c *userNativeServiceCustody) args(ctx context.Context, helper, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
 	identities, err := c.capture(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return c.argsForIdentities(identities, unit, interactive, self, cwd, args, env)
+	return c.argsForIdentities(identities, helper, unit, interactive, self, cwd, args, env)
 }
 
 // argsForIdentities constructs data, not launch authority. The production args
 // wrapper always obtains the fresh identities through kernel-checked capture.
-func (c *userNativeServiceCustody) argsForIdentities(identities map[string]string, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
+func (c *userNativeServiceCustody) argsForIdentities(identities map[string]string, helper, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
 	if !reflect.DeepEqual(identities, c.identities) {
 		return nil, privateError("preimage", nil)
 	}
@@ -152,7 +152,7 @@ func (c *userNativeServiceCustody) argsForIdentities(identities map[string]strin
 	if len(expected) != 0 {
 		return nil, privateError("refused", nil)
 	}
-	base := userServiceArgs(unit, interactive, self, cwd, args, env)
+	base := userServiceArgs(helper, unit, interactive, self, cwd, args, env)
 	command := -1
 	for i, arg := range base {
 		if arg == "/usr/bin/env" {

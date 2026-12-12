@@ -45,7 +45,6 @@ type userManifest struct {
 }
 
 const userSchema = "gentle-shell-user-install/v1"
-const userCapabilityDrop = "/usr/bin/setpriv"
 
 func userBinding(root, name string) string {
 	root = strings.ReplaceAll(root, "'", "'\\''")
@@ -107,21 +106,23 @@ func userProgramIdentityEnv() []string {
 	return []string{"PI_PROGRAM_STATUS_APP=gentle-shell"}
 }
 
-func userServiceArgs(unit string, interactive bool, self, cwd string, args, env []string) []string {
+// userServiceArgs runs the supervisor under helper, the path QualifyCapabilityDrop
+// returned; it is never resolved again here.
+func userServiceArgs(helper, unit string, interactive bool, self, cwd string, args, env []string) []string {
 	result := append([]string{"--user"}, userServicePropertyBase(unit, interactive, cwd, env)...)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
-	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
+	return append(append(result, helper, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
 }
 
 // rootServiceArgs mirrors the user unit for the system manager: root has no
 // user manager to inherit, and none is created, so the identical sandbox
 // properties are applied by a transient system unit instead.
-func rootServiceArgs(unit string, interactive bool, self, cwd string, args, env []string) []string {
+func rootServiceArgs(helper, unit string, interactive bool, self, cwd string, args, env []string) []string {
 	result := userServicePropertyBase(unit, interactive, cwd, env)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
-	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
+	return append(append(result, helper, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
 }
 
 // Keep npm bytes intact; construct the PNPM command without rewriting path text.

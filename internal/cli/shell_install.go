@@ -32,10 +32,15 @@ var (
 
 // runShellDirectWorker runs the portable direct installer under setpriv. Its
 // environment is inherited: the host's registry, reconfigure and Main
-// fallback intents reach the worker unchanged.
+// fallback intents reach the worker unchanged. The helper is the physical path
+// QualifyCapabilityDrop trusted, taken from fixed system locations only (#6429).
 func runShellDirectWorker(ctx context.Context, self string, args []string, stdout, stderr io.Writer) error {
+	helper, err := shellinstaller.QualifyCapabilityDrop()
+	if err != nil {
+		return err
+	}
 	entry := append([]string{"--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all", "--", self, "shell", "internal-install-direct"}, args...)
-	cmd := exec.CommandContext(ctx, "/usr/bin/setpriv", entry...)
+	cmd := exec.CommandContext(ctx, helper, entry...)
 	cmd.Env = append(os.Environ(), "GENTLE_AI_SHELL_STEPS=1")
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	shellStopGracefully(cmd)
