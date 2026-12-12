@@ -20,19 +20,27 @@ import (
 // Independent literals: the fixed official Node archive size per kernel.
 var bootstrapArchiveBytes = map[string]int64{"linux": 57224421, "darwin": 52087559}
 
-// bootstrapRun executes the embedded helper exactly as the installer does: from
-// a private canonical parent with the fixed minimal environment.
+// bootstrapRun executes the embedded helper exactly as the installer does on a
+// stock host: from a private canonical parent with the fixed minimal
+// environment.
 func bootstrapRun(t *testing.T, archive string) (string, string, error) {
+	t.Helper()
+	script, err := ReadPrivateHelper("bootstrap-gentle-shell-private-node.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bootstrapExec(t, script, archive, "/usr/bin:/bin")
+}
+
+// bootstrapExec executes script as the installer does, with the PATH the
+// installer passes: /usr/bin:/bin, plus the NixOS profile when it qualifies.
+func bootstrapExec(t *testing.T, script []byte, archive, systemPath string) (string, string, error) {
 	t.Helper()
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(parent, 0700); err != nil {
-		t.Fatal(err)
-	}
-	script, err := ReadPrivateHelper("bootstrap-gentle-shell-private-node.sh")
-	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(parent, "bootstrap.sh")
@@ -42,7 +50,7 @@ func bootstrapRun(t *testing.T, archive string) (string, string, error) {
 	destination := filepath.Join(parent, "node")
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command("/bin/sh", path, "--destination", destination, "--node-archive", archive)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = parent, []string{"PATH=/usr/bin:/bin", "HOME=" + parent, "TMPDIR=" + parent}, &stdout, &stderr
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = parent, []string{"PATH=" + systemPath, "HOME=" + parent, "TMPDIR=" + parent}, &stdout, &stderr
 	err = cmd.Run()
 	return destination, stdout.String() + stderr.String(), err
 }

@@ -181,7 +181,7 @@ func userInspectInstall(req UserInstallRequest) (string, error) {
 func userEnvironment(root, prefix, agent string) []string {
 	return []string{"HOME=" + root + "/home", "TMPDIR=" + root + "/tmp", "XDG_CONFIG_HOME=" + root + "/config", "XDG_STATE_HOME=" + root + "/state",
 		"GENTLE_PI_CONFIG_HOME=" + root + "/config", "PI_CODING_AGENT_DIR=" + agent, "GENTLE_PI_AGENT_HOME=" + agent, "GENTLE_PI_NO_SKILL_REGISTRY=1",
-		"PATH=" + root + "/runtime/node/bin:/usr/bin:/bin", "NPM_CONFIG_PREFIX=" + prefix, "npm_config_prefix=" + prefix,
+		"PATH=" + root + "/runtime/node/bin:" + userSystemPath(), "NPM_CONFIG_PREFIX=" + prefix, "npm_config_prefix=" + prefix,
 		"NPM_CONFIG_IGNORE_SCRIPTS=true", "npm_config_ignore_scripts=true", "NPM_CONFIG_USERCONFIG=" + root + "/config/user.npmrc",
 		"NPM_CONFIG_GLOBALCONFIG=" + root + "/config/global.npmrc", "NPM_CONFIG_CACHE=" + root + "/runtime/cache", "NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false", "NODE_USE_SYSTEM_CA=1"}
 }
@@ -845,7 +845,7 @@ func userBootstrap(ctx context.Context, root, workspace string) error {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", filepath.Join(root, "bootstrap-gentle-shell-private-node.sh"), "--destination", filepath.Join(root, "runtime/node"), "--node-archive", archive)
-	cmd.Dir, cmd.Env = root, []string{"PATH=/usr/bin:/bin", "HOME=" + root, "TMPDIR=" + root}
+	cmd.Dir, cmd.Env = root, []string{"PATH=" + userSystemPath(), "HOME=" + root, "TMPDIR=" + root}
 	output, err := userOwnedRun(ctx, cmd, cancel)
 	if err != nil {
 		return fmt.Errorf("Node bootstrap: %w; bounded output: %s", err, output)

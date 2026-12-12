@@ -90,7 +90,7 @@ func userEngramUnixStart(core, home string) (<-chan struct{}, error) {
 	}
 	cmd := exec.Command(core, "serve")
 	cmd.Dir = home
-	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "ENGRAM_NO_UPDATE_CHECK=1"}
+	cmd.Env = []string{"HOME=" + home, "PATH=" + userSystemPath(), "ENGRAM_NO_UPDATE_CHECK=1"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -281,6 +282,22 @@ func TestUserUnitPath(t *testing.T) {
 				t.Fatalf("unit PATH = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// The private processes (Node bootstrap, provisioning, launch) run with the
+// unit's system PATH on Linux, so a NixOS host reaches its profile only once it
+// qualifies; a stock host and every other kernel keep /usr/bin:/bin (#6429).
+func TestUserSystemPathFeedsPrivateEnvironment(t *testing.T) {
+	want := "/usr/bin:/bin"
+	if runtime.GOOS == "linux" {
+		want = userUnitPath(userNixOSSystemBin)
+	}
+	if got := userSystemPath(); got != want {
+		t.Fatalf("system PATH = %q, want %q", got, want)
+	}
+	if env := userEnvironment("/stage", "/prefix", "/agent"); !slices.Contains(env, "PATH=/stage/runtime/node/bin:"+want) {
+		t.Fatalf("private environment PATH = %q, want the Node directory then %q", env, want)
 	}
 }
 

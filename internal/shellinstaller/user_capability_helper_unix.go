@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -174,4 +175,16 @@ func userUnitPath(profile string) string {
 		return "/usr/bin:/bin:" + profile
 	}
 	return "/usr/bin:/bin"
+}
+
+// userSystemPath is the system part of the PATH every private process the
+// installer starts (Node bootstrap, provisioning, launch) runs with: on Linux
+// the unit PATH, so a NixOS host finds its tools in the qualified profile; on
+// other kernels the fixed /usr/bin:/bin. The bootstrap helper accepts exactly
+// these two values and replaces any other.
+func userSystemPath() string {
+	if runtime.GOOS != "linux" {
+		return "/usr/bin:/bin"
+	}
+	return userUnitPath(userNixOSSystemBin)
 }

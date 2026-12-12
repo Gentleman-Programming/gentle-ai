@@ -14,6 +14,15 @@ Other platforms: [macOS](gentle-shell-macos-install.md) and [Windows](gentle-she
 - Selected roots and target parent: owned, private and on one filesystem. Use absolute paths containing only ASCII letters, digits, `/`, `_`, `.` and `-`, including parents; aliases/collisions refuse. TARGET, selected prefix and agent must be mutually disjoint (none contains another).
 - Supervisor executable and ancestors: current-user or root owned, not group/other writable; only root-owned sticky `/tmp` is excepted. Refusals name the unsafe ancestor. Use a qualifying location, not permission changes to an unrelated shared prefix.
 
+### NixOS
+
+NixOS installs like a stock distribution once both of these hold:
+
+- The four system tools above are in the system profile `/run/current-system/sw/bin` (util-linux and systemd put them there by default).
+- `programs.nix-ld.enable = true;` is set in `configuration.nix` and applied with `sudo nixos-rebuild switch`. The private runtime is the pinned, hash-verified official Node 24.18.0 linux-x64 build, which starts only through the glibc loader `/lib64/ld-linux-x86-64.so.2`; NixOS provides that path only through nix-ld. The installer never substitutes a system Node. Node is started with a cleared environment, so no `NIX_LD` or `NIX_LD_LIBRARY_PATH` from your session reaches it.
+
+Every private process the installer starts (the Node bootstrap, npm provisioning, Engram and each launch) runs with `PATH` `/usr/bin:/bin`, plus `/run/current-system/sw/bin` only when that directory qualifies under the rule above, so `tar`, `sha256sum`, `bash` and the other tools come from the system profile. Tools in `~/.nix-profile` or a home-manager profile are never used.
+
 ## Install
 
 | Mode | Selection and effects |
@@ -59,6 +68,7 @@ The installer TUI runs the portable direct worker, so it first probes the delega
 | `XDG_RUNTIME_DIR is unset` or `XDG_RUNTIME_DIR is "<value>", expected "/run/user/UID"` | Log in as this user through a systemd session (desktop, console or ssh with pam_systemd). A `su` or `sudo` shell keeps another user's value. |
 | `/run/user/UID/bus does not exist` (or is not a socket, or not owned by you) | Start the user manager: log in through a systemd session or run `loginctl enable-linger $USER`. On WSL, set `[boot] systemd=true` in `/etc/wsl.conf` and run `wsl --shutdown`. |
 | `version >=254 required: found "249"` | Use a distribution that ships systemd 254 or newer (for example Ubuntu 24.04 or Debian 13). |
+| `Node cannot run: dynamic loader /lib64/ld-linux-x86-64.so.2 is missing; on NixOS set programs.nix-ld.enable = true` (stops later, at **Install the runtime and pinned suppliers**; nothing is published either) | On NixOS, add `programs.nix-ld.enable = true;` to `configuration.nix`, run `sudo nixos-rebuild switch`, check that `/lib64/ld-linux-x86-64.so.2` exists, then install again. Other hosts without that glibc loader (for example musl distributions) are not supported. See [NixOS](#nixos). |
 | `qualify system tool TOOL: no trusted TOOL among /usr/bin/TOOL, /bin/TOOL, /run/current-system/sw/bin/TOOL` followed by each candidate's cause (`no such file or directory`, `not owned by root`, `group- or other-writable`, `not a regular executable file`) | Install the package that ships `TOOL` (util-linux for `setpriv`, systemd for the others) so it sits at one of those paths, owned by root and not writable by group or others. On NixOS, add it to `environment.systemPackages`. A copy in your home directory or on `PATH` is never used. |
 
 A published installation is recorded in `~/.gentle-ai/shell-installs.json` (0600) for Manage. That directory may be gentle-ai's usual `0755` state directory, but it must be owned by you, not a symlink, and not writable by group or others. If the installation cannot be recorded, the completion output says so; the installation itself is kept.
