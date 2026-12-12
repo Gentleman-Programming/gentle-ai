@@ -328,12 +328,12 @@ func (builder SnapshotBuilder) ClassifySnapshotRisk(ctx context.Context, snapsho
 // loading. The tier never depended on changed lines, so it is returned for
 // the caller's exact comparison unchanged.
 func (builder SnapshotBuilder) classifyRecordedSnapshotRisk(ctx context.Context, snapshot Snapshot, recordedLines int) (RiskLevel, bool, error) {
-	assessment, err := builder.AssessSnapshotRisk(ctx, snapshot)
+	level, changedLines, err := builder.ClassifySnapshotRisk(ctx, snapshot)
 	if err != nil {
 		return "", false, err
 	}
-	if assessment.ChangedLines == recordedLines {
-		return assessment.Level, true, nil
+	if changedLines == recordedLines {
+		return level, true, nil
 	}
 	stats, err := builder.DiffStats(ctx, snapshot)
 	if err != nil {
@@ -343,7 +343,7 @@ func (builder SnapshotBuilder) classifyRecordedSnapshotRisk(ctx context.Context,
 	if err != nil {
 		return "", false, err
 	}
-	return assessment.Level, legacyRawTotal == recordedLines, nil
+	return level, legacyRawTotal == recordedLines, nil
 }
 
 // AssessSnapshotRisk derives the tier, authored size, and canonical reasons
