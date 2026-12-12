@@ -2127,10 +2127,11 @@ func TestInjectClaude_SwitchGentlemanToNeutral_CleansOutputStyle(t *testing.T) {
 	}
 }
 
-func TestInjectClaude_NeutralSelectsManagedOutputStyleAndPreservesOtherSettings(t *testing.T) {
+func TestInjectClaude_NeutralPreservesUserOutputStyleAndOtherSettings(t *testing.T) {
 	home := t.TempDir()
 
-	// Pre-create settings.json with a user-defined outputStyle that is NOT "Gentleman".
+	// Pre-create settings.json with a user-defined outputStyle that is NOT a
+	// managed style. Injection must preserve it (#6129), not clobber it.
 	settingsDir := filepath.Join(home, ".claude")
 	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
@@ -2155,8 +2156,8 @@ func TestInjectClaude_NeutralSelectsManagedOutputStyleAndPreservesOtherSettings(
 		t.Fatalf("Unmarshal settings.json error = %v", err)
 	}
 
-	if got, want := settings["outputStyle"], "Neutral"; got != want {
-		t.Fatalf("outputStyle = %v, want %q", got, want)
+	if got, want := settings["outputStyle"], "MyCustom"; got != want {
+		t.Fatalf("outputStyle = %v, want %q (user-owned style must be preserved)", got, want)
 	}
 	// Other user keys must also survive.
 	if settings["syntaxHighlightingDisabled"] != true {
