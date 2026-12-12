@@ -1982,27 +1982,9 @@ func parseFindingLocation(location string) (findingLocation, error) {
 	if separator <= 0 || separator == len(location)-1 {
 		return fail(FindingLocationExpectedPathAndLine)
 	}
-	lineSuffix := location[separator+1:]
-	if strings.HasPrefix(lineSuffix, "-") && strings.Count(lineSuffix, "-") == 1 {
-		return fail(FindingLocationLineNotPositive)
-	}
-	startText, endText, ranged := strings.Cut(lineSuffix, "-")
-	if strings.Count(lineSuffix, "-") > 1 {
-		return fail(FindingLocationLineNotInteger)
-	}
-	start, reason := parseFindingLocationLine(startText)
+	start, end, reason := parseFindingLocationLines(location[separator+1:])
 	if reason != "" {
 		return fail(reason)
-	}
-	end := start
-	if ranged {
-		end, reason = parseFindingLocationLine(endText)
-		if reason != "" {
-			return fail(reason)
-		}
-		if start > end {
-			return fail(FindingLocationRangeNotAscending)
-		}
 	}
 	logicalPath := location[:separator]
 	if len(logicalPath) >= 3 && logicalPath[1] == ':' && logicalPath[2] == '/' &&
@@ -2017,6 +1999,34 @@ func parseFindingLocation(location string) (findingLocation, error) {
 		return fail(FindingLocationPathNotCanonical)
 	}
 	return findingLocation{Path: canonical, StartLine: start, EndLine: end}, nil
+}
+
+// parseFindingLocationLines parses the line or ascending line range after a
+// location's last colon. It is the one grammar for path:line[-end], shared by
+// finding.location and proof_refs citations.
+func parseFindingLocationLines(lineSuffix string) (start, end int, reason FindingLocationErrorReason) {
+	if strings.HasPrefix(lineSuffix, "-") && strings.Count(lineSuffix, "-") == 1 {
+		return 0, 0, FindingLocationLineNotPositive
+	}
+	startText, endText, ranged := strings.Cut(lineSuffix, "-")
+	if strings.Count(lineSuffix, "-") > 1 {
+		return 0, 0, FindingLocationLineNotInteger
+	}
+	start, reason = parseFindingLocationLine(startText)
+	if reason != "" {
+		return 0, 0, reason
+	}
+	end = start
+	if ranged {
+		end, reason = parseFindingLocationLine(endText)
+		if reason != "" {
+			return 0, 0, reason
+		}
+		if start > end {
+			return 0, 0, FindingLocationRangeNotAscending
+		}
+	}
+	return start, end, ""
 }
 
 func parseFindingLocationLine(value string) (int, FindingLocationErrorReason) {

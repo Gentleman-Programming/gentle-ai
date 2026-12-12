@@ -1056,7 +1056,7 @@ func scanSpacedReference(value string, preceding []artifactReferenceToken, token
 // quoting it is the correction.
 const artifactAmbiguousCitationReason = "ambiguous_unquoted_repository_path"
 
-// referenceRefusal recognizes canonical path:positive-line tokens
+// referenceRefusal recognizes canonical path:line and path:start-end tokens
 // and requires each one to exist in the immutable base/candidate repository
 // universe. It adjudicates the fields that claim the reviewer read a file
 // (finding.location and proof_refs); free-form evidence prose never reaches it
@@ -1173,20 +1173,15 @@ func artifactRepositoryPathReference(token artifactReferenceToken) (string, bool
 	return canonical, false
 }
 
-// artifactReferenceLineSeparator locates the colon before a positive line.
+// artifactReferenceLineSeparator locates the colon before a positive line or
+// an ascending line range, read by the finding.location grammar (#6450). A
+// line too large for an int still names a line, as it always did here.
 func artifactReferenceLineSeparator(value string) int {
 	separator := strings.LastIndexByte(value, ':')
 	if separator <= 0 || separator == len(value)-1 {
 		return -1
 	}
-	line, nonzero := value[separator+1:], false
-	for i := range line {
-		if line[i] < '0' || line[i] > '9' {
-			return -1
-		}
-		nonzero = nonzero || line[i] != '0'
-	}
-	if !nonzero {
+	if _, _, reason := parseFindingLocationLines(value[separator+1:]); reason != "" && reason != FindingLocationLineOverflowsInteger {
 		return -1
 	}
 	return separator
