@@ -165,6 +165,11 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 		if orchestrator != "" {
 			existing = injectOrchestratorSection(existing, orchestrator)
 		}
+		// Releases before the boundary moved into the routing carrier wrote this
+		// section at the top level of the same file. Clear it before the routing
+		// write so one file never carries both copies (issue #6479): `rendered`
+		// carries the current copy nested in the routing section.
+		existing = filemerge.InjectMarkdownSection(existing, RemoteAuthorizationSectionID, "")
 		return filemerge.InjectMarkdownSection(existing, RoutingSectionID, rendered)
 	}
 

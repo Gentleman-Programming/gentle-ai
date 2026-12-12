@@ -457,6 +457,10 @@ func reviewProviderRolePrompt(contract reviewProviderRoleContract, request any, 
 		instruction += reviewProviderRefuterRequestContext(refuter.RequestContext)
 	}
 	if targeted, ok := request.(reviewProviderTargetedValidatorRequest); ok {
+		// gentle-ai#6404: the inspection command is offered only where the
+		// runtime can actually run it, so a tool-free runtime is never handed a
+		// command it cannot execute.
+		instruction += "\n\n" + reviewerprovider.TargetedValidatorInspectionInstruction(model.AgentID(runtime))
 		// JSON necessarily escapes policy line breaks. Materialize the same
 		// request-bound bytes before the machine-readable input so the validator
 		// can inspect the exact frozen policy text without a second policy model.
