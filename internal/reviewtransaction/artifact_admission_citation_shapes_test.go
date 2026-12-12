@@ -48,9 +48,7 @@ func citationShapeRefusal(t *testing.T, repository *frozenRepositoryPathLookup, 
 	t.Helper()
 	repository.cache = map[string]bool{}
 	noBasename := func(string) (string, bool, error) { return "", false, nil }
-	// The line counter is nil here: these cases pin the citation shapes, and
-	// the frozen line check is proven through AdmitArtifact.
-	reason, offender, err := referenceRefusal(proof, repository.contains, noBasename, repository.containsSpaced, nil)
+	reason, offender, err := referenceRefusal(proof, repository.contains, noBasename, repository.containsSpaced)
 	if err != nil {
 		t.Fatalf("%q: %v", proof, err)
 	}
@@ -196,7 +194,7 @@ func TestCitationLookupFailsClosedOnBadGitOutput(t *testing.T) {
 		}
 		repository.cache = map[string]bool{}
 		noBasename := func(string) (string, bool, error) { return "", false, nil }
-		if _, _, err := referenceRefusal("see Two Words.rdl:6", repository.contains, noBasename, repository.containsSpaced, nil); err == nil {
+		if _, _, err := referenceRefusal("see Two Words.rdl:6", repository.contains, noBasename, repository.containsSpaced); err == nil {
 			t.Errorf("%s: lookup admitted or refused without failing closed", name)
 		}
 		if repository.cache["Two Words.rdl"] {
