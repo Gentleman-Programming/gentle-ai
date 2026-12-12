@@ -32,7 +32,7 @@ func TestUserManagerVersionAcceptsPackagedPrerelease(t *testing.T) {
 }
 
 func TestUserServiceDescriptionDoesNotUsePiArguments(t *testing.T) {
-	args := userServiceArgs("owned-unit", false, "/owned/supervisor", "/owned/project", []string{"launch", "private-pi-argument"}, nil)
+	args := userServiceArgs("/usr/bin/setpriv", "owned-unit", false, "/owned/supervisor", "/owned/project", []string{"launch", "private-pi-argument"}, nil)
 	var descriptions []string
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "--description=") {

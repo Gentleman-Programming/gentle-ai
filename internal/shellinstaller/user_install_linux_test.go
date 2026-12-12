@@ -177,7 +177,7 @@ func TestUserKernelStatus(t *testing.T) {
 }
 
 func TestUserServiceLiteral(t *testing.T) {
-	args := userServiceArgs("gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/caller/project with spaces", []string{"internal-install", "/owned/shell", "separate"}, []string{"HOME=/owned/home"})
+	args := userServiceArgs("/usr/bin/setpriv", "gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/caller/project with spaces", []string{"internal-install", "/owned/shell", "separate"}, []string{"HOME=/owned/home"})
 	joined := strings.Join(args, "\n")
 	for _, literal := range []string{
 		"--user", "--wait", "--collect", "--service-type=exec", "--expand-environment=no", "--pipe", "--working-directory=/caller/project with spaces",
@@ -185,7 +185,7 @@ func TestUserServiceLiteral(t *testing.T) {
 		"--property=CPUQuotaPeriodSec=100ms", "--property=TasksMax=512", "--property=NoNewPrivileges=yes",
 		"--property=UMask=0077", "--property=KillMode=control-group", "--property=TimeoutStopSec=2s",
 		"--property=UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT NODE_OPTIONS NODE_PATH",
-		"/usr/bin/env\n-i\nHOME=/owned/home\n" + CapabilityDropPath() + "\n--inh-caps=-all\n--ambient-caps=-all\n--no-new-privs\n--\n/owned/supervisor\nshell\ninternal-install",
+		"/usr/bin/env\n-i\nHOME=/owned/home\n/usr/bin/setpriv\n--inh-caps=-all\n--ambient-caps=-all\n--no-new-privs\n--\n/owned/supervisor\nshell\ninternal-install",
 	} {
 		if !strings.Contains(joined, literal) {
 			t.Errorf("missing service literal %q", literal)
@@ -194,7 +194,7 @@ func TestUserServiceLiteral(t *testing.T) {
 	if strings.Contains(joined, "--system") || strings.Contains(joined, "sudo") {
 		t.Fatal("privileged service fallback")
 	}
-	interactive := userServiceArgs("gentle-shell-0123456789abcdef", true, "/owned/supervisor", "/caller/project", nil, nil)
+	interactive := userServiceArgs("/usr/bin/setpriv", "gentle-shell-0123456789abcdef", true, "/owned/supervisor", "/caller/project", nil, nil)
 	if !strings.Contains(strings.Join(interactive, "\n"), "--pty") {
 		t.Fatal("interactive service has no PTY")
 	}

@@ -45,7 +45,8 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	if err := QualifyCapabilityDrop(ctx, CapabilityDropPath()); err != nil {
+	helper, err := QualifyCapabilityDrop()
+	if err != nil {
 		return err
 	}
 	env, err := rootServiceEnvironment()
@@ -106,7 +107,7 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", rootServiceArgs(unit, interactive, self, cwd, args, env)...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", rootServiceArgs(helper, unit, interactive, self, cwd, args, env)...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Cancel = func() error {

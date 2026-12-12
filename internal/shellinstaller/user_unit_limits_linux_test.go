@@ -13,8 +13,8 @@ func TestUserServiceArgsApplyConfiguredLimits(t *testing.T) {
 	set := UserUnitLimits{MemoryMaxBytes: 12 << 30, SwapMaxBytes: 8 << 30, CPUs: 6, TasksMax: 2048}
 	env := []string{"HOME=/owned/home", set.environment()}
 	for name, args := range map[string][]string{
-		"user": userServiceArgs("gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/cwd", nil, env),
-		"root": rootServiceArgs("gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/cwd", nil, env),
+		"user": userServiceArgs("/usr/bin/setpriv", "gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/cwd", nil, env),
+		"root": rootServiceArgs("/usr/bin/setpriv", "gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/cwd", nil, env),
 	} {
 		joined := strings.Join(args, "\n")
 		for _, literal := range []string{

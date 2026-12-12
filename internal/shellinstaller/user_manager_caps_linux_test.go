@@ -14,7 +14,7 @@ func TestUserManagerClearsCapabilitiesBeforeSupervisor(t *testing.T) {
 		t.Run(map[bool]string{false: "pipe", true: "pty"}[interactive], func(t *testing.T) {
 			self := "/owned/supervisor"
 			values := []string{"internal-launch", "/owned/target", "--property=NoNewPrivileges=no", "literal argument"}
-			args := userServiceArgs("gentle-shell-0123456789abcdef", interactive, self, "/owned/project", values, []string{"HOME=/owned/home"})
+			args := userServiceArgs("/nix/store/0-util-linux/bin/setpriv", "gentle-shell-0123456789abcdef", interactive, self, "/owned/project", values, []string{"HOME=/owned/home"})
 			start := -1
 			for index, value := range args {
 				if value == "/usr/bin/env" {
@@ -22,7 +22,7 @@ func TestUserManagerClearsCapabilitiesBeforeSupervisor(t *testing.T) {
 					break
 				}
 			}
-			want := append([]string{"/usr/bin/env", "-i", "HOME=/owned/home", CapabilityDropPath(), "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"}, values...)
+			want := append([]string{"/usr/bin/env", "-i", "HOME=/owned/home", "/nix/store/0-util-linux/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"}, values...)
 			if start < 0 || !reflect.DeepEqual(args[start:], want) {
 				t.Fatalf("manager supervisor can inherit capabilities: %q", args)
 			}
@@ -77,31 +77,5 @@ func TestUserManagerCapabilityHelperUsesExecutableCustody(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), root) {
 		t.Fatalf("unsafe helper ancestor not refused: %v", err)
-	}
-}
-
-// The exported entry point for a caller that runs the helper itself must apply
-// the same custody check and the same refusal the delegated unit uses, so
-// resolving the helper through PATH cannot bypass it (#6429).
-func TestUserCapabilityDropQualificationKeepsCustody(t *testing.T) {
-	ctx := context.Background()
-	helper := CapabilityDropPath()
-	if err := QualifyCapabilityDrop(ctx, helper); err != nil {
-		t.Fatalf("resolved helper cannot be qualified: %v", err)
-	}
-	root := t.TempDir()
-	loose := filepath.Join(root, "setpriv")
-	if err := os.WriteFile(loose, []byte("owned helper fixture"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(loose, 0777); err != nil {
-		t.Fatal(err)
-	}
-	err := QualifyCapabilityDrop(ctx, loose)
-	if err == nil || !strings.Contains(err.Error(), "qualify capability-clearing helper "+loose) {
-		t.Fatalf("world-writable helper accepted: %v", err)
-	}
-	if err := QualifyCapabilityDrop(ctx, filepath.Join(root, "absent-setpriv")); err == nil {
-		t.Fatal("missing helper accepted")
 	}
 }

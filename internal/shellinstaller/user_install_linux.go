@@ -240,7 +240,7 @@ func userManagerVersion(version []byte) error {
 }
 
 type userServicePlan struct {
-	arguments func(string, bool, string, string, []string, []string) ([]string, error)
+	arguments func(string, string, bool, string, string, []string, []string) ([]string, error)
 	cancel    func() error
 }
 
@@ -260,7 +260,8 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	if err := QualifyCapabilityDrop(ctx, CapabilityDropPath()); err != nil {
+	helper, err := QualifyCapabilityDrop()
+	if err != nil {
 		return err
 	}
 	env, err := userBusEnvironment()
@@ -324,12 +325,12 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 	if err != nil {
 		return err
 	}
-	commandArgs := userServiceArgs(unit, interactive, self, cwd, args, env)
+	commandArgs := userServiceArgs(helper, unit, interactive, self, cwd, args, env)
 	if plan != nil {
 		if plan.arguments == nil {
 			return privateError("refused", errors.New("service argument builder unavailable"))
 		}
-		commandArgs, err = plan.arguments(unit, interactive, self, cwd, args, env)
+		commandArgs, err = plan.arguments(helper, unit, interactive, self, cwd, args, env)
 		if err != nil {
 			return err
 		}

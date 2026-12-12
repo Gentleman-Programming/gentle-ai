@@ -19,7 +19,7 @@ func TestIndependentNativeGenericPoolOutput(t *testing.T) {
 	original := append([]string(nil), env...)
 	signatures := map[string]string{}
 	for _, interactive := range []bool{false, true} {
-		args := userServiceArgs("fixture-unit", interactive, "/probe/self", "/fixture", []string{"internal-check"}, env)
+		args := userServiceArgs("/usr/bin/setpriv", "fixture-unit", interactive, "/probe/self", "/fixture", []string{"internal-check"}, env)
 		if !reflect.DeepEqual(env, original) {
 			t.Fatal("generic caller environment changed")
 		}
@@ -91,7 +91,7 @@ func TestIndependentNativePoolPrivate(t *testing.T) {
 				t.Fatal(err)
 			}
 			transport := []string{"internal-check", "GOMAXPROCS=opaque-argument"}
-			actual, err := plan.arguments("pool-probe", sealed, "/probe/self", "/fixture", transport, env)
+			actual, err := plan.arguments("/usr/bin/setpriv", "pool-probe", sealed, "/probe/self", "/fixture", transport, env)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +103,7 @@ func TestIndependentNativePoolPrivate(t *testing.T) {
 				if value == "/usr/bin/env" && index+1 < len(actual) && actual[index+1] == "-i" {
 					start = index + 2
 				}
-				if start >= 0 && value == CapabilityDropPath() {
+				if start >= 0 && value == "/usr/bin/setpriv" {
 					end = index
 					break
 				}
@@ -129,10 +129,10 @@ func TestIndependentNativePoolPrivate(t *testing.T) {
 			}
 			var wanted []string
 			if sealed {
-				wanted, err = custody.args(ctx, "pool-probe", sealed, "/probe/self", "/fixture", transport, wantedEnv)
+				wanted, err = custody.args(ctx, "/usr/bin/setpriv", "pool-probe", sealed, "/probe/self", "/fixture", transport, wantedEnv)
 				wanted = append([]string{slice}, wanted...)
 			} else {
-				wanted = append([]string{slice, "--property=CapabilityBoundingSet=", "--property=RuntimeMaxSec=300s"}, userServiceArgs("pool-probe", sealed, "/probe/self", "/fixture", transport, wantedEnv)...)
+				wanted = append([]string{slice, "--property=CapabilityBoundingSet=", "--property=RuntimeMaxSec=300s"}, userServiceArgs("/usr/bin/setpriv", "pool-probe", sealed, "/probe/self", "/fixture", transport, wantedEnv)...)
 			}
 			if err != nil || !reflect.DeepEqual(actual, wanted) {
 				t.Fatal("non-pool service arguments changed", err)

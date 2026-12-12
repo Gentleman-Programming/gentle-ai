@@ -27,7 +27,7 @@ func newUserNativeServicePlan(ctx context.Context, operation *userNativeSlice, c
 		return nil, err
 	}
 	plan := &userServicePlan{}
-	plan.arguments = func(unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
+	plan.arguments = func(helper, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
 		slice, err := operation.serviceArg(ctx)
 		if err != nil {
 			return nil, err
@@ -42,7 +42,7 @@ func newUserNativeServicePlan(ctx context.Context, operation *userNativeSlice, c
 		}
 		env = append(controlled, "GOMAXPROCS=1")
 		if custody != nil {
-			sealed, err := custody.args(ctx, unit, interactive, self, cwd, args, env)
+			sealed, err := custody.args(ctx, helper, unit, interactive, self, cwd, args, env)
 			if err != nil {
 				return nil, err
 			}
@@ -50,7 +50,7 @@ func newUserNativeServicePlan(ctx context.Context, operation *userNativeSlice, c
 		}
 		// The coordinator keeps its full identity map and manager access.
 		properties := []string{slice, "--property=CapabilityBoundingSet=", "--property=RuntimeMaxSec=300s"}
-		return append(properties, userServiceArgs(unit, interactive, self, cwd, args, env)...), nil
+		return append(properties, userServiceArgs(helper, unit, interactive, self, cwd, args, env)...), nil
 	}
 	if len(operation.env) != 0 {
 		plan.cancel = func() error {

@@ -9,8 +9,8 @@ import (
 )
 
 func TestRootServiceArgsMirrorUserSandbox(t *testing.T) {
-	user := userServiceArgs("gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
-	root := rootServiceArgs("gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
+	user := userServiceArgs("/usr/bin/setpriv", "gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
+	root := rootServiceArgs("/nix/store/0-util-linux/bin/setpriv", "gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
 	if user[0] != "--user" {
 		t.Fatalf("user args must stay user-scoped, first = %q", user[0])
 	}
@@ -22,7 +22,7 @@ func TestRootServiceArgsMirrorUserSandbox(t *testing.T) {
 	joined := strings.Join(root, " ")
 	for _, want := range []string{
 		"MemoryMax=8589934592", "MemorySwapMax=0", "TasksMax=512", "NoNewPrivileges=yes",
-		CapabilityDropPath(), "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
+		"/nix/store/0-util-linux/bin/setpriv", "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
 		"/bin/self", "shell", "internal-check",
 	} {
 		if !strings.Contains(joined, want) {

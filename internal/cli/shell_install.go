@@ -32,12 +32,11 @@ var (
 
 // runShellDirectWorker runs the portable direct installer under setpriv. Its
 // environment is inherited: the host's registry, reconfigure and Main
-// fallback intents reach the worker unchanged. The helper is resolved on this
-// host (#6429) and still qualified by the same custody check the delegated
-// unit applies, so routing through PATH cannot weaken capability clearing.
+// fallback intents reach the worker unchanged. The helper is the physical path
+// QualifyCapabilityDrop trusted, taken from fixed system locations only (#6429).
 func runShellDirectWorker(ctx context.Context, self string, args []string, stdout, stderr io.Writer) error {
-	helper := shellinstaller.CapabilityDropPath()
-	if err := shellinstaller.QualifyCapabilityDrop(ctx, helper); err != nil {
+	helper, err := shellinstaller.QualifyCapabilityDrop()
+	if err != nil {
 		return err
 	}
 	entry := append([]string{"--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all", "--", self, "shell", "internal-install-direct"}, args...)

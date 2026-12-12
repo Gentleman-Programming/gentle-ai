@@ -98,7 +98,7 @@ func TestUserEngramLinuxUnitArgvCarriesNoEngramCredentials(t *testing.T) {
 			root, core := userEngramSeparateFixture(t, "separate")
 			userEngramUseProbeBase(t, "http://"+userEngramFreePort(t))
 			env := userEngramContextEnv(userEngramLaunchContext(context.Background(), []string{"launch", root}))
-			argv := userServiceArgs("gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/project", []string{"internal-launch", root}, env)
+			argv := userServiceArgs("/usr/bin/setpriv", "gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/project", []string{"internal-launch", root}, env)
 			if !tt.disabled {
 				// Forwarded as bundled does: the revalidated core, memory disabled.
 				want := append([]string{tt.key + "=" + tt.value, "ENGRAM_BIN=" + core}, userEngramDisabled(userEngramRecoveryNotice)...)
