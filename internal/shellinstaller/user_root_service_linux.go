@@ -25,6 +25,26 @@ func rootServiceEnvironment() ([]string, error) {
 	return []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TERM=xterm-256color", AcceptRootRiskEnvironment()}, nil
 }
 
+// rootUnitEnvironment is the `env -i` allowlist of the root system unit: the
+// unit sees only this list.
+func rootUnitEnvironment(ctx context.Context, env []string, unit, receipt string) ([]string, error) {
+	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+receipt)
+	env = append(env, userProgressEnvironment(ctx)...)
+	// The desktop-host marker rides inside the `env -i` allowlist, or the
+	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
+	env = append(env, userInteractiveHostEnvironment()...)
+	// The unit's PATH is the fixed system one: the launcher step needs the
+	// caller terminal's decision, never its PATH.
+	env = append(env, userLauncherIntentEnvironment(os.Getenv("HOME"))...)
+	// The configured unit budget (gentle-ai shell limits) rides in the unit
+	// environment so the inner leaf check verifies the same values.
+	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	if err != nil {
+		return nil, err
+	}
+	return append(env, limitsEnv...), nil
+}
+
 func rootSystemManagerProbe(ctx context.Context) *exec.Cmd {
 	return exec.CommandContext(ctx, "/usr/bin/systemctl", "--system", "show", "--property=Version", "--value")
 }
@@ -90,18 +110,10 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 			resultErr = failure
 		}
 	}()
-	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+filepath.Join(receiptDir, "kernel.json"))
-	env = append(env, userProgressEnvironment(ctx)...)
-	// The unit's PATH is the fixed system one: the launcher step needs the
-	// caller terminal's decision, never its PATH.
-	env = append(env, userLauncherIntentEnvironment(os.Getenv("HOME"))...)
-	// The configured unit budget (gentle-ai shell limits) rides in the unit
-	// environment so the inner leaf check verifies the same values.
-	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	env, err = rootUnitEnvironment(ctx, env, unit, filepath.Join(receiptDir, "kernel.json"))
 	if err != nil {
 		return err
 	}
-	env = append(env, limitsEnv...)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
