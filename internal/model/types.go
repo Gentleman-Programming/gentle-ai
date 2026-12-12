@@ -94,6 +94,7 @@ const (
 	ComponentSDD                ComponentID = "sdd"
 	ComponentSkills             ComponentID = "skills"
 	ComponentContext7           ComponentID = "context7"
+	ComponentFloo               ComponentID = "floo"
 	ComponentPersona            ComponentID = "persona"
 	ComponentPermission         ComponentID = "permissions"
 	ComponentGGA                ComponentID = "gga"
