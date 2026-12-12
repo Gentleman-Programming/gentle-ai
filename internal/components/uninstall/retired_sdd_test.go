@@ -9,6 +9,8 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
+
+	opencodeagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 )
 
 func releasedSDDSkill(t *testing.T) string {
@@ -37,6 +39,40 @@ func TestPartialComponentUninstallLeavesRetiredSDDFiles(t *testing.T) {
 	}
 	if got, err := os.ReadFile(skill); err != nil || string(got) != releasedSDDSkill(t) {
 		t.Fatalf("theme-only uninstall changed the retired SDD skill: %v", err)
+	}
+}
+
+// A runtime uninstall must not delete a shared SDD prompt that a preserved
+// (user-edited) settings entry still references. The sync path protects these
+// references; uninstall must do the same (#5623 residual gap).
+func TestUninstallKeepsSDDPromptReferencedByPreservedEntry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	config := opencodeagent.ConfigPath(home)
+	promptDir := filepath.Join(config, "prompts", "sdd")
+	released, err := os.ReadFile(filepath.Join("..", "legacyassets", "testdata", "v3.7.0", "opencode-prompt-sdd-apply.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(promptDir, "sdd-apply.md")
+	writeBatchFile(t, prompt, string(released))
+	// User-edited entry: not provably Gentle-owned, so retirement preserves it,
+	// and it still loads the released-content prompt via a {file:...} reference.
+	settings := filepath.Join(config, "opencode.json")
+	writeBatchFile(t, settings, `{"agent":{"sdd-apply":{"mode":"subagent","hidden":true,"description":"My own apply","prompt":"{file:./prompts/sdd/sdd-apply.md}"}}}`)
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{string(model.AgentOpenCode)}}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.snapshotter = stubSnapshotter{}
+	if _, err := svc.PartialUninstall([]model.AgentID{model.AgentOpenCode}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(prompt); err != nil || string(got) != string(released) {
+		t.Fatalf("uninstall deleted a prompt still referenced by a preserved settings entry: %v", err)
 	}
 }
 

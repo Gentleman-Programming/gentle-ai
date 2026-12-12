@@ -10,6 +10,7 @@ import (
 	opencodeagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/legacyassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	opencodeactivation "github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
 )
 
 // retiredSDDOperation retires what releases installed for SDD for a runtime
@@ -84,7 +85,19 @@ func (s *Service) retiredSDDOperation(adapter agents.Adapter) (operation, []stri
 			actions = append(actions, res.ManualActions()...)
 		}
 		if prompts != "" {
-			res, err := legacyassets.RetireOpenCodeSDDPrompts(prompts)
+			// Protect prompts a preserved settings entry still loads, exactly as
+			// the sync path does: collect the live {file:...} references after
+			// retirement (preserved entries keep theirs) and pass them through so
+			// a referenced prompt is never deleted (#5623).
+			var references []string
+			for _, path := range settings {
+				refs, err := opencodeactivation.SettingsFileReferences(path, s.homeDir)
+				if err != nil {
+					return false, false, fmt.Errorf("collect SDD prompt references in %q settings: %w", agent, err)
+				}
+				references = append(references, refs...)
+			}
+			res, err := legacyassets.RetireOpenCodeSDDPrompts(prompts, references...)
 			removed = append(removed, res.Removed...)
 			if err != nil {
 				return false, false, fmt.Errorf("retire SDD prompts for %q: %w", agent, err)
