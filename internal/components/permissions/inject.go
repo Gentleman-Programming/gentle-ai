@@ -43,6 +43,8 @@ var claudeCodeOverlayJSON = []byte(`{
       "Edit(.env.*)",
       "Read(~/.ssh/**)",
       "Edit(~/.ssh/**)",
+      "Read(~/.engram/vault/**)",
+      "Edit(~/.engram/vault/**)",
       "Read(~/.credentials/**)",
       "Edit(~/.credentials/**)",
       "Read(~/Library/Keychains/**)",
