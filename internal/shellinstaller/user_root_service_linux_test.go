@@ -4,6 +4,8 @@ package shellinstaller
 
 import (
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,6 +46,10 @@ func TestRootServiceEnvironmentSealsAndCarriesBinding(t *testing.T) {
 		if strings.HasPrefix(entry, "DBUS_SESSION_BUS_ADDRESS=") || strings.HasPrefix(entry, "XDG_RUNTIME_DIR=") {
 			t.Fatalf("the system path must not require user-manager sockets: %s", entry)
 		}
+	}
+	// A host without the NixOS system profile keeps the fixed unit PATH.
+	if _, err := os.Lstat("/run/current-system"); os.IsNotExist(err) && !slices.Contains(env, "PATH=/usr/bin:/bin") {
+		t.Fatalf("stock unit PATH changed: %s", joined)
 	}
 }
 
