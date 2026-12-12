@@ -108,6 +108,44 @@ func TestRemoteAuthorizationSectionPreservesUserText(t *testing.T) {
 	}
 }
 
+// A release before the boundary moved into the routing carrier wrote this
+// section at the top level of the same file. Syncing over such a file must
+// leave one copy of the boundary, not the legacy copy plus the nested one
+// (issue #6479).
+func TestRoutingSyncDropsLegacyTopLevelRemoteAuthorizationSection(t *testing.T) {
+	const legacy = "LEGACY TOP LEVEL COPY"
+	for _, agent := range []model.AgentID{model.AgentClaudeCode, model.AgentCodex} {
+		t.Run(string(agent), func(t *testing.T) {
+			home := t.TempDir()
+			paths, err := RoutingPaths(home, agent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(paths[0]), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const personal = "# Personal instructions\nNever deploy.\n"
+			seed := personal + "\n<!-- gentle-ai:remote-authorization -->\n" + legacy + "\n<!-- /gentle-ai:remote-authorization -->\n"
+			if err := os.WriteFile(paths[0], []byte(seed), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := InjectRoutingWithOptions(home, agent, RoutingOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			body := readFile(t, paths[0])
+			if count := strings.Count(body, "<!-- gentle-ai:remote-authorization -->"); count != 1 {
+				t.Fatalf("boundary appears %d times after sync, want 1", count)
+			}
+			if strings.Contains(body, legacy) {
+				t.Fatal("legacy top-level boundary survived the sync")
+			}
+			if !strings.HasPrefix(body, personal) {
+				t.Fatal("personal text lost while dropping the legacy boundary")
+			}
+		})
+	}
+}
+
 // This compares against the pre-existing merger, NOT native last-match semantics.
 // That merger sorts maps; this slice must not claim to fix custom rule ordering.
 func TestRemoteAuthorizationRetainsExistingPermissionMergeBehavior(t *testing.T) {
