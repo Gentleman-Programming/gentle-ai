@@ -25,11 +25,13 @@ import (
 // guidance variant (#6427): review-* declare `tools: []` and lose the guidance;
 // the judges declare reads only, keep the CodeGraph MCP grant and receive only
 // its MCP part. jd-fix-agent declares a shell tool and is unchanged.
+// The Claude review-refuter hash moved
+// when its body stopped demanding inspection from a tool-less agent (#6437).
 // Review agents ship only to receipt-driven development runtimes: Cursor
 // and Kiro receive only Judgment Day, and Kimi keeps its main agent.
 var installedHashes = map[model.AgentID]map[string]string{
 	model.AgentClaudeCode: {
-		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "071940da28bdd5d661b801ca6ebd3da76f4e60df1dff3a25825143b4403030fb", "jd-judge-b.md": "e9d89bb74b3dd86baa406dc533a32052082d11eb1cb084b016b16b47fce1da22", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "69bda33f52bce74ec8d45f0f7c340571a9b90adec63c6fc23137493ee172186f", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
+		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "071940da28bdd5d661b801ca6ebd3da76f4e60df1dff3a25825143b4403030fb", "jd-judge-b.md": "e9d89bb74b3dd86baa406dc533a32052082d11eb1cb084b016b16b47fce1da22", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
 	},
 	model.AgentKimi: {
 		"gentleman.yaml": "4fd319f06d3381954556e7828c96bfc0901c428c1f00bacc407d1f63342349b1",

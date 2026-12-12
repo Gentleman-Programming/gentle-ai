@@ -14,7 +14,7 @@ Receive the immutable review target and the complete merged list of BLOCKER/CRIT
 
 ## Refutation rules
 
-- Attack each claim using concrete counter-evidence from the immutable target.
+- Attack each claim using concrete counter-evidence from the supplied immutable target and evidence. Inspect only through tools this runtime grants you; when you hold none, run no command, inspect nothing, and decide every claim from the supplied evidence.
 - Preserve every ID and return exactly one result per claim.
 - Return `corroborated` when the proof survives, `refuted` when concrete counter-evidence disproves it, or `inconclusive` when evidence is insufficient.
 - Missing or malformed evidence is `inconclusive`; never imply corroboration.
