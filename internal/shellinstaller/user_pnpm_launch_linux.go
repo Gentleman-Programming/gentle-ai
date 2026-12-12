@@ -14,11 +14,12 @@ import (
 
 // userPNPMLaunchEnv is the child environment of a PNPM launch. Only the Shell role is Gentle
 // Shell: the pi role reaches the same path and must not claim the identity that gates gentle-pi's
-// desktop feed (Gentleman-Programming/gentle-shell#3419).
+// desktop feed (Gentleman-Programming/gentle-shell#3419). The Shell role also carries the
+// caller's interactive-host marker, which this replaced environment would otherwise drop (#6472).
 func userPNPMLaunchEnv(role string, base []string, prefix, root string) []string {
 	env := append(base, "PNPM_HOME="+prefix, "XDG_DATA_HOME="+root+"/data", "XDG_CACHE_HOME="+root+"/data/cache", "GIT_OPTIONAL_LOCKS=0", "GOMAXPROCS=1", "UV_THREADPOOL_SIZE=1", "NODE_OPTIONS=--v8-pool-size=1")
 	if role == "gentle-shell" {
-		env = append(env, userProgramIdentityEnv()...)
+		env = append(append(env, userProgramIdentityEnv()...), userInteractiveHostEnvironment()...)
 	}
 	return env
 }

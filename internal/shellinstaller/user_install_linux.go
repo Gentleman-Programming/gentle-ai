@@ -305,24 +305,10 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 			resultErr = failure
 		}
 	}()
-	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+filepath.Join(receiptDir, "kernel.json"))
-	env = append(env, userProgressEnvironment(ctx)...)
-	// The desktop-host marker rides inside the `env -i` allowlist, or the
-	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
-	env = append(env, userInteractiveHostEnvironment()...)
-	// The unit sees only this list: forward the registry, reconfigure and
-	// Main fallback intents explicitly or the worker silently loses them.
-	env = append(env, userServiceIntentEnvironment(os.Getenv("HOME"))...)
-	// The configured unit budget (gentle-ai shell limits) rides in the unit
-	// environment so the inner leaf check verifies the same values.
-	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	env, err = userUnitEnvironment(ctx, env, unit, filepath.Join(receiptDir, "kernel.json"))
 	if err != nil {
 		return err
 	}
-	env = append(env, limitsEnv...)
-	// A launch also carries its shared-memory decision, made here outside the
-	// unit: a server started inside it would die with the unit.
-	env = append(env, userEngramContextEnv(ctx)...)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -358,6 +344,29 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 	readbackErr := userUnitReadback(filepath.Join(receiptDir, "kernel.json"))
 	terminated = readbackErr == nil
 	return userServiceResult(runErr, readbackErr)
+}
+
+// userUnitEnvironment is the `env -i` allowlist of the delegated user unit: the
+// unit sees only this list.
+func userUnitEnvironment(ctx context.Context, env []string, unit, receipt string) ([]string, error) {
+	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+receipt)
+	env = append(env, userProgressEnvironment(ctx)...)
+	// The desktop-host marker rides inside the `env -i` allowlist, or the
+	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
+	env = append(env, userInteractiveHostEnvironment()...)
+	// Forward the registry, reconfigure and Main fallback intents explicitly
+	// or the worker silently loses them.
+	env = append(env, userServiceIntentEnvironment(os.Getenv("HOME"))...)
+	// The configured unit budget (gentle-ai shell limits) rides in the unit
+	// environment so the inner leaf check verifies the same values.
+	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	if err != nil {
+		return nil, err
+	}
+	env = append(env, limitsEnv...)
+	// A launch also carries its shared-memory decision, made here outside the
+	// unit: a server started inside it would die with the unit.
+	return append(env, userEngramContextEnv(ctx)...), nil
 }
 
 func userServiceResult(runErr, readbackErr error) error {

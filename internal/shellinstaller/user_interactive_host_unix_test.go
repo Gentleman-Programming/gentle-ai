@@ -3,35 +3,47 @@
 package shellinstaller
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
-// The delegated unit rebuilds its environment from scratch with `env -i`, so the
-// desktop-host marker the Gentle Shell server sets on the supervisor never reaches
-// gentle-pi unless it is listed here. Without it gentle-pi publishes no desktop
-// feed, and every subscription card that reads one hangs on "Reading its
-// subscriptions..." (Gentleman-Programming/gentle-ai#6472).
-func TestUserInteractiveHostEnvironment(test *testing.T) {
-	test.Setenv("GENTLE_SHELL_INTERACTIVE_HOST", "1")
-	if got, want := userInteractiveHostEnvironment(), []string{"GENTLE_SHELL_INTERACTIVE_HOST=1"}; !reflect.DeepEqual(got, want) {
-		test.Fatalf("userInteractiveHostEnvironment() = %q, want %q", got, want)
-	}
-	test.Setenv("GENTLE_SHELL_INTERACTIVE_HOST", "")
-	if got := userInteractiveHostEnvironment(); got != nil {
-		test.Fatalf("unset marker forwarded as %q", got)
+// interactiveHostMarker is the variable the Gentle Shell server sets when it
+// starts a supervised runtime; gentle-pi answers gentle:desktop only when it
+// is in its own environment (Gentleman-Programming/gentle-ai#6472).
+const interactiveHostMarker = "GENTLE_SHELL_INTERACTIVE_HOST"
+
+// unsetInteractiveHost removes the marker for the rest of the test and
+// restores the caller's value afterwards.
+func unsetInteractiveHost(test *testing.T) {
+	test.Helper()
+	test.Setenv(interactiveHostMarker, "")
+	if err := os.Unsetenv(interactiveHostMarker); err != nil {
+		test.Fatal(err)
 	}
 }
 
-// The marker must ride inside the `env -i` allowlist, not outside it: an entry
-// appended after the program name would be read as an argument of the supervised
-// `shell` subcommand.
-func TestUserServiceCarriesInteractiveHost(test *testing.T) {
-	test.Setenv("GENTLE_SHELL_INTERACTIVE_HOST", "1")
-	args := userServiceArgs("gentle-shell-0123456789abcdef", false, "/owned/supervisor", "/caller/project", nil, userInteractiveHostEnvironment())
-	joined := strings.Join(args, "\n")
-	if !strings.Contains(joined, "/usr/bin/env\n-i\nGENTLE_SHELL_INTERACTIVE_HOST=1\n") {
-		test.Fatalf("marker outside the allowlist: %q", joined)
+// userLaunchCommand replaces the whole environment of the launched node
+// process, inside the delegated unit on Linux and directly on macOS. The
+// marker the caller set must reach that process verbatim; an unset marker
+// must leave the launch environment exactly as it was before #6472.
+func TestUserLaunchCommandForwardsInteractiveHost(test *testing.T) {
+	root := filepath.Join(test.TempDir(), "stage")
+	manifest := userManifest{Mode: "separate"}
+	launch := append(append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0"), userProgramIdentityEnv()...)
+	memory := userEngramSeparateLaunch(manifest.Mode, nil)
+	baseline := append(append([]string{}, launch...), memory...)
+
+	unsetInteractiveHost(test)
+	if got := userLaunchCommand(context.Background(), root, manifest, "/not-executed/cli.js", nil).Env; !reflect.DeepEqual(got, baseline) {
+		test.Fatalf("unset marker changed the launch env:\n got %q\nwant %q", got, baseline)
+	}
+
+	test.Setenv(interactiveHostMarker, "1 verbatim=value")
+	want := append(append(append([]string{}, launch...), interactiveHostMarker+"=1 verbatim=value"), memory...)
+	if got := userLaunchCommand(context.Background(), root, manifest, "/not-executed/cli.js", nil).Env; !reflect.DeepEqual(got, want) {
+		test.Fatalf("marker not forwarded verbatim to the launched process:\n got %q\nwant %q", got, want)
 	}
 }

@@ -1363,8 +1363,10 @@ func userLaunchCommand(ctx context.Context, root string, manifest userManifest, 
 	// the program identity says so (Gentleman-Programming/gentle-shell#3419). The service env
 	// below is replaced here, so the entry belongs to this list. Stock `pi` and
 	// `gentle-shell` share this launch (one binding, hash-verified on reread), so both carry
-	// the identity by design; the PNPM launcher splits roles instead.
+	// the identity by design; the PNPM launcher splits roles instead. The caller's
+	// interactive-host marker is replaced away with it, so it rides here too (#6472).
 	cmd.Env = append(append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0"), userProgramIdentityEnv()...)
+	cmd.Env = append(cmd.Env, userInteractiveHostEnvironment()...)
 	// Shared memory: only the outer entry's Engram decision, never caller env;
 	// a Separate launch without one runs with memory disabled.
 	cmd.Env = append(cmd.Env, userEngramSeparateLaunch(manifest.Mode, userEngramContextEnv(ctx))...)

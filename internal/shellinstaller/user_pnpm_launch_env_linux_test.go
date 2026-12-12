@@ -3,6 +3,7 @@
 package shellinstaller
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -21,4 +22,26 @@ func TestUserPNPMLaunchEnvIdentity(t *testing.T) {
 			t.Fatalf("%s: identity present = %v, want %v", role, hasIdentity, want)
 		}
 	}
+}
+
+// The PNPM launcher replaces the whole environment of the launched process. The
+// Shell role carries the caller's interactive-host marker verbatim (#6472); the
+// pi role, and an unset marker, keep the environment exactly as before.
+func TestUserPNPMLaunchEnvForwardsInteractiveHost(t *testing.T) {
+	pnpm := []string{"HOME=/h", "PNPM_HOME=/prefix", "XDG_DATA_HOME=/root/data", "XDG_CACHE_HOME=/root/data/cache", "GIT_OPTIONAL_LOCKS=0", "GOMAXPROCS=1", "UV_THREADPOOL_SIZE=1", "NODE_OPTIONS=--v8-pool-size=1"}
+	shell := append(append([]string{}, pnpm...), "PI_PROGRAM_STATUS_APP=gentle-shell")
+	check := func(role string, want []string) {
+		t.Helper()
+		if got := userPNPMLaunchEnv(role, []string{"HOME=/h"}, "/prefix", "/root"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s launch env:\n got %q\nwant %q", role, got, want)
+		}
+	}
+
+	unsetInteractiveHost(t)
+	check("gentle-shell", shell)
+	check("pi", pnpm)
+
+	t.Setenv(interactiveHostMarker, "1 verbatim=value")
+	check("gentle-shell", append(append([]string{}, shell...), interactiveHostMarker+"=1 verbatim=value"))
+	check("pi", pnpm)
 }
