@@ -92,6 +92,9 @@ func userWindowsChannelOverlay(ctx context.Context, req UserInstallRequest) (res
 	if err != nil {
 		return UserInstallResult{}, true, err
 	}
+	if _, err := UserUpdatePreflight(root); err != nil {
+		return UserInstallResult{}, true, err
+	}
 	// Integrity gate: refuse on any doubt about the installed tree before a
 	// single byte moves.
 	if err := userWindowsOverlayVerify(ctx, root, io.Discard, os.Stderr); err != nil {
