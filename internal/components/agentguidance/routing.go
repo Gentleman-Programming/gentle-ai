@@ -240,6 +240,10 @@ func RenderRouting(agent model.AgentID) (string, error) {
 	}
 	output.WriteString("- When RDD is enabled, first use the existing native candidate risk assessment (`gentle-ai review assess --cwd <repo> --agent " + string(agent) + " --json`). Passive/low uses silent structural checks with no reviewer or consent ceremony. Medium/high relays the existing candidate consent only when `review_due` is true or the user explicitly asks, and follows the returned native plan: native review runs only on grant; a decline continues under ordinary policy. Do not substitute model judgment, task size, or defect severity to lower prospective candidate risk; never infer low risk from a failed assessment. You may raise a candidate you know is high risk with `--escalate-item <1-6> --escalate-reason \"<one line>\"` on that same assessment command, citing the high-risk list; never lower it. Follow native continuations and authority without bypassing gates. When RDD is disabled, do not start or prompt for RDD; ordinary checks remain.\n")
 
+	if agent != model.AgentPi {
+		output.WriteString("- After an escalated assessment, use `next_transition.command` with your lens selection. The returned STATUS already carries the escalation; never append it again to STATUS or START. Run the returned START unchanged.\n")
+	}
+
 	// The kill switch ships in the routing block of every RDD runtime. A switch
 	// the agent cannot name does not exist for the user, who would otherwise
 	// ask to stop using receipt-driven development and be argued with instead
