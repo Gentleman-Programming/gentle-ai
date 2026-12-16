@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -958,7 +959,8 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if event.recheck != nil && !run.cancelled {
 			run.recheck, run.notice = event.recheck, event.err.Error()
-			run.wasActive = run.wasActive || event.active
+			// Only Windows can reopen the updated installation at this point.
+			run.wasActive = run.wasActive || (event.active && runtime.GOOS == "windows")
 			run.confirmCancel = false
 			return m, nil
 		}
