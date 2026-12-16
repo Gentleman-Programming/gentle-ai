@@ -1082,7 +1082,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.WindowSizeMsg:
 			m.Width, m.Height = msg.Width, msg.Height
 			return m.updateShellInstall(msg)
-		case shellInstallEvent, shellInstallTick, shellUpdateResult, shellUninstallResult, shellBackupsLoaded, shellBackupsPruned:
+		case shellInstallEvent, shellInstallTick, shellReopenResult, shellUpdateResult, shellUninstallResult, shellBackupsLoaded, shellBackupsPruned:
 			return m.updateShellInstall(msg)
 		}
 	}
