@@ -162,14 +162,16 @@ func reviewAssessDue(consumed bool, publicRisk string, changedLines int) (bool, 
 // --next-transition` preflight continuation for a review_due=true candidate.
 // Argument order is fixed: --cwd, --contract, the optional --agent the caller
 // declared, --next-transition, and -- only for a named base comparison -- the
-// caller's own --base-ref echoed verbatim plus --committed-only. A
+// caller's own --base-ref echoed verbatim plus --committed-only. The
+// validated escalation, if any, follows these selectors for STATUS to
+// preflight on a fresh START. A
 // current-changes candidate (no --base-ref) omits the selector pair entirely;
 // the preflight STATUS this continuation runs collects the current-changes
 // scope itself. root is the absolute repository root review assess already
 // resolved (reviewtransaction.PrepareReviewRepositoryRoot), never the raw
 // --cwd the caller passed, so the printed command runs unchanged from any
 // working directory.
-func reviewAssessNextTransitionFor(root string, runtime model.AgentID, baseRef string) *ReviewAssessmentNextTransition {
+func reviewAssessNextTransitionFor(root string, runtime model.AgentID, baseRef string, escalation *reviewtransaction.CompactAgentEscalation) *ReviewAssessmentNextTransition {
 	arguments := []ReviewTransitionArgument{
 		{Name: "cwd", Value: root},
 		{Name: "contract", Value: ReviewIntegrationContractV2},
@@ -184,6 +186,8 @@ func reviewAssessNextTransitionFor(root string, runtime model.AgentID, baseRef s
 			ReviewTransitionArgument{Name: "committed-only", Value: "true"},
 		)
 	}
+	options := reviewStartPreflightOptions{Escalation: escalation}
+	arguments = append(arguments, options.arguments()...)
 	tokenized := reviewTokenizedTransitionArguments(arguments)
 	return &ReviewAssessmentNextTransition{
 		Operation: "review.status",
@@ -299,7 +303,7 @@ func RunReviewAssess(args []string, stdout io.Writer) error {
 	agent := flags.String("agent", "", "optional generated runtime identity to carry on next_transition; assessment does not require reviewer dispatch")
 	jsonOutput := flags.Bool("json", false, "print the gentle-ai.review-assessment/v1 envelope as JSON instead of human-readable text")
 	escalateItem := flags.String("escalate-item", "", "raise the risk to high by citing one high-risk item (1-6); never lowers a tier")
-	escalateReason := flags.String("escalate-reason", "", "one-line reason for --escalate-item")
+	escalateReason := flags.String("escalate-reason", "", "one-line reason for --escalate-item; the STATUS continuation includes both flags")
 	untrackedScope := reviewSingleValueFlag{}
 	intendedUntracked := reviewRepeatedPathFlag{}
 	expectedUntrackedInventory := reviewSingleValueFlag{}
@@ -413,7 +417,7 @@ func RunReviewAssess(args []string, stdout io.Writer) error {
 	reviewDue, reviewDueReason := reviewAssessDue(alreadyReviewed, publicRisk, assessment.ChangedLines)
 	var nextTransition *ReviewAssessmentNextTransition
 	if reviewDue {
-		nextTransition = reviewAssessNextTransitionFor(root, runtimeAgent, trimmedBaseRef)
+		nextTransition = reviewAssessNextTransitionFor(root, runtimeAgent, trimmedBaseRef, escalation)
 	}
 
 	result := ReviewAssessmentResult{
