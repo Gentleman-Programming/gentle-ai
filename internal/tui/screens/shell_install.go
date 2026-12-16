@@ -67,6 +67,23 @@ func RenderShellInstall(steps []ShellInstallStep, failure string, done bool, fra
 	return renderShellInstall(steps, failure, done, frame, bloom, destinationPublished, fallbackAvailable, mode, launchCommand, "", width, height)
 }
 
+// RenderShellUpdateNotice fits the restart choice or result on its reserved line.
+func RenderShellUpdateNotice(notice string, width int) string {
+	return styles.HelpStyle.MaxWidth(width).MaxHeight(1).Render(notice)
+}
+
+// RenderShellUpdateBusy keeps the way out above a potentially long PID list.
+func RenderShellUpdateBusy(reason string, width, height int) string {
+	lines := []string{
+		styles.TitleStyle.Render("Update paused  •  Enter: recheck  •  Esc: cancel"),
+		"Save your work and close the listed programs normally.",
+		"Run the installer from a terminal outside Gentle Shell and its folder.",
+		"",
+	}
+	lines = append(lines, strings.Split(lipgloss.NewStyle().Width(width).Render(reason), "\n")...)
+	return finishShellLines(lines, width, height)
+}
+
 // RenderShellInstallRunning renders a running installation with an optional
 // notice: the cancel question, a cancel in progress, or why publication
 // cannot be cancelled.
