@@ -1657,13 +1657,13 @@ func validateCompactRepositoryEvidence(ctx context.Context, repo string, current
 		if err := builder.ValidateEvidence(ctx, next.InitialSnapshot); err != nil {
 			return errors.New("initial compact snapshot is not repository-derived")
 		}
-		risk, lines, err := builder.ClassifySnapshotRisk(ctx, next.InitialSnapshot)
+		risk, linesMatch, err := builder.classifyRecordedSnapshotRisk(ctx, next.InitialSnapshot, next.OriginalChangedLines)
 		// A frozen agent escalation raised the classifier's tier to high and
 		// never lowers one, so high is the only tier it can carry.
 		if next.AgentEscalation != nil {
 			risk = RiskHigh
 		}
-		if err != nil || risk != next.RiskLevel || lines != next.OriginalChangedLines {
+		if err != nil || risk != next.RiskLevel || !linesMatch {
 			return errors.New("compact risk inputs do not match repository evidence")
 		}
 	}

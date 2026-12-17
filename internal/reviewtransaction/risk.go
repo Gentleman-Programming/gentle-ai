@@ -316,6 +316,36 @@ func (builder SnapshotBuilder) ClassifySnapshotRisk(ctx context.Context, snapsho
 	return assessment.Level, assessment.ChangedLines, err
 }
 
+// classifyRecordedSnapshotRisk re-derives the tier of a persisted start
+// snapshot and reports whether its recorded original changed lines are
+// repository tree evidence for it. Every equality site that checks persisted
+// risk inputs (chain load, bundle import, initial appends) calls this one
+// helper. New records carry the rename-aware total (#6331).
+//
+// LEGACY: records persisted before #6331 froze AssessSnapshotRisk's raw
+// CountChangedLines total, which charges a rename as a full delete plus a full
+// insert. That total is still accepted so existing lineages and bundles keep
+// loading. The tier never depended on changed lines, so it is returned for
+// the caller's exact comparison unchanged.
+func (builder SnapshotBuilder) classifyRecordedSnapshotRisk(ctx context.Context, snapshot Snapshot, recordedLines int) (RiskLevel, bool, error) {
+	level, changedLines, err := builder.ClassifySnapshotRisk(ctx, snapshot)
+	if err != nil {
+		return "", false, err
+	}
+	if changedLines == recordedLines {
+		return level, true, nil
+	}
+	stats, err := builder.DiffStats(ctx, snapshot)
+	if err != nil {
+		return "", false, err
+	}
+	legacyRawTotal, err := CountChangedLines(stats)
+	if err != nil {
+		return "", false, err
+	}
+	return level, legacyRawTotal == recordedLines, nil
+}
+
 // AssessSnapshotRisk derives the tier, authored size, and canonical reasons
 // from one immutable Git tree boundary.
 func (builder SnapshotBuilder) AssessSnapshotRisk(ctx context.Context, snapshot Snapshot) (RiskAssessment, error) {
@@ -323,7 +353,7 @@ func (builder SnapshotBuilder) AssessSnapshotRisk(ctx context.Context, snapshot 
 	if err != nil {
 		return RiskAssessment{}, err
 	}
-	changedLines, err := CountChangedLines(stats)
+	changedLines, err := builder.changedLinesFromStats(ctx, snapshot, stats)
 	if err != nil {
 		return RiskAssessment{}, err
 	}
@@ -1117,6 +1147,16 @@ func (builder SnapshotBuilder) ChangedLines(ctx context.Context, snapshot Snapsh
 	if err != nil {
 		return 0, err
 	}
+	return builder.changedLinesFromStats(ctx, snapshot, stats)
+}
+
+// changedLinesFromStats is the single authored-size DERIVATION for one frozen
+// base/candidate boundary: it charges the canonical CountChangedLines total
+// and then removes the rename accounting artifact. Both the assess/START
+// sizing (AssessSnapshotRisk) and the settle-time ChangedLines sizing call
+// exactly this function, so a candidate can never be billed one size to
+// choose its lenses and another to settle its budget (#6331).
+func (builder SnapshotBuilder) changedLinesFromStats(ctx context.Context, snapshot Snapshot, stats []DiffStat) (int, error) {
 	total, err := CountChangedLines(stats)
 	if err != nil {
 		return 0, err
@@ -1140,6 +1180,16 @@ func (builder SnapshotBuilder) ChangedLines(ctx context.Context, snapshot Snapsh
 // size an already-frozen pair; snapshot paths, the manifest, and candidate
 // identity are untouched.
 func (builder SnapshotBuilder) renameAwareSavings(ctx context.Context, snapshot Snapshot, stats []DiffStat) (int, error) {
+	// A rename can only save lines when the stats hold at least one pure
+	// deletion and one pure addition; without that pair skip the git call.
+	deleted, added := false, false
+	for _, stat := range stats {
+		deleted = deleted || stat.Additions == 0 && stat.Deletions > 0
+		added = added || stat.Deletions == 0 && stat.Additions > 0
+	}
+	if !deleted || !added {
+		return 0, nil
+	}
 	repo, err := builder.repositoryRoot(ctx)
 	if err != nil {
 		return 0, err
@@ -1214,9 +1264,10 @@ type renamePairInfo struct {
 }
 
 // frozenRenamePairs is the single canonical rename-pairing DERIVATION for one
-// frozen base/candidate tree boundary: ChangedLines' rename-aware sizing and
-// PrepareCandidateInspector's rename-aware patch reads both call exactly this
-// function rather than each hand-rolling its own git invocation, so the two
+// frozen base/candidate tree boundary: the authored-size sizing (ChangedLines
+// and, through changedLinesFromStats, AssessSnapshotRisk) and
+// PrepareCandidateInspector's rename-aware patch reads all call exactly this
+// function rather than each hand-rolling its own git invocation, so they
 // can never disagree on LOGIC -- same flags, same parsing, same degradation
 // rule. It does NOT share a computed RESULT across those two call sites:
 // each caller runs its own independent git subprocess against the same
