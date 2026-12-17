@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -959,8 +958,7 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if event.recheck != nil && !run.cancelled {
 			run.recheck, run.notice = event.recheck, event.err.Error()
-			// Only Windows can reopen the updated installation at this point.
-			run.wasActive = run.wasActive || (event.active && runtime.GOOS == "windows")
+			run.wasActive = run.wasActive || event.active
 			run.confirmCancel = false
 			return m, nil
 		}
@@ -1028,11 +1026,7 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if result, ok := msg.(shellReopenResult); ok && run.reopening {
 		run.reopening = false
-		run.notice = "Started Gentle Shell in a new console."
-		if result.err != nil {
-			run.notice = "Update succeeded but could not reopen Gentle Shell: " + result.err.Error()
-		}
-		return m, nil
+		return m.finishShellReopen(result.err)
 	}
 	key, ok := msg.(tea.KeyMsg)
 	if !ok || run.reopening {
@@ -1082,7 +1076,7 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		run.notice = "Reopening Gentle Shell…"
 		clearShellRunEnvironment()
 		target := m.shellInstallSelection.Request.Destination
-		return m, func() tea.Msg { return shellReopenResult{shellinstaller.ReopenUserShell(target)} }
+		return m, reopenShell(target)
 	}
 	if key.Type != tea.KeyEnter {
 		return m, nil
@@ -1137,7 +1131,7 @@ func (m Model) shellInstallScreenView() string {
 	if run != nil && run.done && run.err == nil && !run.cancelled && (run.wasActive || run.notice != "") {
 		notice := run.notice
 		if run.wasActive {
-			notice = "r: reopen updated Gentle Shell  •  Enter: finish"
+			notice = shellReopenOffer
 		}
 		m.Height-- // Reserve a line on this copy of the model.
 		return screens.RenderShellUpdateNotice(notice, m.Width) + "\n" + m.shellInstallView()
