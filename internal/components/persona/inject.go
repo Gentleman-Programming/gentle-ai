@@ -80,6 +80,31 @@ func outputStyleOverlayJSON(name string) []byte {
 	return []byte(fmt.Sprintf("{\n  \"outputStyle\": %q\n}\n", name))
 }
 
+// outputStyleUserOwned reports whether settings already holds an outputStyle the
+// user owns: set, non-empty, and not one of the managed styles. Injection must
+// not overwrite a user-owned value (#6129); it only sets the managed style when
+// outputStyle is unset or already managed.
+func outputStyleUserOwned(path string) bool {
+	raw, err := osReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	root := map[string]any{}
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return false
+	}
+	current, ok := root["outputStyle"].(string)
+	if !ok || current == "" {
+		return false
+	}
+	for _, style := range managedOutputStyles {
+		if style.Name == current {
+			return false
+		}
+	}
+	return true
+}
+
 // openCodeAgentOverlayJSON defines the Tab-switchable persona agent for OpenCode.
 // SDD is installed separately by the SDD component as "gentle-orchestrator";
 // persona injection must not create legacy SDD conductor keys.
@@ -514,7 +539,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		if adapter.Agent() == model.AgentOpenCode && selectedSettingsPath != "" {
 			settingsPath = selectedSettingsPath
 		}
-		if selectedStyle && settingsPath != "" {
+		if selectedStyle && settingsPath != "" && !outputStyleUserOwned(settingsPath) {
 			var settingsResult filemerge.WriteResult
 			var err error
 			if persona == model.PersonaNeutral {
