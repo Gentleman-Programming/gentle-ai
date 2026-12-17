@@ -70,6 +70,8 @@ On the Stable SDK channel, gentle-pi is installed at the newest release of the r
 
 Run `gentle-ai` from a terminal outside Gentle Shell and its installation folder. If the update pauses, save your work and exit the listed sessions normally. Press **Enter** to recheck or **Esc** to cancel.
 
+If Gentle Shell was running, a successful update offers **r** to open one fresh session in this terminal or **Enter** to finish without reopening. The installer exits when that session ends. If reopening fails, the update still stands. Press **Enter**, then run `TARGET/bin/gentle-shell` from an interactive terminal, using the updated installation path for `TARGET`.
+
 ## Persistent memory (Engram)
 
 Separate provisions Engram from the gentle-pi it installs, never from a second version list. The `gentle-engram` companion joins the verified npm composition at that gentle-pi's exact pin and is declared in the private agent's `settings.json` exactly as bundled Gentle Shell declares it (`npm:gentle-engram@<version>`). The SHA-256-pinned Engram core is published to `AGENT/bin/engram` (mode `0700`). Memory is shared like the bundled install: a launch reuses a verified Engram server on `127.0.0.1:7437`, or starts one on your real `~/.engram` store, so every agent sees the same memory. If a piece is missing or cannot be verified, the install still succeeds and Shell runs without memory. Engram memory comes with the Stable channel's Separate install; a Main preview install runs without it until its frozen composition includes the companion. Shared and "On my existing Pi" get nothing new: no `gentle-engram` package, no `pi-engram` command, no Engram core and no settings change, so they keep their existing memory setup.

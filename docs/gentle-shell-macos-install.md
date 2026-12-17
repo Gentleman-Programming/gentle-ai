@@ -35,6 +35,8 @@ Stable installs gentle-pi at the newest release of the reviewed supplier list an
 
 Run `gentle-ai` from a terminal outside Gentle Shell and its installation folder. If the update pauses, save your work and exit the listed sessions normally. Press **Enter** to recheck or **Esc** to cancel.
 
+If Gentle Shell was running, a successful update offers **r** to open one fresh session in this terminal or **Enter** to finish without reopening. The installer exits when that session ends. If reopening fails, the update still stands. Press **Enter**, then run `TARGET/bin/gentle-shell` from an interactive terminal, using the updated installation path for `TARGET`.
+
 ### Switching Stable and Main preview
 
 On an installed Separate target, **Manage → SDK source → Apply preferences** records the channel in `config/update-channel.json` (`{"channel":"main"}` or `{"channel":"stable"}`), then **Update now** applies it with the in-place channel overlay, as on Linux amd64. The overlay changes only the SDK declaration and `installation.json` `main_sdk`. Node, `fd`, `rg`, CodeGraph, preferences, the agent home and the supervisor stay untouched. Going back to Stable removes `runtime/main`, `runtime/main-source`, `runtime/main-sdk` and `runtime/node_modules`. If any step fails, every overlay path is removed again, the previous `settings.json` and `installation.json` bytes come back, and the next attempt starts clean.
