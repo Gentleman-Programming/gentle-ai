@@ -21,7 +21,7 @@ import (
 // verifier seam stands in for.
 func userUnixOverlayFixture(t *testing.T) (string, userManifest) {
 	t.Helper()
-	root := t.TempDir()
+	root := userUnixTempRoot(t)
 	manifest := userManifest{Schema: userSchema, Destination: root, Prefix: filepath.Join(root, "prefix"), Agent: filepath.Join(root, "agent"), Mode: "separate"}
 	writeInstallFixture(t, root, manifest)
 	file := func(relative, body string, mode os.FileMode) {

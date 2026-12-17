@@ -77,6 +77,9 @@ func userBeginShellReplacement(destination string) (string, bool, error) {
 	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
 		return "", false, errors.New("replacement backup path is already occupied")
 	}
+	if err := userCheckShellProcesses(destination); err != nil {
+		return "", false, err
+	}
 	if err := os.Rename(destination, backup); err != nil {
 		return "", false, err
 	}
