@@ -34,6 +34,27 @@ func TestUnixReopenForegroundBinding(t *testing.T) {
 	}
 }
 
+func TestUnixReopenDistinguishesStartFailureFromExit(t *testing.T) {
+	root := userUnixTempRoot(t)
+	launcher := filepath.Join(root, "bin", "gentle-shell")
+	if err := os.Mkdir(filepath.Dir(launcher), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := userRunShellBinding(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing launcher: %v", err)
+	}
+	script := "#!/bin/sh\n: > \"${0%/*}/started\"\nexit 7\n"
+	if err := os.WriteFile(launcher, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := userRunShellBinding(root); err != nil {
+		t.Errorf("session exit reported as launch failure: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bin", "started")); err != nil {
+		t.Fatalf("session did not run: %v", err)
+	}
+}
+
 func TestUnixReopenRefusesUnverifiedLauncher(t *testing.T) {
 	root := userRecordedInstallFixture(t)
 	marker := filepath.Join(root, "started")

@@ -26,5 +26,11 @@ func ReopenUserShell(root string) error {
 func userRunShellBinding(root string) error {
 	cmd := exec.Command(filepath.Join(root, "bin", "gentle-shell"))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	err := cmd.Run()
+	var exited *exec.ExitError
+	if errors.As(err, &exited) {
+		// The session started and ended; its exit status is not a launch failure.
+		return nil
+	}
+	return err
 }
