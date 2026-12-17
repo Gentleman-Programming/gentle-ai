@@ -280,6 +280,14 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		}
 	}()
 	if _, statErr := os.Lstat(req.Destination); statErr == nil && userReconfigureTarget() == req.Destination {
+		release, lockErr := userSessionLock(req.Destination, true)
+		if lockErr != nil {
+			return result, lockErr
+		}
+		defer userReleaseOperationLock(release, &err)
+		if _, err := UserUpdatePreflight(req.Destination); err != nil {
+			return result, err
+		}
 		// A reconfigure that only changes the SDK update channel swaps the
 		// installed SDK declaration in place; components, preferences,
 		// runtimes and the supervisor stay untouched. Any other reconfigure
@@ -1513,6 +1521,11 @@ func userLaunchPrepare(ctx context.Context, root string, manifest userManifest) 
 
 func userLaunch(ctx context.Context, root string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	userRootRiskBanner(stderr)
+	release, err := userSessionLock(root, false)
+	if err != nil {
+		return err
+	}
+	defer userReleaseOperationLock(release, &err)
 	ctx = userEngramLaunchScope(ctx, root, args)
 	manifest, err := userReadManifest(ctx, root)
 	if err != nil {
