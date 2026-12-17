@@ -276,10 +276,7 @@ func renderNativeAgent(adapter agents.Adapter, name string, opts InstallOptions)
 	}
 	content = engramToolPlaceholder.ReplaceAllString(content, "mcp__engram__$1, mcp__plugin_engram_engram__$1")
 	if filepath.Ext(name) == ".md" {
-		content = InjectCodeGraphToolGrant(content, adapter.Agent(), opts.CodeGraphGuidanceMarkdown)
-		if strings.TrimSpace(opts.CodeGraphGuidanceMarkdown) != "" {
-			content = filemerge.InjectMarkdownSection(content, "codegraph-guidance", opts.CodeGraphGuidanceMarkdown)
-		}
+		content = injectCodeGraph(content, adapter.Agent(), opts.CodeGraphGuidanceMarkdown)
 		content = filemerge.InjectMarkdownSection(content, "agent-language-contract", strings.TrimSpace(assets.MustRead("generic/agent-language-contract.md")))
 		content = agentguidance.InjectRemoteAuthorization(content)
 	}
