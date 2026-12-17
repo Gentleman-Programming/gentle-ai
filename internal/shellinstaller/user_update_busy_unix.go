@@ -19,14 +19,28 @@ func UserUpdatePreflight(root string) (bool, error) {
 	if _, err := privateDirectory(root); err != nil {
 		return false, err
 	}
+	if err := userCheckShellProcesses(root); err != nil {
+		return errors.Is(err, errUserShellActive), err
+	}
+	// A launch may already hold its lock before its executable is visible.
+	release, err := userSessionLock(root, true)
+	if err != nil {
+		return errors.Is(err, errUserShellActive), err
+	}
+	return false, release()
+}
+
+// The worker already owns the exclusive lock. Legacy launchers do not
+// participate, so repeat this check immediately before changing the tree.
+func userCheckShellProcesses(root string) error {
 	holders, err := userShellProcesses(root)
 	if err != nil {
-		return false, fmt.Errorf("cannot check running Gentle Shell processes: %w", err)
+		return fmt.Errorf("cannot check running Gentle Shell processes: %w", err)
 	}
 	if len(holders) != 0 {
-		return true, fmt.Errorf("%s: %w", strings.Join(holders, ", "), errUserShellActive)
+		return fmt.Errorf("%s: %w", strings.Join(holders, ", "), errUserShellActive)
 	}
-	return false, nil
+	return nil
 }
 
 // The installation directory survives an in-place overlay and travels with

@@ -285,7 +285,7 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 			return result, lockErr
 		}
 		defer userReleaseOperationLock(release, &err)
-		if _, err := UserUpdatePreflight(req.Destination); err != nil {
+		if err := userCheckShellProcesses(req.Destination); err != nil {
 			return result, err
 		}
 		// A reconfigure that only changes the SDK update channel swaps the
