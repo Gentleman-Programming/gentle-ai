@@ -615,14 +615,73 @@ def continue_to_plan(tui):
     return screen
 
 
-def run_plan(ctx, tui):
+def shell_prompt_ready(screen):
+    return '›   type, or / for commands' in screen
+
+
+def wait_for_shell_prompt(tui):
+    cancelled = False
+
+    def ready(screen):
+        nonlocal cancelled
+        if 'Could not reopen' in screen:
+            raise Fail('installer could not reopen the updated Shell')
+        if ('escape/ctrl+c cancel' in screen and
+                any(row.strip() == "Silence Pi's builtin codemode warning?" for row in screen.splitlines())):
+            if not cancelled:
+                tui.send('Escape')
+                cancelled = True
+            return False
+        return shell_prompt_ready(screen)
+
+    tui.wait(ready, 120, 'interactive Shell')
+
+
+def run_plan(ctx, tui, *, busy_update=False):
+    if busy_update:
+        target = ctx.home / TARGET_REL
+        manifest = target / 'installation.json'
+        before = manifest.read_bytes()
+        # An old session does not know about the new lock. Use this exact
+        # installation's runtime and let it exit normally on stdin EOF.
+        with subprocess.Popen([str(target / 'runtime/node/bin/node'), '-e', 'process.stdin.resume()'],
+                              cwd=ctx.home, env=ctx.env, stdin=subprocess.PIPE) as session:
+            tui.send('Enter')
+            paused = tui.wait_text('Enter: recheck')
+            tui.snap('busy', paused)
+            if (f'node (PID {session.pid})' not in paused or 'Esc: cancel' not in paused
+                    or session.poll() is not None or manifest.read_bytes() != before):
+                raise Fail('update did not pause for the live target runtime')
+        if session.returncode != 0:
+            raise Fail(f'target runtime exited with {session.returncode}')
+        ctx.log('update paused for the target PID; session exited normally, rechecking')
     tui.send('Enter')
     screen = tui.wait(lambda s: 'Enter: finish' in s or 'Installation failed' in s, ctx.args.install_timeout, 'install result')
     tui.snap('result', screen)
     if 'Installation failed' in screen:
         raise Fail(f'install failed: {failure_reason(screen)}')
-    tui.send('Enter')
-    screen = tui.wait(lambda s: EXIT_MARK in s, 30, 'exit after Enter: finish')
+    if busy_update:
+        if 'r: reopen updated Gentle Shell in this terminal' not in screen:
+            raise Fail('successful update did not offer to reopen')
+        tui.send('r')
+        # The fresh supervisor holds a shared lock on the published tree,
+        # not the retired one. Also require interactive input in the same pane.
+        import fcntl
+        wait_for_shell_prompt(tui)
+        fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass  # The reopened session owns this installation.
+        else:
+            raise Fail('no active session on the published installation')
+        finally:
+            os.close(fd)
+        tui.send('C-d')
+        ctx.log('reopened the published installation in the same terminal; requested normal exit')
+    else:
+        tui.send('Enter')
+    screen = tui.wait(lambda s: EXIT_MARK in s, 30, 'installer exit')
     if EXIT_MARK + '0' not in screen:
         raise Fail(f'gentle-ai exited non-zero after a completed install: {screen_digest(screen)}')
 
@@ -727,7 +786,7 @@ def scenario_c(ctx):
         tui.move_to(extra[0])
         tui.send('Enter')
         tui.wait_text(PLAN, 60)
-    run_plan(ctx, tui)
+    run_plan(ctx, tui, busy_update=True)
     ctx.verify(want, 'updated')
     ctx.version('updated')
 
