@@ -37,6 +37,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/gga"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/legacyassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/mcp"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagentfiles"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeplugin"
@@ -2191,11 +2192,11 @@ func (s agentRoutingGuidanceStep) applyGuidance(adapter agents.Adapter, options 
 		if shareChanged && s.changedFiles != nil {
 			*s.changedFiles = append(*s.changedFiles, settingsPath)
 		}
-		rolesChanged, err := installOpenCodeReviewProviderRoles(settingsPath, model.AgentKilocode)
+		rolesChanged, err := installOpenCodeReviewProviderRoles(settingsPath, s.homeDir, model.AgentKilocode)
 		if err != nil {
 			return fmt.Errorf("install Kilo review provider roles: %w", err)
 		}
-		parityChanged, err := installOpenCodeFamilyParityAgents(settingsPath, model.AgentKilocode)
+		parityChanged, err := installOpenCodeFamilyParityAgents(settingsPath, s.homeDir, model.AgentKilocode)
 		if err != nil {
 			return fmt.Errorf("install Kilo parity agents: %w", err)
 		}
@@ -2208,14 +2209,14 @@ func (s agentRoutingGuidanceStep) applyGuidance(adapter agents.Adapter, options 
 		}
 	}
 	if s.agent == model.AgentOpenCode {
-		changed, err := installOpenCodeReviewProviderRoles(options.SettingsPath, model.AgentOpenCode)
+		changed, err := installOpenCodeReviewProviderRoles(options.SettingsPath, s.homeDir, model.AgentOpenCode)
 		if err != nil {
 			return fmt.Errorf("install OpenCode review provider roles: %w", err)
 		}
 		if changed && s.changedFiles != nil {
 			*s.changedFiles = append(*s.changedFiles, options.SettingsPath)
 		}
-		parityChanged, err := installOpenCodeODDParityAgents(options.SettingsPath)
+		parityChanged, err := installOpenCodeODDParityAgents(options.SettingsPath, s.homeDir)
 		if err != nil {
 			return fmt.Errorf("install OpenCode ODD parity agents: %w", err)
 		}
@@ -2408,7 +2409,7 @@ func retireOpenCodeFamilyReviewAgents(settingsPath string, agent model.AgentID, 
 // tool, which OpenCode denies to custom agents unless their own permission
 // allows it (#4816); v3.7.0 shipped the same rule. A question rule the user
 // already set is kept, and none is written over a user deny policy.
-func installOpenCodeReviewProviderRoles(settingsPath string, agent model.AgentID) (bool, error) {
+func installOpenCodeReviewProviderRoles(settingsPath, homeDir string, agent model.AgentID) (bool, error) {
 	raw, err := os.ReadFile(settingsPath)
 	if err != nil {
 		return false, err
@@ -2417,10 +2418,11 @@ func installOpenCodeReviewProviderRoles(settingsPath string, agent model.AgentID
 	if err != nil {
 		return false, err
 	}
-	task := map[string]any{}
-	agents, _ := root["agent"].(map[string]any)
-	orchestrator, _ := agents["gentle-orchestrator"].(map[string]any)
+	legacyAgents, _ := root["agent"].(map[string]any)
+	useNative := opencodeactivation.NativeConfig(root)
+	orchestrator, _ := legacyAgents["gentle-orchestrator"].(map[string]any)
 	current, _ := orchestrator["permission"].(map[string]any)
+	task := map[string]any{}
 	// Delegate only to Gentle AI agents: without a wildcard deny the
 	// orchestrator can pick OpenCode's built-in explore/general subagents,
 	// which lack the skill tool. OpenCode applies the last matching rule, and
@@ -2436,13 +2438,24 @@ func installOpenCodeReviewProviderRoles(settingsPath string, agent model.AgentID
 	if _, set := current["question"]; !set && !userDeniesQuestion(root, orchestrator) {
 		permission["question"] = "allow"
 	}
+	// Orchestrator delegation grants stay in the legacy `agent` map by design
+	// (#4816): the map merges beside user rules field-wise, and OpenCode V2
+	// normalizes it on native documents too. OpenCode ships the refuter and
+	// validator as individual agent files instead (see the parity writer), so
+	// no wholesale-managed entry is written into the settings document; other
+	// runtimes keep the legacy entries.
 	roles := map[string]any{
 		"gentle-orchestrator": map[string]any{"permission": permission},
 	}
-	if model.SupportsReceiptDrivenDevelopment(agent) {
+	// Native documents receive the refuter and validator as individual agent
+	// files (see the parity writer), so no settings entry is written for them;
+	// legacy documents still need the V1-shaped entries because a V1 host
+	// cannot load agent files.
+	shipAgentFiles := agent == model.AgentOpenCode && useNative
+	if model.SupportsReceiptDrivenDevelopment(agent) && !shipAgentFiles {
 		roles["review-refuter"] = opencodeagents.Refuter()
 	}
-	if agent == model.AgentOpenCode {
+	if agent == model.AgentOpenCode && !shipAgentFiles {
 		roles["review-validator"] = opencodeagents.Validator()
 	}
 	overlay, err := json.Marshal(map[string]any{"agent": roles})
@@ -2500,14 +2513,33 @@ func userDeniesQuestion(root, orchestrator map[string]any) bool {
 // only gentle-orchestrator, gentleman, review-refuter, and review-validator
 // survived the SDD overlay's retirement; JD and the four review lenses were
 // dropped as collateral.
-func installOpenCodeODDParityAgents(settingsPath string) (bool, error) {
-	return installOpenCodeFamilyParityAgents(settingsPath, model.AgentOpenCode)
+func installOpenCodeODDParityAgents(settingsPath, homeDir string) (bool, error) {
+	return installOpenCodeFamilyParityAgents(settingsPath, homeDir, model.AgentOpenCode)
 }
 
-func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID) (bool, error) {
+func installOpenCodeFamilyParityAgents(settingsPath, homeDir string, agent model.AgentID) (bool, error) {
 	raw, err := os.ReadFile(settingsPath)
 	if err != nil {
 		return false, err
+	}
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
+		return false, err
+	}
+	useNative := opencodeactivation.NativeConfig(root)
+	if agent == model.AgentOpenCode && useNative {
+		// OpenCode ships managed subagents as individual V2 agent files; the
+		// emitter also migrates older installs by removing the settings
+		// entries. User-authored files under managed names are preserved.
+		// Legacy documents keep the settings-map writers below: a V1 host
+		// cannot load agent files, so removing its settings entries would
+		// leave it without the managed subagents (#5182 keeps V2 shapes away
+		// from V1 hosts).
+		result, err := opencodeagentfiles.Install(homeDir, opencodeagent.NewAdapter(), settingsPath)
+		if err != nil {
+			return false, err
+		}
+		return result.SettingsChanged, nil
 	}
 	specs := opencodeagents.Parity(agent)
 	agentsOverlay := make(map[string]any, len(specs))
@@ -2515,16 +2547,28 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 		if spec.Name == "gentle-ai-worker" {
 			// Use the merge's view of the config. For malformed input, leave
 			// recovery or refusal to the existing JSON/JSONC merge policy.
+			// Native documents keep the worker under "agents" in native shape,
+			// so the ownership probe must read the same map it protects.
+			agentsKey := "agent"
+			if useNative {
+				agentsKey = "agents"
+			}
 			root, _ := filemerge.UnmarshalJSONObject(raw)
-			agents, _ := root["agent"].(map[string]any)
+			agents, _ := root[agentsKey].(map[string]any)
 			if existing, present := agents[spec.Name]; present {
 				entry, ok := existing.(map[string]any)
 				if !ok {
 					continue
 				}
-				owned, err := opencodeagents.Shape(spec.Name, entry)
-				if err != nil {
-					return false, err
+				var owned bool
+				var shapeErr error
+				if useNative {
+					owned, shapeErr = opencodeagents.NativeShape(spec.Name, entry)
+				} else {
+					owned, shapeErr = opencodeagents.Shape(spec.Name, entry)
+				}
+				if shapeErr != nil {
+					return false, shapeErr
 				}
 				if !owned {
 					// A pins-only stub opts into the shipped worker with overrides.
@@ -2540,13 +2584,23 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 				}
 			}
 		}
-		entry, err := opencodeagents.Entry(spec)
-		if err != nil {
-			return false, err
+		var entry map[string]any
+		var entryErr error
+		if useNative {
+			entry, entryErr = opencodeagents.NativeEntry(spec)
+		} else {
+			entry, entryErr = opencodeagents.Entry(spec)
+		}
+		if entryErr != nil {
+			return false, entryErr
 		}
 		agentsOverlay[spec.Name] = entry
 	}
-	overlay, err := json.Marshal(map[string]any{"agent": agentsOverlay})
+	overlayKey := "agent"
+	if useNative {
+		overlayKey = "agents"
+	}
+	overlay, err := json.Marshal(map[string]any{overlayKey: agentsOverlay})
 	if err != nil {
 		return false, err
 	}
