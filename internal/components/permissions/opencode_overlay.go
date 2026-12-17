@@ -118,6 +118,9 @@ var (
 		"secrets", "secrets/*", "**/secrets", "**/secrets/**",
 		".ssh", ".ssh/*", "**/.ssh", "**/.ssh/**",
 		".credentials", ".credentials/*", "**/.credentials", "**/.credentials/**",
+		// The Engram credential vault in its default place. A data directory
+		// moved with ENGRAM_DATA_DIR is not covered by these static patterns.
+		".engram/vault", ".engram/vault/**", "**/.engram/vault", "**/.engram/vault/**",
 		"**/Library/Keychains/**",
 		".aws/credentials", "**/.aws/credentials",
 		".config/gh/hosts.yml", "**/.config/gh/hosts.yml",
