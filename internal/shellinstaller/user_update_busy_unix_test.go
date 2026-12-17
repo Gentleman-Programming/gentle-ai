@@ -164,7 +164,6 @@ func TestUnixUpdateBusyLateSession(t *testing.T) {
 }
 
 func TestUnixUpdateBusyDuringOverlayAcquire(t *testing.T) {
-	t.Setenv("TMPDIR", userUnixTempRoot(t))
 	root, _ := userUnixOverlayFixture(t)
 	t.Setenv("GENTLE_AI_RECONFIGURE_TARGET", root)
 	unixBusyLock(t, root, unix.LOCK_EX)
@@ -197,7 +196,6 @@ func TestUnixUpdateBusyDuringOverlayAcquire(t *testing.T) {
 }
 
 func TestUnixUpdateBusyBeforeActivation(t *testing.T) {
-	t.Setenv("TMPDIR", userUnixTempRoot(t))
 	root, _ := userUnixOverlayFixture(t)
 	t.Setenv("GENTLE_AI_RECONFIGURE_TARGET", root)
 	artifact := userUnixOverlayMainArtifact(t, strings.Repeat("a", 40))
