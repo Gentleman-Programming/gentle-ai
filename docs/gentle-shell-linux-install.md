@@ -98,7 +98,7 @@ Inspect prints the selected agent's `settings.json` path and **only** its `packa
 | Key | Before | After |
 | --- | --- | --- |
 | `packages` | Existing array, or absent | Existing entries plus `PREFIX/lib/node_modules/gentle-pi` |
-| `npmCommand` | Absent | `["TARGET/runtime/node/bin/node", "TARGET/runtime/node/lib/node_modules/npm/bin/npm-cli.js", "--prefix", "PREFIX"]` |
+| `npmCommand` | Absent | `["TARGET/runtime/node/bin/node", "TARGET/runtime/node/lib/node_modules/npm/bin/npm-cli.js"]` |
 
 `TARGET` and `PREFIX` above stand for your selected absolute paths, not literal settings values. The command uses pinned Node/npm. Other settings keys and existing package entries are preserved; foreign npm overrides or Gentle declarations refuse. Preview is disclosure, not authority or a backup; confirm only the exact fresh inspected selection.
 

@@ -139,7 +139,7 @@ func userMainSDKOwnedStockPreflight(t *testing.T, selected, worker bool) {
 	}
 	settingsValues := map[string]any{
 		"packages":   []string{filepath.Join(finalRoot, "prefix/lib/node_modules/gentle-pi")},
-		"npmCommand": []string{filepath.Join(finalRoot, "runtime/node/bin/node"), filepath.Join(finalRoot, "runtime/node/lib/node_modules/npm/bin/npm-cli.js"), "--prefix", filepath.Join(finalRoot, "prefix")},
+		"npmCommand": []string{filepath.Join(finalRoot, "runtime/node/bin/node"), filepath.Join(finalRoot, "runtime/node/lib/node_modules/npm/bin/npm-cli.js")},
 	}
 	if selected {
 		settingsValues["extensions"] = []string{"-builtin:mcp"}

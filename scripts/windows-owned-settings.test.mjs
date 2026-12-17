@@ -17,7 +17,7 @@ const body = source.slice(start, finish);
 const root = 'R:\\Owned Settings Fixture', agent = path.join(root, 'agent');
 const expected = {
   packages: [path.join(root, 'prefix/node_modules/gentle-pi')],
-  npmCommand: [path.join(root, 'runtime/node/node.exe'), path.join(root, 'runtime/node/node_modules/npm/bin/npm-cli.js'), '--prefix', path.join(root, 'prefix')],
+  npmCommand: [path.join(root, 'runtime/node/node.exe'), path.join(root, 'runtime/node/node_modules/npm/bin/npm-cli.js')],
 };
 const refusal = 'Windows provision refused: owned package/settings bindings changed';
 const copy = () => JSON.parse(JSON.stringify(expected));

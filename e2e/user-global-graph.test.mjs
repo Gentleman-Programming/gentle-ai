@@ -22,7 +22,7 @@ async function compareGraph(observed, expected, lock, retainedPaths) {
     root, finalPrefix, finalRoot, packageRoot, path, pathToFileURL, Buffer, verifyingSelectedSDK: false,
     observed, lock, retained: { paths: retainedPaths }, preparing: false,
     settings: { packages: [packageRoot], npmCommand: [path.join(finalRoot, 'runtime/node/bin/node'),
-      path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js'), '--prefix', finalPrefix] },
+      path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js')] },
     graphPath: '/fixture/graph.json',
     read: name => { assert.equal(name, '/fixture/graph.json'); return witness; },
     writeExclusive: () => { assert.fail('verification must not rewrite the graph witness'); },
