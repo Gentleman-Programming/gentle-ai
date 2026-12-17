@@ -681,7 +681,8 @@ def run_plan(ctx, tui, *, busy_update=False):
         ctx.log('reopened the published installation in the same terminal; requested normal exit')
     else:
         tui.send('Enter')
-    screen = tui.wait(lambda s: EXIT_MARK in s, 30, 'installer exit')
+    exit_step = 'installer exit' if busy_update else 'exit after Enter: finish'
+    screen = tui.wait(lambda s: EXIT_MARK in s, 30, exit_step)
     if EXIT_MARK + '0' not in screen:
         raise Fail(f'gentle-ai exited non-zero after a completed install: {screen_digest(screen)}')
 

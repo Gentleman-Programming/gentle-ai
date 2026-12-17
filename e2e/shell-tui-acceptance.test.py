@@ -115,6 +115,14 @@ class ScreenParsing(unittest.TestCase):
         self.assertEqual(acc.new_rows(MANAGE, after), ['experience write refused'])
         self.assertEqual(acc.new_rows(MANAGE, MANAGE), [])
 
+    def test_regular_plan_keeps_enter_exit_diagnostic(self):
+        tui = Mock()
+        tui.wait.side_effect = ['Enter: finish', acc.EXIT_MARK + '0']
+        acc.run_plan(Mock(), tui)
+        self.assertEqual([args[0] for args in tui.send.call_args_list], [('Enter',), ('Enter',)])
+        tui.snap.assert_called_once_with('result', 'Enter: finish')
+        self.assertEqual(tui.wait.call_args[0][1:], (30, 'exit after Enter: finish'))
+
     def test_reopened_shell_waits_for_empty_editor(self):
         warning = 'Warning: No models available. Use /login to log into a provider via OAuth or API key.'
         self.assertFalse(acc.shell_prompt_ready(warning))
