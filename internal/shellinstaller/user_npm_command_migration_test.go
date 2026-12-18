@@ -1,6 +1,7 @@
 package shellinstaller
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -35,12 +36,13 @@ func TestUserMigrateLegacyNpmCommandRewritesExactLegacy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(settings, append(original, '\n'), 0600); err != nil {
+		original = append(original, '\n')
+		if err := os.WriteFile(settings, original, 0600); err != nil {
 			t.Fatal(err)
 		}
-		migrated, err := userMigrateLegacyNpmCommand(settings, current, legacy)
-		if err != nil || !migrated {
-			t.Fatalf("%s: exact legacy npmCommand was not migrated: migrated=%v err=%v", name, migrated, err)
+		restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+		if err != nil || restore == nil {
+			t.Fatalf("%s: exact legacy npmCommand was not migrated: restorePresent=%v err=%v", name, restore != nil, err)
 		}
 		data, err := os.ReadFile(settings)
 		if err != nil {
@@ -70,14 +72,61 @@ func TestUserMigrateLegacyNpmCommandRewritesExactLegacy(t *testing.T) {
 			t.Fatalf("%s: migrated settings mode = %v, want regular 0600", name, info.Mode())
 		}
 		// A second update run sees the current command and migrates nothing.
-		migrated, err = userMigrateLegacyNpmCommand(settings, current, legacy)
-		if err != nil || migrated {
-			t.Fatalf("%s: current npmCommand must not be migrated again: migrated=%v err=%v", name, migrated, err)
+		againRestore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+		if err != nil || againRestore != nil {
+			t.Fatalf("%s: current npmCommand must not be migrated again: restorePresent=%v err=%v", name, againRestore != nil, err)
 		}
 		again, err := os.ReadFile(settings)
 		if err != nil || string(again) != string(data) {
 			t.Fatalf("%s: idempotent migration rewrote settings: %v", name, err)
 		}
+		// The restore closure puts the recorded bytes back exactly.
+		if err := restore(); err != nil {
+			t.Fatalf("%s: restore failed: %v", name, err)
+		}
+		restored, err := os.ReadFile(settings)
+		if err != nil || !bytes.Equal(restored, original) {
+			t.Fatalf("%s: restore did not return the recorded bytes: %v", name, err)
+		}
+	}
+}
+
+// The restore closure must not overwrite a newer save made after migration:
+// it refuses and leaves the file untouched.
+func TestUserMigrateLegacyNpmCommandRestoreRefusesNewerSave(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userWindowsNpmCommands(root)
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{"packages": []string{"npm:gentle-pi"}, "npmCommand": legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(original, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err != nil || restore == nil {
+		t.Fatalf("migration failed: restorePresent=%v err=%v", restore != nil, err)
+	}
+	var settingsValue map[string]any
+	data, err := os.ReadFile(settings)
+	if err != nil || json.Unmarshal(data, &settingsValue) != nil {
+		t.Fatal(err)
+	}
+	settingsValue["theme"] = "light"
+	newer, err := json.Marshal(settingsValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer = append(newer, '\n')
+	if err := os.WriteFile(settings, newer, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(); err == nil {
+		t.Fatal("restore must refuse to overwrite a newer save")
+	}
+	if kept, err := os.ReadFile(settings); err != nil || !bytes.Equal(kept, newer) {
+		t.Fatalf("restore changed a newer save: %v", err)
 	}
 }
 
@@ -102,21 +151,19 @@ func TestUserMigrateLegacyNpmCommandLeavesEveryOtherValueUntouched(t *testing.T)
 		"foreign-prefix": settings([]string{legacy[0], legacy[1], "--prefix", filepath.Join(root, "foreign")}),
 		"extra-argument": settings(append(slices.Clone(legacy), "--global")),
 		"reordered":      settings([]string{legacy[1], legacy[0], "--prefix", legacy[3]}),
-		"non-string":     settings([]string{legacy[0], legacy[1]}),
+		"non-string":     settings([]any{legacy[0], legacy[1], legacy[2], 4}),
 		"absent":         settings(map[string]any{"packages": []string{"npm:gentle-pi"}}),
 		"malformed":      []byte("{\"npmCommand\":"),
 		"non-object":     []byte("[\"npm:gentle-pi\"]\n"),
 	}
-	// A numeric legacy element serializes as non-string and must never match.
-	cases["non-string"] = settings([]any{legacy[0], legacy[1], legacy[2], 4})
 	for name, content := range cases {
 		path := filepath.Join(t.TempDir(), name+".json")
 		if err := os.WriteFile(path, content, 0600); err != nil {
 			t.Fatal(err)
 		}
-		migrated, err := userMigrateLegacyNpmCommand(path, current, legacy)
-		if err != nil || migrated {
-			t.Fatalf("%s: value must stay untouched: migrated=%v err=%v", name, migrated, err)
+		restore, err := userMigrateLegacyNpmCommand(path, current, legacy)
+		if err != nil || restore != nil {
+			t.Fatalf("%s: value must stay untouched: restorePresent=%v err=%v", name, restore != nil, err)
 		}
 		after, err := os.ReadFile(path)
 		if err != nil || string(after) != string(content) {
@@ -124,8 +171,35 @@ func TestUserMigrateLegacyNpmCommandLeavesEveryOtherValueUntouched(t *testing.T)
 		}
 	}
 	missing := filepath.Join(t.TempDir(), "absent", "settings.json")
-	if migrated, err := userMigrateLegacyNpmCommand(missing, current, legacy); err != nil || migrated {
-		t.Fatalf("missing settings must be a no-op: migrated=%v err=%v", migrated, err)
+	if restore, err := userMigrateLegacyNpmCommand(missing, current, legacy); err != nil || restore != nil {
+		t.Fatalf("missing settings must be a no-op: restorePresent=%v err=%v", restore != nil, err)
+	}
+}
+
+// Compare-before-replace refuses to commit over a newer version and replaces
+// only the bytes it read.
+func TestUserReplaceMigratedSettingsRefusesNewerContent(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original := []byte("{\"npmCommand\":[\"legacy\"]}\n")
+	migrated := []byte("{\"npmCommand\":[\"current\"]}\n")
+	newer := []byte("{\"npmCommand\":[\"legacy\"],\"theme\":\"light\"}\n")
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := userReplaceMigratedSettings(settings, original, migrated, 0600); err != nil {
+		t.Fatalf("matching expected bytes must replace: %v", err)
+	}
+	if got, err := os.ReadFile(settings); err != nil || !bytes.Equal(got, migrated) {
+		t.Fatalf("replacement differs: %v %q", err, got)
+	}
+	if err := os.WriteFile(settings, newer, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := userReplaceMigratedSettings(settings, original, migrated, 0600); err == nil {
+		t.Fatal("stale expected bytes must be refused")
+	}
+	if got, err := os.ReadFile(settings); err != nil || !bytes.Equal(got, newer) {
+		t.Fatalf("newer content was overwritten: %v %q", err, got)
 	}
 }
 
@@ -136,7 +210,7 @@ func TestUserMigrateLegacyNpmCommandRefusesNonRegularSettings(t *testing.T) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := userMigrateLegacyNpmCommand(directory, current, legacy); err == nil {
+	if restore, err := userMigrateLegacyNpmCommand(directory, current, legacy); err == nil || restore != nil {
 		t.Fatal("a directory at the settings path must be refused, not migrated")
 	}
 }

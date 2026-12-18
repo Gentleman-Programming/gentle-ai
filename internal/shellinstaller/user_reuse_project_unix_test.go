@@ -349,7 +349,7 @@ func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
 	if err := os.WriteFile(staged, []byte(recorded), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := userMigrateReusedSDKNpmCommand(filepath.Dir(staged), separatePrefix, destination, scope); err != nil {
+	if _, err := userMigrateReusedSDKNpmCommand(filepath.Dir(staged), separatePrefix, destination, scope); err != nil {
 		t.Fatalf("separate: migration failed: %v", err)
 	}
 	assertMigrated("separate", staged, separatePrefix, current)
@@ -364,7 +364,7 @@ func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(settingsJSON(separatePrefix, legacyAgent)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := userMigrateReusedSDKNpmCommand(sharedAgent, separatePrefix, destination, scope); err != nil {
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, separatePrefix, destination, scope); err != nil {
 		t.Fatalf("agent: migration failed: %v", err)
 	}
 	assertMigrated("agent", filepath.Join(sharedAgent, "settings.json"), separatePrefix, currentAgent)
@@ -373,17 +373,37 @@ func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(settingsJSON(sharedPrefix, legacyShared)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
 		t.Fatalf("shared: migration failed: %v", err)
 	}
 	assertMigrated("shared", filepath.Join(sharedAgent, "settings.json"), sharedPrefix, currentShared)
+
+	// Shared records the restore closure; a failed Shared update restores the
+	// original bytes before publication commits.
+	legacyBytes := settingsJSON(sharedPrefix, legacyShared)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(legacyBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope)
+	if err != nil || restore == nil {
+		t.Fatalf("shared: migration must return a restore closure: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(data) == legacyBytes {
+		t.Fatalf("shared: settings were not migrated before restore: %v", err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("shared: restore failed: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(data) != legacyBytes {
+		t.Fatalf("shared: restore did not return the recorded bytes: %v", err)
+	}
 	// A foreign prefix and a scope that rebuilds the SDK stay untouched.
 	foreign := []string{legacyShared[0], legacyShared[1], "--prefix", filepath.Join(parent, "foreign")}
 	foreignBytes := settingsJSON(sharedPrefix, foreign)
 	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(foreignBytes), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
 		t.Fatalf("foreign prefix: migration failed: %v", err)
 	}
 	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {
@@ -393,7 +413,7 @@ func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
 	if err != nil || rebuild.reused[UserComponentSDK] {
 		t.Fatalf("requested SDK must not be reused: %+v %v", rebuild, err)
 	}
-	if err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, rebuild); err != nil {
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, rebuild); err != nil {
 		t.Fatalf("rebuild scope: migration failed: %v", err)
 	}
 	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {

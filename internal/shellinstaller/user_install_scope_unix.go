@@ -143,20 +143,23 @@ func userReuseComponents(ctx context.Context, root string, req UserInstallReques
 
 // userMigrateReusedSDKNpmCommand migrates exactly the pre-#6528 legacy
 // four-element npmCommand in the settings file the reused-SDK readback is
-// about to verify. Agent is the staged agent for Separate and the selected
-// live Shared agent for Agent and Shared; the flow calls it after the fresh
-// selection confirmation and, for Agent, after the preimage and rollback
-// image were recorded, so a failed update restores the recorded bytes. Any
-// other value stays untouched so the provisioner verify keeps refusing it.
-func userMigrateReusedSDKNpmCommand(agent, finalPrefix, finalRoot string, scope userInstallScope) error {
+// about to verify and returns the restore closure that undoes that write while
+// the file still holds the migrated bytes. Agent is the staged agent for
+// Separate and the selected live Shared agent for Agent and Shared; the flow
+// calls it after the fresh selection confirmation and, for Agent, after the
+// preimage and rollback image were recorded, so a failed update restores the
+// recorded bytes. Any other value stays untouched so the provisioner verify
+// keeps refusing it.
+func userMigrateReusedSDKNpmCommand(agent, finalPrefix, finalRoot string, scope userInstallScope) (func() error, error) {
 	if !scope.reused[UserComponentSDK] {
-		return nil
+		return nil, nil
 	}
 	current, legacy := userUnixNpmCommands(finalRoot, finalPrefix)
-	if _, err := userMigrateLegacyNpmCommand(filepath.Join(agent, "settings.json"), current, legacy); err != nil {
-		return fmt.Errorf("legacy npmCommand migration: %w", err)
+	restore, err := userMigrateLegacyNpmCommand(filepath.Join(agent, "settings.json"), current, legacy)
+	if err != nil {
+		return nil, fmt.Errorf("legacy npmCommand migration: %w", err)
 	}
-	return nil
+	return restore, nil
 }
 
 // userSDKReusePaths is every SDK-owned path of a recorded installation that

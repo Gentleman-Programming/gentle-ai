@@ -181,7 +181,7 @@ try {
     $fixtureSummary = Read-Bounded $fixtureReport 4096
     $fixtures = $fixtureSummary | ConvertFrom-Json
     $badOutcomes = @($fixtures.outcomes | Where-Object { $_.expected -cnotin @('accept','reject') -or $_.observed -cne $_.expected -or $_.infrastructure -eq $true -or $_.assertionCode })
-    $result.SettingsFixturePassed = $fixtures.schema -ceq 'windows-owned-settings-fixtures/v2' -and $fixtures.total -eq 37 -and $fixtures.passed -eq 37 -and $fixtures.failed -eq 0 -and @($fixtures.outcomes).Count -eq 37 -and @($fixtures.outcomes.name | Sort-Object -Unique).Count -eq 37 -and $badOutcomes.Count -eq 0 -and $fixtureView -match ('(?m)^G35_' + $marker + '_settings_RC=0 *$')
+    $result.SettingsFixturePassed = $fixtures.schema -ceq 'windows-owned-settings-fixtures/v2' -and $fixtures.total -eq 43 -and $fixtures.passed -eq 43 -and $fixtures.failed -eq 0 -and @($fixtures.outcomes).Count -eq 43 -and @($fixtures.outcomes.name | Sort-Object -Unique).Count -eq 43 -and $badOutcomes.Count -eq 0 -and $fixtureView -match ('(?m)^G35_' + $marker + '_settings_RC=0 *$')
     if (-not $result.SettingsFixturePassed) { throw 'Owned-settings fixture assertion failed; complete typed report retained' }
     foreach ($entry in @(@('gentle-shell','gentle1','Gentle'),@('pi','pi1','Pi'),@('gentle-shell','gentle2','Gentle'),@('pi','pi2','Pi'))) {
         $app = $entry[0]; $phase = $entry[1]; $property = $entry[2]

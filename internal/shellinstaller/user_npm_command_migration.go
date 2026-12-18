@@ -1,6 +1,7 @@
 package shellinstaller
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,36 +69,63 @@ func userMigratedSettings(data []byte, current, legacy []string) ([]byte, bool) 
 	return append(migrated, '\n'), true
 }
 
+// userRequireSettingsUnchanged refuses a replacement whose expected bytes no
+// longer match the selected settings file, so a newer save is never
+// overwritten. It re-inspects the physical file immediately before the
+// replacement is committed.
+func userRequireSettingsUnchanged(path string, expected []byte) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("settings changed during legacy npmCommand migration: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != int64(len(expected)) {
+		return errors.New("settings changed during legacy npmCommand migration; refusing to overwrite newer content")
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("settings re-read during legacy npmCommand migration: %w", err)
+	}
+	if !bytes.Equal(current, expected) {
+		return errors.New("settings changed during legacy npmCommand migration; refusing to overwrite newer content")
+	}
+	return nil
+}
+
 // userMigrateLegacyNpmCommand rewrites, in place and atomically, a settings
 // file whose npmCommand is exactly the pre-#6528 legacy command into the
-// current two-element command, keeping its recorded mode. It reports true when
-// it migrated. A missing file is a no-op; a non-regular or oversized file is
-// refused. Every value that is not the exact legacy command stays untouched so
-// the provisioner verify keeps refusing it.
-func userMigrateLegacyNpmCommand(settingsPath string, current, legacy []string) (bool, error) {
+// current two-element command, keeping its recorded mode, and only if the file
+// still holds the bytes it read. It returns a restore closure that puts the
+// original bytes back only while the file still holds the migrated bytes; the
+// closure is nil when nothing migrated. A missing file is a no-op; a
+// non-regular or oversized file is refused. Every value that is not the exact
+// legacy command stays untouched so the provisioner verify keeps refusing it.
+func userMigrateLegacyNpmCommand(settingsPath string, current, legacy []string) (restore func() error, err error) {
 	info, err := os.Lstat(settingsPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("legacy npmCommand inspection: %w", err)
+		return nil, fmt.Errorf("legacy npmCommand inspection: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return false, fmt.Errorf("legacy npmCommand settings %q is not a regular file", settingsPath)
+		return nil, fmt.Errorf("legacy npmCommand settings %q is not a regular file", settingsPath)
 	}
 	if info.Size() > userSettingsNpmCommandBound {
-		return false, fmt.Errorf("legacy npmCommand settings %q exceeds the file bound", settingsPath)
+		return nil, fmt.Errorf("legacy npmCommand settings %q exceeds the file bound", settingsPath)
 	}
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {
-		return false, fmt.Errorf("legacy npmCommand read: %w", err)
+		return nil, fmt.Errorf("legacy npmCommand read: %w", err)
 	}
 	migrated, ok := userMigratedSettings(data, current, legacy)
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
-	if err := userReplaceMigratedSettings(settingsPath, migrated, info.Mode().Perm()); err != nil {
-		return false, fmt.Errorf("legacy npmCommand replace: %w", err)
+	mode := info.Mode().Perm()
+	if err := userReplaceMigratedSettings(settingsPath, data, migrated, mode); err != nil {
+		return nil, fmt.Errorf("legacy npmCommand replace: %w", err)
 	}
-	return true, nil
+	return func() error {
+		return userReplaceMigratedSettings(settingsPath, migrated, data, mode)
+	}, nil
 }
