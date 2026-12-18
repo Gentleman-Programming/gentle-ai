@@ -516,6 +516,13 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	if err = userNativeReadback(ctx, filepath.Join(pkg, ".gentle-ai")); err != nil {
 		return result, fmt.Errorf("native supplier readback: %w", err)
 	}
+	// The reused-SDK readback below verifies settings.npmCommand against the
+	// current two-element command. Migrate exactly the pre-#6528 legacy value
+	// here: after the fresh selection confirmation and, for the Agent mode,
+	// after its preimage and rollback image were recorded.
+	if err = userMigrateReusedSDKNpmCommand(agent, finalPrefix, req.Destination, scope); err != nil {
+		return result, err
+	}
 	if err = userPostNativeReadback(ctx, root, prefix, agent, finalPrefix, req.Destination, req.Mode, scope, existing); err != nil {
 		return result, fmt.Errorf("post-native global readback: %w", err)
 	}

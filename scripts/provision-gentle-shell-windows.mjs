@@ -538,7 +538,16 @@ if (observedSettings === null || typeof observedSettings !== 'object' || Array.i
     Object.keys(observedSettings).some(key => !settingsKeys.includes(key)) ||
     Object.entries(mutableSettings).some(([key, valid]) => Object.hasOwn(observedSettings, key) && !valid(observedSettings[key])) ||
     (Object.hasOwn(observedSettings, 'extensions') && JSON.stringify(observedSettings.extensions) !== '["-builtin:codemode"]') ||
-    JSON.stringify({ packages: observedSettings.packages, npmCommand: observedSettings.npmCommand }) !== JSON.stringify(settings)) {
+    (() => {
+      // Pre-#6528 installations record the managed prefix inside npmCommand.
+      // The reused-SDK update stage migrates exactly that value before
+      // publication (userMigrateLegacyNpmCommand in internal/shellinstaller);
+      // read-only verification still accepts it so an untouched installation
+      // stays verified. Any other value is refused.
+      const recorded = JSON.stringify({ packages: observedSettings.packages, npmCommand: observedSettings.npmCommand });
+      const legacy = JSON.stringify({ ...settings, npmCommand: [...settings.npmCommand, '--prefix', path.join(finalRoot, 'prefix')] });
+      return recorded !== JSON.stringify(settings) && recorded !== legacy;
+    })()) {
   reject('owned package/settings bindings changed');
 }
 if (!read(lockPath).equals(lockBytes)) reject('source lock changed');

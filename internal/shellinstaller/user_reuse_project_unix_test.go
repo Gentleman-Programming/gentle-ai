@@ -5,6 +5,7 @@ package shellinstaller
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -291,5 +292,111 @@ func TestUserPostNativeReadbackVerifiesReusedMainSelection(t *testing.T) {
 	want := userMainSDKSelectedAction + "|/stage|/final|/stage/prefix|/stage/agent|main-sha"
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("reused Main SDK readback = %q, want [%q]", calls, want)
+	}
+}
+
+// A reused-SDK update verifies the recorded settings against the current
+// two-element npmCommand. Installations recorded before #6528 still carry the
+// four-element command with the managed prefix; just before the readback the
+// flow migrates exactly that value: the staged agent for Separate and the
+// selected live Shared agent for Agent and Shared, after the fresh selection
+// confirmation and any agent preimage and rollback image were recorded. Every
+// other value stays untouched so the provisioner verify keeps refusing it.
+func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
+	settingsJSON := func(finalPrefix string, command []string) string {
+		encoded, err := json.MarshalIndent(map[string]any{
+			"packages":   []string{filepath.Join(finalPrefix, "lib/node_modules/gentle-pi")},
+			"npmCommand": command,
+		}, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(append(encoded, '\n'))
+	}
+	assertMigrated := func(name, path, finalPrefix string, current []string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: settings missing after migration: %v", name, err)
+		}
+		var got struct {
+			Packages   []string `json:"packages"`
+			NpmCommand []string `json:"npmCommand"`
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatalf("%s: settings are not valid JSON: %v", name, err)
+		}
+		if len(got.NpmCommand) != 2 || got.NpmCommand[0] != current[0] || got.NpmCommand[1] != current[1] {
+			t.Fatalf("%s: legacy npmCommand was not migrated: %v", name, got.NpmCommand)
+		}
+		if len(got.Packages) != 1 || got.Packages[0] != filepath.Join(finalPrefix, "lib/node_modules/gentle-pi") {
+			t.Fatalf("%s: migration changed packages: %v", name, got.Packages)
+		}
+	}
+	scope := userReuseSDKScope(t)
+	parent := userUnixTempRoot(t)
+	destination := filepath.Join(parent, "install")
+	sharedAgent, sharedPrefix := filepath.Join(parent, "shared", "agent"), filepath.Join(parent, "shared", "prefix")
+	separatePrefix := filepath.Join(destination, "prefix")
+	// Separate: the staged agent is the file the readback verifies; the
+	// published destination keeps its recorded bytes until publication.
+	current, legacy := userUnixNpmCommands(destination, separatePrefix)
+	recorded := settingsJSON(separatePrefix, legacy)
+	staged := filepath.Join(parent, "stage", "installed", "agent", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(staged), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte(recorded), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := userMigrateReusedSDKNpmCommand(filepath.Dir(staged), separatePrefix, destination, scope); err != nil {
+		t.Fatalf("separate: migration failed: %v", err)
+	}
+	assertMigrated("separate", staged, separatePrefix, current)
+	if _, err := os.Lstat(filepath.Join(destination, "agent", "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("separate: migration must only rewrite the staged agent, destination changed: %v", err)
+	}
+	// Agent: the selected live Shared agent is the verified file.
+	if err := os.MkdirAll(sharedAgent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	currentAgent, legacyAgent := userUnixNpmCommands(destination, separatePrefix)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(settingsJSON(separatePrefix, legacyAgent)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := userMigrateReusedSDKNpmCommand(sharedAgent, separatePrefix, destination, scope); err != nil {
+		t.Fatalf("agent: migration failed: %v", err)
+	}
+	assertMigrated("agent", filepath.Join(sharedAgent, "settings.json"), separatePrefix, currentAgent)
+	// Shared: the live Shared agent uses the Shared prefix.
+	currentShared, legacyShared := userUnixNpmCommands(destination, sharedPrefix)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(settingsJSON(sharedPrefix, legacyShared)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
+		t.Fatalf("shared: migration failed: %v", err)
+	}
+	assertMigrated("shared", filepath.Join(sharedAgent, "settings.json"), sharedPrefix, currentShared)
+	// A foreign prefix and a scope that rebuilds the SDK stay untouched.
+	foreign := []string{legacyShared[0], legacyShared[1], "--prefix", filepath.Join(parent, "foreign")}
+	foreignBytes := settingsJSON(sharedPrefix, foreign)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(foreignBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
+		t.Fatalf("foreign prefix: migration failed: %v", err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {
+		t.Fatalf("foreign prefix settings must stay untouched: %v", err)
+	}
+	rebuild, err := userInstallScopeOf(UserInstallRequest{Scope: UserComponentSDK})
+	if err != nil || rebuild.reused[UserComponentSDK] {
+		t.Fatalf("requested SDK must not be reused: %+v %v", rebuild, err)
+	}
+	if err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, rebuild); err != nil {
+		t.Fatalf("rebuild scope: migration failed: %v", err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {
+		t.Fatalf("non-reused SDK settings must stay untouched: %v", err)
 	}
 }

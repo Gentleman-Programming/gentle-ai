@@ -39,7 +39,7 @@ foreach ($path in @('R:\', $work)) {
     }
 }
 # Gate above precedes all product operations. No SDK, network helper, or replacement installer here.
-if ((Get-FileHash -LiteralPath 'C:\lab-input\windows-owned-settings.test.mjs' -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'e21fd9918e0d6ba3de6a9dca34228c8836935fc8ae78f5aa2e8871f7a1091c17') {
+if ((Get-FileHash -LiteralPath 'C:\lab-input\windows-owned-settings.test.mjs' -Algorithm SHA256).Hash.ToLowerInvariant() -cne '192822fdf331e346c9f3d23d9287e3e4fae631417abe284c8ebf83c394885ee6') {
     throw 'Owned settings fixture digest differs; no product execution'
 }
 $channel = (Read-Bounded 'C:\lab-input\selected-channel.data-only.txt' 32).Trim()
