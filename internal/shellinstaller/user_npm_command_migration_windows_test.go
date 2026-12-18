@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,5 +83,49 @@ func TestUserWindowsReuseComponentsMigratesLegacyNpmCommand(t *testing.T) {
 		if !bytes.Equal(staged, recorded) {
 			t.Fatalf("%s: non-legacy npmCommand must stay untouched for verify to refuse: %s", name, staged)
 		}
+	}
+}
+
+// A replacement that already renamed but failed its readback is committed:
+// the migration keeps its restore closure available so a Shared update can
+// undo it before publication commits.
+func TestUserMigrateLegacyNpmCommandKeepsRestoreAfterCommittedReadbackFailure(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userWindowsNpmCommands(root)
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := userWindowsMigrationReadback
+	t.Cleanup(func() { userWindowsMigrationReadback = previous })
+	failures := 1
+	userWindowsMigrationReadback = func(path string, bound int64) ([]byte, error) {
+		if failures > 0 {
+			failures--
+			return nil, errors.New("injected readback failure")
+		}
+		return previous(path, bound)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err == nil || restore == nil {
+		t.Fatalf("committed replacement with readback failure must keep restoration: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("restore after committed readback failure: %v", err)
+	}
+	got, err := os.ReadFile(settings)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("restore did not return the recorded bytes: %v", err)
+	}
+	if _, err := os.Lstat(settings + ".replace-new"); !os.IsNotExist(err) {
+		t.Fatalf("committed replacement left its staged sibling: %v", err)
 	}
 }

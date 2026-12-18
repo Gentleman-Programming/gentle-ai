@@ -3,6 +3,8 @@ package shellinstaller
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -186,8 +188,9 @@ func TestUserReplaceMigratedSettingsRefusesNewerContent(t *testing.T) {
 	if err := os.WriteFile(settings, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := userReplaceMigratedSettings(settings, original, migrated, 0600); err != nil {
-		t.Fatalf("matching expected bytes must replace: %v", err)
+	committed, err := userReplaceMigratedSettings(settings, original, migrated, 0600)
+	if err != nil || !committed {
+		t.Fatalf("matching expected bytes must replace: committed=%v err=%v", committed, err)
 	}
 	if got, err := os.ReadFile(settings); err != nil || !bytes.Equal(got, migrated) {
 		t.Fatalf("replacement differs: %v %q", err, got)
@@ -195,8 +198,9 @@ func TestUserReplaceMigratedSettingsRefusesNewerContent(t *testing.T) {
 	if err := os.WriteFile(settings, newer, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := userReplaceMigratedSettings(settings, original, migrated, 0600); err == nil {
-		t.Fatal("stale expected bytes must be refused")
+	committed, err = userReplaceMigratedSettings(settings, original, migrated, 0600)
+	if err == nil || committed || !errors.Is(err, errUserSettingsNpmCommandChanged) {
+		t.Fatalf("stale expected bytes must be refused before commit: committed=%v err=%v", committed, err)
 	}
 	if got, err := os.ReadFile(settings); err != nil || !bytes.Equal(got, newer) {
 		t.Fatalf("newer content was overwritten: %v %q", err, got)
@@ -212,5 +216,152 @@ func TestUserMigrateLegacyNpmCommandRefusesNonRegularSettings(t *testing.T) {
 	}
 	if restore, err := userMigrateLegacyNpmCommand(directory, current, legacy); err == nil || restore != nil {
 		t.Fatal("a directory at the settings path must be refused, not migrated")
+	}
+}
+
+// A save observed between the read and the replacement is preserved: the
+// migration re-reads the newer bytes and migrates that version instead of
+// overwriting the save or failing the update.
+func TestUserMigrateLegacyNpmCommandRetriesNewerSave(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userWindowsNpmCommands(root)
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(original, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := userLegacyNpmCommandAfterRead
+	t.Cleanup(func() { userLegacyNpmCommandAfterRead = previous })
+	saves := 0
+	userLegacyNpmCommandAfterRead = func(path string) {
+		if saves > 0 {
+			return
+		}
+		saves++
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var value map[string]any
+		if unmarshalErr := json.Unmarshal(data, &value); unmarshalErr != nil {
+			t.Fatal(unmarshalErr)
+		}
+		value["theme"] = "light"
+		newer, marshalErr := json.Marshal(value)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if writeErr := os.WriteFile(path, append(newer, '\n'), 0600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err != nil || restore == nil {
+		t.Fatalf("newer save must be re-read and migrated: restorePresent=%v err=%v", restore != nil, err)
+	}
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Theme      string   `json:"theme"`
+		NpmCommand []string `json:"npmCommand"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("migrated settings are not valid JSON: %v", err)
+	}
+	if got.Theme != "light" || !slices.Equal(got.NpmCommand, current) {
+		t.Fatalf("newer save was not preserved with the migration: %+v", got)
+	}
+}
+
+// A file that keeps changing across every attempt is left for the provisioner
+// verify to judge: the migration neither overwrites the saves nor fails the
+// update that would trigger a rollback.
+func TestUserMigrateLegacyNpmCommandLeavesConstantlyChangingSave(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userWindowsNpmCommands(root)
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(original, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := userLegacyNpmCommandAfterRead
+	t.Cleanup(func() { userLegacyNpmCommandAfterRead = previous })
+	attempts := 0
+	userLegacyNpmCommandAfterRead = func(path string) {
+		attempts++
+		value := map[string]any{
+			"packages":   []string{"npm:gentle-pi"},
+			"npmCommand": legacy,
+			"theme":      fmt.Sprintf("save-%d", attempts),
+		}
+		encoded, marshalErr := json.Marshal(value)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if writeErr := os.WriteFile(path, append(encoded, '\n'), 0600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err != nil || restore != nil {
+		t.Fatalf("changing file must be left untouched without failing: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if attempts != userLegacyNpmCommandAttempts {
+		t.Fatalf("attempts = %d, want %d", attempts, userLegacyNpmCommandAttempts)
+	}
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Theme      string   `json:"theme"`
+		NpmCommand []string `json:"npmCommand"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("untouched settings are not valid JSON: %v", err)
+	}
+	if got.Theme != fmt.Sprintf("save-%d", attempts) || !slices.Equal(got.NpmCommand, legacy) {
+		t.Fatalf("migration overwrote the save: %+v", got)
+	}
+}
+
+// Only siblings carrying this migration's own output are recognized and
+// removed; anything else is left for the refusal diagnostic.
+func TestUserMigrationSiblingRecognized(t *testing.T) {
+	replacement := []byte("{\n  \"packages\": [\"npm:gentle-pi\"],\n  \"npmCommand\": [\"/node\", \"/npm-cli.js\"]\n}\n")
+	cases := []struct {
+		name    string
+		content []byte
+		want    bool
+	}{
+		{"exact", replacement, true},
+		{"same-command-other-preferences", []byte("{\"packages\":[\"npm:gentle-pi\"],\"npmCommand\":[\"/node\",\"/npm-cli.js\"],\"theme\":\"light\"}\n"), true},
+		{"other-command", []byte("{\"packages\":[\"npm:gentle-pi\"],\"npmCommand\":[\"/node\",\"/npm-cli.js\",\"--prefix\",\"/foreign\"]}\n"), false},
+		{"not-json", []byte("foreign\n"), false},
+		{"not-settings", []byte("{\"other\":true}\n"), false},
+	}
+	for _, c := range cases {
+		path := filepath.Join(t.TempDir(), c.name)
+		if err := os.WriteFile(path, c.content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := userMigrationSiblingRecognized(path, replacement)
+		if err != nil || got != c.want {
+			t.Fatalf("%s: recognized=%v err=%v want %v", c.name, got, err, c.want)
+		}
 	}
 }

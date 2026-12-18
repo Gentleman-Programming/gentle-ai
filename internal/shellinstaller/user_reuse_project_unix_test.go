@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -418,5 +420,114 @@ func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
 	}
 	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {
 		t.Fatalf("non-reused SDK settings must stay untouched: %v", err)
+	}
+}
+
+// An interrupted migration that left its own sibling is recovered: the
+// sibling is recognized as this migration's output and replaced, while an
+// unrecognized entry is refused with its path and left untouched.
+func TestUserMigrateLegacyNpmCommandRecoversInterruptedSibling(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userUnixNpmCommands(root, filepath.Join(root, "prefix"))
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	migrated, ok := userMigratedSettings(original, current, legacy)
+	if !ok {
+		t.Fatal("fixture did not migrate")
+	}
+	sibling := settings + ".gentle-npm-command"
+	if err := os.WriteFile(sibling, migrated, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err != nil || restore == nil {
+		t.Fatalf("recognized interrupted sibling must be recovered: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("recovered sibling was left behind: %v", err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || !bytes.Equal(data, migrated) {
+		t.Fatalf("settings were not migrated after recovery: %v", err)
+	}
+}
+
+func TestUserMigrateLegacyNpmCommandRefusesUnrecognizedSibling(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userUnixNpmCommands(root, filepath.Join(root, "prefix"))
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sibling := settings + ".gentle-npm-command"
+	foreign := []byte("another writer\n")
+	if err := os.WriteFile(sibling, foreign, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err == nil || restore != nil || !strings.Contains(err.Error(), sibling) {
+		t.Fatalf("unrecognized sibling must be refused with its path: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("settings changed despite refusal: %v", err)
+	}
+	if data, err := os.ReadFile(sibling); err != nil || !bytes.Equal(data, foreign) {
+		t.Fatalf("unrecognized sibling was modified: %v", err)
+	}
+}
+
+// A committed replacement whose directory sync fails still hands its restore
+// closure to the caller so a Shared update can undo it before publication.
+func TestUserMigrateLegacyNpmCommandKeepsRestoreAfterCommittedSyncFailure(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userUnixNpmCommands(root, filepath.Join(root, "prefix"))
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := userMigrateDirectorySync
+	t.Cleanup(func() { userMigrateDirectorySync = previous })
+	failures := 1
+	userMigrateDirectorySync = func(path string) error {
+		if failures > 0 {
+			failures--
+			return errors.New("injected directory sync failure")
+		}
+		return previous(path)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err == nil || restore == nil {
+		t.Fatalf("committed replacement with sync failure must keep restoration: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("restore after committed sync failure: %v", err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("restore did not return the recorded bytes: %v", err)
 	}
 }

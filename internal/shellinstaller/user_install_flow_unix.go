@@ -521,15 +521,13 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	// here: after the fresh selection confirmation and, for the Agent mode,
 	// after its preimage and rollback image were recorded.
 	restoreNpmCommand, err := userMigrateReusedSDKNpmCommand(agent, finalPrefix, req.Destination, scope)
-	if err != nil {
-		return result, err
-	}
 	if restoreNpmCommand != nil && req.Mode == "shared" {
 		// A Shared reused-SDK update writes the selected live agent before
 		// publication; restore the recorded settings if the update fails
-		// before publication commits. A published installation keeps the
-		// migrated command. Agent mode is restored by its rollback image and
-		// Separate migrates only its discarded private stage.
+		// before publication commits, including a committed replacement whose
+		// tail failed. A published installation keeps the migrated command.
+		// Agent mode is restored by its rollback image and Separate migrates
+		// only its discarded private stage.
 		defer func() {
 			if err == nil || *published {
 				return
@@ -538,6 +536,9 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 				err = errors.Join(err, fmt.Errorf("legacy npmCommand restore: %w", restoreErr))
 			}
 		}()
+	}
+	if err != nil {
+		return result, err
 	}
 	if err = userPostNativeReadback(ctx, root, prefix, agent, finalPrefix, req.Destination, req.Mode, scope, existing); err != nil {
 		return result, fmt.Errorf("post-native global readback: %w", err)
