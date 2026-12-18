@@ -512,8 +512,11 @@ if (config?.home !== 'isolated' || Object.keys(config).sort().join(',') !== 'hom
     entry === null || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).sort().join(',') !== 'at,gentleAi,gentlePi' ||
     entry.gentleAi !== nativeVersion || entry.gentlePi !== gentleMetadata.version || typeof entry.at !== 'string' ||
     !Number.isFinite(Date.parse(entry.at))) reject('owned Shell provisioning binding changed');
+// Pi prepends this npmCommand to every npm call. Its npm: installs append their
+// own --prefix, but a git extension's dependency install runs npm in the clone
+// without one; a --prefix here would make npm prune the managed prefix.
 const settingsPath = path.join(agent, 'settings.json');
-const settings = { packages: [path.join(finalRoot, 'prefix/node_modules/gentle-pi')], npmCommand: [path.join(finalRoot, 'runtime/node/node.exe'), path.join(finalRoot, 'runtime/node/node_modules/npm/bin/npm-cli.js'), '--prefix', path.join(finalRoot, 'prefix')] };
+const settings = { packages: [path.join(finalRoot, 'prefix/node_modules/gentle-pi')], npmCommand: [path.join(finalRoot, 'runtime/node/node.exe'), path.join(finalRoot, 'runtime/node/node_modules/npm/bin/npm-cli.js')] };
 if (declaredCompanion) settings.packages.push(declaredCompanion);
 if (action === 'install') exclusive(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
 const observedSettings = JSON.parse(read(settingsPath));
@@ -535,7 +538,16 @@ if (observedSettings === null || typeof observedSettings !== 'object' || Array.i
     Object.keys(observedSettings).some(key => !settingsKeys.includes(key)) ||
     Object.entries(mutableSettings).some(([key, valid]) => Object.hasOwn(observedSettings, key) && !valid(observedSettings[key])) ||
     (Object.hasOwn(observedSettings, 'extensions') && JSON.stringify(observedSettings.extensions) !== '["-builtin:codemode"]') ||
-    JSON.stringify({ packages: observedSettings.packages, npmCommand: observedSettings.npmCommand }) !== JSON.stringify(settings)) {
+    (() => {
+      // Pre-#6528 installations record the managed prefix inside npmCommand.
+      // The reused-SDK update stage migrates exactly that value before
+      // publication (userMigrateLegacyNpmCommand in internal/shellinstaller);
+      // read-only verification still accepts it so an untouched installation
+      // stays verified. Any other value is refused.
+      const recorded = JSON.stringify({ packages: observedSettings.packages, npmCommand: observedSettings.npmCommand });
+      const legacy = JSON.stringify({ ...settings, npmCommand: [...settings.npmCommand, '--prefix', path.join(finalRoot, 'prefix')] });
+      return recorded !== JSON.stringify(settings) && recorded !== legacy;
+    })()) {
   reject('owned package/settings bindings changed');
 }
 if (!read(lockPath).equals(lockBytes)) reject('source lock changed');

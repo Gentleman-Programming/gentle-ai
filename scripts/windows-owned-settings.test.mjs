@@ -17,7 +17,7 @@ const body = source.slice(start, finish);
 const root = 'R:\\Owned Settings Fixture', agent = path.join(root, 'agent');
 const expected = {
   packages: [path.join(root, 'prefix/node_modules/gentle-pi')],
-  npmCommand: [path.join(root, 'runtime/node/node.exe'), path.join(root, 'runtime/node/node_modules/npm/bin/npm-cli.js'), '--prefix', path.join(root, 'prefix')],
+  npmCommand: [path.join(root, 'runtime/node/node.exe'), path.join(root, 'runtime/node/node_modules/npm/bin/npm-cli.js')],
 };
 const refusal = 'Windows provision refused: owned package/settings bindings changed';
 const copy = () => JSON.parse(JSON.stringify(expected));
@@ -30,6 +30,12 @@ const cases = [
   { name: 'theme-path-injection', value: { ...copy(), theme: 'R:\\Foreign\\theme' }, want: 'reject' },
   { name: 'changed-packages', value: { ...copy(), packages: ['R:\\Foreign Package'] }, want: 'reject' },
   { name: 'changed-npm-command', value: { ...copy(), npmCommand: ['R:\\Foreign Executable'] }, want: 'reject' },
+  { name: 'legacy-npm-command', value: { ...copy(), npmCommand: [...expected.npmCommand, '--prefix', path.join(root, 'prefix')] }, want: 'accept' },
+  { name: 'legacy-npm-command-foreign-prefix', value: { ...copy(), npmCommand: [...expected.npmCommand, '--prefix', path.join(root, 'foreign')] }, want: 'reject' },
+  { name: 'legacy-npm-command-forward-slash-prefix', value: { ...copy(), npmCommand: [...expected.npmCommand, '--prefix', path.join(root, 'prefix').replaceAll('\\', '/')] }, want: 'reject' },
+  { name: 'legacy-npm-command-trailing-slash', value: { ...copy(), npmCommand: [...expected.npmCommand, '--prefix', path.join(root, 'prefix') + '\\'] }, want: 'reject' },
+  { name: 'legacy-npm-command-duplicate-prefix', value: { ...copy(), npmCommand: [...expected.npmCommand, '--prefix', path.join(root, 'prefix'), '--prefix', path.join(root, 'prefix')] }, want: 'reject' },
+  { name: 'legacy-npm-command-missing-prefix-flag', value: { ...copy(), npmCommand: [...expected.npmCommand, path.join(root, 'prefix')] }, want: 'reject' },
   { name: 'missing-packages', value: { npmCommand: expected.npmCommand }, want: 'reject' },
   { name: 'missing-npm-command', value: { packages: expected.packages }, want: 'reject' },
   { name: 'null-settings', value: null, want: 'reject' },

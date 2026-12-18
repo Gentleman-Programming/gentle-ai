@@ -19,7 +19,7 @@ const body = source.slice(start, finish);
 const win = path.win32, root = 'R:\\Owned Settings Fixture', agent = win.join(root, 'agent');
 const owned = () => ({
   packages: [win.join(root, 'prefix/node_modules/gentle-pi')],
-  npmCommand: [win.join(root, 'runtime/node/node.exe'), win.join(root, 'runtime/node/node_modules/npm/bin/npm-cli.js'), '--prefix', win.join(root, 'prefix')],
+  npmCommand: [win.join(root, 'runtime/node/node.exe'), win.join(root, 'runtime/node/node_modules/npm/bin/npm-cli.js')],
 });
 const refusal = 'Windows provision refused: owned package/settings bindings changed';
 const cases = [
@@ -43,6 +43,13 @@ const cases = [
   ['thinking-type', { defaultThinkingLevel: ['high'] }, 'reject'],
   ['changed-packages', { packages: ['R:\\Foreign Package'] }, 'reject'],
   ['changed-npm-command', { npmCommand: ['R:\\Foreign Executable'] }, 'reject'],
+  ['legacy-npm-command', { npmCommand: [...owned().npmCommand, '--prefix', win.join(root, 'prefix')] }, 'accept'],
+  ['legacy-npm-command-foreign-prefix', { npmCommand: [...owned().npmCommand, '--prefix', win.join(root, 'foreign')] }, 'reject'],
+  ['legacy-npm-command-forward-slash-prefix', { npmCommand: [...owned().npmCommand, '--prefix', win.join(root, 'prefix').replaceAll('\\', '/')] }, 'reject'],
+  ['legacy-npm-command-trailing-slash', { npmCommand: [...owned().npmCommand, '--prefix', win.join(root, 'prefix') + '\\'] }, 'reject'],
+  ['legacy-npm-command-duplicate-prefix', { npmCommand: [...owned().npmCommand, '--prefix', win.join(root, 'prefix'), '--prefix', win.join(root, 'prefix')] }, 'reject'],
+  ['legacy-npm-command-missing-prefix-flag', { npmCommand: [...owned().npmCommand, win.join(root, 'prefix')] }, 'reject'],
+  ['legacy-npm-command-extra-argument', { npmCommand: [...owned().npmCommand, '--prefix', win.join(root, 'prefix'), '--global'] }, 'reject'],
   ['extension-injection', { extensions: ['-builtin:codemode', 'R:\\Foreign'] }, 'reject'],
   ['locked-companion', { packages: [...owned().packages, 'npm:gentle-engram@0.4.2'] }, 'accept', 'npm:gentle-engram@0.4.2'],
   ['foreign-companion-version', { packages: [...owned().packages, 'npm:gentle-engram@9.9.9'] }, 'reject', 'npm:gentle-engram@0.4.2'],

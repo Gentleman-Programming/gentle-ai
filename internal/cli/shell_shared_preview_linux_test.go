@@ -144,7 +144,7 @@ func assertShellSharedSettingsDisclosure(t *testing.T, output string, req shelli
 	}
 	after := append(append([]any{}, packages...), filepath.Join(req.SharedPrefix, "lib/node_modules/gentle-pi"))
 	command := []string{filepath.Join(req.Destination, "runtime/node/bin/node"),
-		filepath.Join(req.Destination, "runtime/node/lib/node_modules/npm/bin/npm-cli.js"), "--prefix", req.SharedPrefix}
+		filepath.Join(req.Destination, "runtime/node/lib/node_modules/npm/bin/npm-cli.js")}
 	// Ignore layout whitespace but require complete, ordered before/after values.
 	compact := strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "")
 	for _, want := range []string{
