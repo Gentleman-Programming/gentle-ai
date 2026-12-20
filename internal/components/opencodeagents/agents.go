@@ -101,15 +101,25 @@ func Entry(spec Spec) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read embedded prompt for %q: %w", spec.Name, err)
 	}
-	if spec.Name == "gentle-ai-verify" {
-		// Inline carriers must work even when no skills component is selected.
-		method, err := assets.Read("skills/_shared/verify-method.md")
-		if err != nil {
-			return nil, fmt.Errorf("read shared verification method: %w", err)
-		}
-		prompt = strings.ReplaceAll(prompt, "{{GENTLE_AI_VERIFY_METHOD}}", method)
+	prompt, err = inlineVerifyMethod(spec.Name, prompt)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"mode": "subagent", "hidden": !strings.HasPrefix(spec.Name, "gentle-ai-"), "description": spec.Description, "prompt": prompt, "permission": spec.Permission}, nil
+}
+
+// inlineVerifyMethod resolves the shared-method carrier for the verifier in both entry shapes. The
+// inlined carriers must work even when no skills component is selected, and the native V2 entry must
+// carry the same method as the legacy one because OpenCode V2 runs the emitted agent file.
+func inlineVerifyMethod(name, prompt string) (string, error) {
+	if name != "gentle-ai-verify" {
+		return prompt, nil
+	}
+	method, err := assets.Read("skills/_shared/verify-method.md")
+	if err != nil {
+		return "", fmt.Errorf("read shared verification method: %w", err)
+	}
+	return strings.ReplaceAll(prompt, "{{GENTLE_AI_VERIFY_METHOD}}", method), nil
 }
 
 // The worker's v5.0.0 and v4.5.0 prompts had different handoffs after the
@@ -262,6 +272,10 @@ func NativeEntry(spec Spec) (map[string]any, error) {
 	prompt, err := assets.Read("opencode/agents/" + spec.Name + ".md")
 	if err != nil {
 		return nil, fmt.Errorf("read embedded prompt for %q: %w", spec.Name, err)
+	}
+	prompt, err = inlineVerifyMethod(spec.Name, prompt)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"mode": "subagent", "hidden": true, "description": spec.Description, "system": prompt, "permissions": NativeRules(spec.Permission)}, nil
 }
