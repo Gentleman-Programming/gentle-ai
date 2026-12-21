@@ -1,32 +1,65 @@
 package opencodeagents
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 )
 
 // resolve walks the rule list in order and returns the effect of the last
-// rule matching the command, mirroring OpenCode's last-matching-rule
-// semantics. A resource matches when it equals the command or ends with "*"
-// acting as a trailing wildcard.
+// matching rule, mirroring OpenCode's findLast evaluator. With no match the
+// host defaults to ask. An action of "*" matches every action.
 func resolve(rules []map[string]any, action, command string) string {
-	effect := ""
+	effect := "ask"
 	for _, rule := range rules {
-		if rule["action"] != action {
+		ruleAction, _ := rule["action"].(string)
+		if ruleAction != action && ruleAction != "*" {
 			continue
 		}
-		resource := rule["resource"].(string)
+		resource, _ := rule["resource"].(string)
 		if matches(resource, command) {
-			effect = rule["effect"].(string)
+			effect, _ = rule["effect"].(string)
 		}
 	}
 	return effect
 }
 
+// matches reproduces the host's fv matcher: separators are normalized, the
+// pattern is escaped, "*" becomes ".*", "?" becomes ".", and the result is
+// anchored with ^...$. A pattern ending in " .*" makes the trailing wildcard
+// optional. The previous test-local emulation only understood a trailing "*".
 func matches(resource, command string) bool {
-	if len(resource) > 0 && resource[len(resource)-1] == '*' {
-		return len(command) >= len(resource)-1 && command[:len(resource)-1] == resource[:len(resource)-1]
+	command = strings.ReplaceAll(command, "\\", "/")
+	pattern := regexp.QuoteMeta(resource)
+	pattern = strings.ReplaceAll(pattern, `\*`, `.*`)
+	pattern = strings.ReplaceAll(pattern, `\?`, `.`)
+	if strings.HasSuffix(pattern, ` .*`) {
+		pattern = strings.TrimSuffix(pattern, ` .*`) + `( .*)?`
 	}
-	return resource == command
+	re, err := regexp.Compile("^" + pattern + "$")
+	return err == nil && re.MatchString(command)
+}
+
+func TestHostMatcherSemantics(t *testing.T) {
+	cases := []struct {
+		name, resource, command string
+		want                    bool
+	}{
+		{"exact is anchored", "git push", "git push origin", false},
+		{"star spans slashes", "**/.ssh/**", "home/user/.ssh/id_ed25519", true},
+		{"question is one char", "?HOME", "$HOME", true},
+		{"question is exactly one", "?HOME", "$$HOME", false},
+		{"quoted command", "'ssh' *", "'ssh' example.invalid", true},
+		{"backslash normalizes", "**/.ssh/**", `home\user\.ssh\id`, true},
+		{"trailing wildcard optional", "git push *", "git push", true},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := matches(tt.resource, tt.command); got != tt.want {
+				t.Errorf("matches(%q, %q) = %v, want %v", tt.resource, tt.command, got, tt.want)
+			}
+		})
+	}
 }
 
 // TestMergeRulesByPrecedencePreservesEffectiveDecisions pins the reviewer
@@ -81,5 +114,43 @@ func TestMergeRulesByPrecedencePreservesEffectiveDecisions(t *testing.T) {
 		if resolve(twice, "shell", "git push origin") != resolve(once, "shell", "git push origin") {
 			t.Fatalf("second merge drifted at rule %d", i)
 		}
+	}
+}
+
+// TestNativeRulesCatchAllBeforeQuotedDenies pins S1: quoted remote-command
+// denies sort before "*" in plain byte order, which would leave the catch-all
+// allow as the last match and defeat those denies.
+func TestNativeRulesCatchAllBeforeQuotedDenies(t *testing.T) {
+	rules := NativeRules(map[string]any{
+		"bash": map[string]any{
+			"*":       "allow",
+			"'ssh' *": "deny",
+			`"ssh" *`: "deny",
+		},
+	})
+	if len(rules) == 0 || rules[0]["resource"] != "*" {
+		t.Fatalf("catch-all must be emitted first: %v", rules)
+	}
+	for _, command := range []string{"'ssh' example.invalid", `"ssh" example.invalid`} {
+		if got := resolve(rules, "shell", command); got != "deny" {
+			t.Errorf("effective decision for %q = %q, want deny (quoted deny must follow the catch-all)", command, got)
+		}
+	}
+}
+
+// TestMergeRulesByPrecedenceCatchAllBeforeQuotedDenies pins S1 at the merge
+// comparator: an incoming catch-all must stay ahead of incoming quoted denies
+// so the deny remains the last match.
+func TestMergeRulesByPrecedenceCatchAllBeforeQuotedDenies(t *testing.T) {
+	incoming := []map[string]any{
+		{"action": "shell", "resource": "*", "effect": "allow"},
+		{"action": "shell", "resource": "'ssh' *", "effect": "deny"},
+	}
+	merged := MergeRulesByPrecedence(nil, incoming)
+	if len(merged) == 0 || merged[0]["resource"] != "*" {
+		t.Fatalf("catch-all must be placed first: %v", merged)
+	}
+	if got := resolve(merged, "shell", "'ssh' example.invalid"); got != "deny" {
+		t.Errorf("effective decision for quoted ssh = %q, want deny", got)
 	}
 }

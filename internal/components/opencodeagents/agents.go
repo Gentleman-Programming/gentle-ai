@@ -201,11 +201,21 @@ func Validator() map[string]any {
 // Unknown actions pass through unchanged.
 var nativeActions = map[string]string{"bash": "shell", "task": "subagent", "write": "edit", "patch": "edit"}
 
+// nativeSortKey places the catch-all before every specific resource. The host
+// evaluates rules in order with the last match winning, and quoted commands
+// sort before "*" in plain byte order; without this a trailing "*" allow would
+// override the specific denies it is meant to sit behind.
+func nativeSortKey(resource string) string {
+	if resource == "*" {
+		return ""
+	}
+	return resource
+}
+
 // NativeRules converts a V1 permission object into the ordered native
 // `permissions` rule list. OpenCode evaluates rule lists in order and the last
-// matching rule wins, while the V1 object evaluator walks patterns in byte
-// order ("*" sorts first), so sorting the emitted rules by resource preserves
-// the exact same precedence.
+// matching rule wins, so the catch-all is emitted first and the remaining
+// rules follow byte order, preserving the V1 object's precedence.
 func NativeRules(permission map[string]any) []map[string]any {
 	type rule struct{ action, resource, effect string }
 	var rules []rule
@@ -244,7 +254,7 @@ func NativeRules(permission map[string]any) []map[string]any {
 		if rules[i].action != rules[j].action {
 			return rules[i].action < rules[j].action
 		}
-		return rules[i].resource < rules[j].resource
+		return nativeSortKey(rules[i].resource) < nativeSortKey(rules[j].resource)
 	})
 	// V1 maps can carry two actions that map to the same native action (for
 	// example write and edit); drop the resulting duplicate rules.
@@ -315,8 +325,8 @@ func NativeEntryByName(agent model.AgentID, name string) (map[string]any, error)
 // effective decision of every existing rule is preserved under the
 // last-matching-rule semantics: each incoming rule is placed before the first
 // existing rule of the same action whose resource sorts equal or after it,
-// reproducing the byte-order precedence the legacy permission object
-// evaluator used. Existing rules are never reordered, merged, or dropped —
+// with the catch-all sorting first so a trailing allow cannot defeat specific
+// denies. Existing rules are never reordered, merged, or dropped —
 // collapsing a duplicate triple can flip the effective decision (an
 // allow → deny → allow sequence for one resource would lose its final
 // allow). An incoming rule whose exact triple already exists is skipped,
@@ -365,7 +375,7 @@ func MergeRulesByPrecedence(existing, incoming []map[string]any) []map[string]an
 				}
 				continue
 			}
-			if rr >= resource {
+			if nativeSortKey(rr) >= nativeSortKey(resource) {
 				idx = i
 				break
 			}

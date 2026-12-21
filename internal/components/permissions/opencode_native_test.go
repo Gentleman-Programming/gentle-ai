@@ -1,13 +1,57 @@
 package permissions
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	opencodeadapter "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 )
+
+// nativeDecision mirrors the host's findLast evaluator over a native rule
+// list, with ask as the default when nothing matches. An action of "*" covers
+// every action; the matcher is anchored and maps "*" to ".*", "?" to ".".
+func nativeDecision(rules []map[string]any, action, command string) string {
+	decision := "ask"
+	command = strings.ReplaceAll(command, "\\", "/")
+	for _, rule := range rules {
+		ruleAction, _ := rule["action"].(string)
+		if ruleAction != action && ruleAction != "*" {
+			continue
+		}
+		resource, _ := rule["resource"].(string)
+		pattern := regexp.QuoteMeta(resource)
+		pattern = strings.ReplaceAll(pattern, `\*`, `.*`)
+		pattern = strings.ReplaceAll(pattern, `\?`, `.`)
+		if strings.HasSuffix(pattern, ` .*`) {
+			pattern = strings.TrimSuffix(pattern, ` .*`) + `( .*)?`
+		}
+		re, err := regexp.Compile("^" + pattern + "$")
+		if err == nil && re.MatchString(command) {
+			decision, _ = rule["effect"].(string)
+		}
+	}
+	return decision
+}
+
+func overlayRules(t *testing.T, raw []byte) []map[string]any {
+	t.Helper()
+	overlay, native, err := openCodeNativeOverlay(raw)
+	if err != nil || !native {
+		t.Fatalf("openCodeNativeOverlay = %v, %v, %v", overlay, native, err)
+	}
+	var doc struct {
+		Permissions []map[string]any `json:"permissions"`
+	}
+	if err := json.Unmarshal(overlay, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Permissions
+}
 
 // TestOpenCodeNativeDocumentsUseOrderedPermissions proves the permission
 // injector writes the native ordered `permissions` rule list for native V2
@@ -91,5 +135,154 @@ func TestOpenCodeNativeDocumentsUseOrderedPermissions(t *testing.T) {
 	rules2, _ := root2["permissions"].([]any)
 	if len(rules2) != len(rules) {
 		t.Fatalf("second inject duplicated rules: %d -> %d", len(rules), len(rules2))
+	}
+}
+
+// TestOpenCodeNativeOverlayKeepsUserGlobalDeny pins S2: a managed rule looser
+// than the user's action-wide wildcard must not land after it and win as the
+// last match. The user's global deny stays the effective decision.
+func TestOpenCodeNativeOverlayKeepsUserGlobalDeny(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"shell","resource":"*","effect":"deny"}]}`)
+	rules := overlayRules(t, raw)
+	for _, command := range []string{"git push origin", "ls -la", "npm publish"} {
+		if got := nativeDecision(rules, "shell", command); got != "deny" {
+			t.Errorf("effective decision for %q = %q, want deny (user's global rule must govern)", command, got)
+		}
+	}
+}
+
+// TestOpenCodeNativeOverlayKeepsManagedDeniesUnderUserGlobalAllow proves the
+// filter only drops looser rules: with a user global allow, stricter managed
+// denies still land and govern their commands.
+func TestOpenCodeNativeOverlayKeepsManagedDeniesUnderUserGlobalAllow(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"shell","resource":"*","effect":"allow"}]}`)
+	rules := overlayRules(t, raw)
+	if got := nativeDecision(rules, "shell", "chmod -R 777 /"); got != "deny" {
+		t.Errorf("effective decision for protected rm = %q, want deny (managed deny must survive a user global allow)", got)
+	}
+	if got := nativeDecision(rules, "shell", "ls -la"); got != "allow" {
+		t.Errorf("effective decision for ls = %q, want allow", got)
+	}
+}
+
+// TestOpenCodeNativeOverlayKeepsGlobalActionDeny covers the user's "*" action
+// rule, whose floor applies across managed shell, read, and edit defaults.
+func TestOpenCodeNativeOverlayKeepsGlobalActionDeny(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"*","resource":"*","effect":"deny"}]}`)
+	rules := overlayRules(t, raw)
+	if got := nativeDecision(rules, "shell", "git push origin"); got != "deny" {
+		t.Errorf("shell effective decision = %q, want deny", got)
+	}
+	if got := nativeDecision(rules, "read", ".ssh/id_ed25519"); got != "deny" {
+		t.Errorf("read effective decision = %q, want deny", got)
+	}
+}
+
+// TestWithoutNativeRulesLooserThanUserAsk pins scenario E2: a managed allow
+// after the user's global ask would become a grant under last-match semantics.
+func TestWithoutNativeRulesLooserThanUserAsk(t *testing.T) {
+	user := []map[string]any{{"action": "shell", "resource": "*", "effect": "ask"}}
+	managed := []map[string]any{
+		{"action": "shell", "resource": "git push *", "effect": "allow"},
+		{"action": "shell", "resource": "git rebase *", "effect": "ask"},
+		{"action": "shell", "resource": "chmod -R 777 *", "effect": "deny"},
+	}
+	kept := withoutNativeRulesLooserThanUserDefault(user, managed)
+	if len(kept) != 2 {
+		t.Fatalf("kept %d managed rules, want 2 (ask and deny only): %v", len(kept), kept)
+	}
+	for _, rule := range kept {
+		if rule["effect"] == "allow" {
+			t.Errorf("managed allow survived the user's global ask: %v", rule)
+		}
+	}
+}
+
+// TestOpenCodeNativeOverlayKeepsWildcardActionAskRule pins (a): a user rule on
+// action "*" covers every action, so its ask must govern a matching shell
+// command even though the managed catch-all allow sorts before it.
+func TestOpenCodeNativeOverlayKeepsWildcardActionAskRule(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"*","resource":"ls*","effect":"ask"}]}`)
+	rules := overlayRules(t, raw)
+	if got := nativeDecision(rules, "shell", "ls -la"); got != "ask" {
+		t.Errorf("effective decision for 'ls -la' = %q, want ask (the user's action-* rule must govern)", got)
+	}
+}
+
+// TestOpenCodeNativeOverlayKeepsWildcardActionDenyRule pins (b): the same rule
+// on action "*" with a read resource must keep its deny for a matching path.
+func TestOpenCodeNativeOverlayKeepsWildcardActionDenyRule(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"*","resource":"my-private/**","effect":"deny"}]}`)
+	rules := overlayRules(t, raw)
+	if got := nativeDecision(rules, "read", "my-private/x"); got != "deny" {
+		t.Errorf("effective decision for 'my-private/x' = %q, want deny (the user's action-* rule must govern)", got)
+	}
+}
+
+// TestOpenCodeNativeOverlayKeepsSafetyDeniesUnderWildcardActionAllow pins (c):
+// a user allow on action "*" must not erase Gentle AI's own safety denies.
+func TestOpenCodeNativeOverlayKeepsSafetyDeniesUnderWildcardActionAllow(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}`)
+	rules := overlayRules(t, raw)
+	for _, command := range []string{"git push --force", "ssh host"} {
+		if got := nativeDecision(rules, "shell", command); got != "deny" {
+			t.Errorf("effective decision for %q = %q, want deny", command, got)
+		}
+	}
+}
+
+// TestOpenCodeNativeWriterPreservesSequenceAndIsIdempotent pins (d): existing
+// user rules keep their order and every triple, and a second write is identical.
+func TestOpenCodeNativeWriterPreservesSequenceAndIsIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.jsonc")
+	seed := `{"permissions":[
+		{"action":"shell","resource":"x","effect":"allow"},
+		{"action":"shell","resource":"x","effect":"deny"},
+		{"action":"shell","resource":"x","effect":"allow"}
+	]}`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	adapter := opencodeadapter.NewAdapter()
+	if _, err := InjectAtPath(path, adapter); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Permissions []map[string]any `json:"permissions"`
+	}
+	if err := json.Unmarshal(first, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var sequence []string
+	for _, rule := range doc.Permissions {
+		if rule["action"] == "shell" && rule["resource"] == "x" {
+			sequence = append(sequence, rule["effect"].(string))
+		}
+	}
+	want := []string{"allow", "deny", "allow"}
+	if len(sequence) != len(want) {
+		t.Fatalf("user sequence has %d rules, want %d: %v", len(sequence), len(want), sequence)
+	}
+	for i := range want {
+		if sequence[i] != want[i] {
+			t.Errorf("user sequence[%d] = %q, want %q: %v", i, sequence[i], want[i], sequence)
+		}
+	}
+	if got := nativeDecision(doc.Permissions, "shell", "x"); got != "allow" {
+		t.Errorf("effective decision for 'x' = %q, want allow (final user rule must win)", got)
+	}
+	if _, err := InjectAtPath(path, adapter); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Errorf("second write changed the file:\nfirst:  %s\nsecond: %s", first, second)
 	}
 }

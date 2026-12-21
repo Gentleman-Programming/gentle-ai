@@ -196,11 +196,10 @@ func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult,
 
 // openCodeNativeOverlay converts the OpenCode safety overlay into the native
 // ordered `permissions` rule list for documents that already are native V2.
-// Existing user rules keep their order; missing overlay rules are appended
-// (the legacy object evaluator walks patterns in byte order and the emitted
-// rules are sorted by resource, so precedence is preserved exactly). The
-// second return reports whether the document is native; a false value falls
-// back to the legacy object merge.
+// Existing user rules keep their order; missing overlay rules are inserted at
+// their precedence position, and any rule looser than the user's action-wide
+// default is dropped. The second return reports whether the document is
+// native; a false value falls back to the legacy object merge.
 func openCodeNativeOverlay(raw []byte) ([]byte, bool, error) {
 	root, err := filemerge.UnmarshalJSONObject(raw)
 	if err != nil {
@@ -224,11 +223,58 @@ func openCodeNativeOverlay(raw []byte) ([]byte, bool, error) {
 		}
 		current = append(current, rule)
 	}
+	rules = withoutNativeRulesLooserThanUserDefault(current, rules)
 	overlay, err := json.Marshal(map[string]any{"permissions": opencodeagents.MergeRulesByPrecedence(current, rules)})
 	if err != nil {
 		return nil, false, err
 	}
 	return overlay, true, nil
+}
+
+// withoutNativeRulesLooserThanUserDefault drops managed rules looser than a
+// user's action-wide ("*") rule. Under the host's last-match semantics such a
+// rule would follow the user's rule and turn a global deny or ask into a grant.
+// A rule on action "*" raises the floor for every action, whatever its resource.
+func withoutNativeRulesLooserThanUserDefault(existing, incoming []map[string]any) []map[string]any {
+	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
+	floors := map[string]int{}
+	globalFloor := 0
+	for _, rule := range existing {
+		effect, _ := rule["effect"].(string)
+		level, ok := strictness[effect]
+		if !ok {
+			continue
+		}
+		action, _ := rule["action"].(string)
+		if action == "*" {
+			// The host matches action "*" against every action, so the rule
+			// sets the floor regardless of its resource.
+			if level > globalFloor {
+				globalFloor = level
+			}
+			continue
+		}
+		if resource, _ := rule["resource"].(string); resource != "*" {
+			continue
+		}
+		if level > floors[action] {
+			floors[action] = level
+		}
+	}
+	kept := make([]map[string]any, 0, len(incoming))
+	for _, rule := range incoming {
+		action, _ := rule["action"].(string)
+		floor := floors[action]
+		if globalFloor > floor {
+			floor = globalFloor
+		}
+		effect, _ := rule["effect"].(string)
+		if strictness[effect] < floor {
+			continue
+		}
+		kept = append(kept, rule)
+	}
+	return kept
 }
 
 // staleClaudeCodeDenyRules maps the cwd-relative home rules earlier releases
