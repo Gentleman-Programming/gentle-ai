@@ -326,7 +326,8 @@ func NativeEntryByName(agent model.AgentID, name string) (map[string]any, error)
 // last-matching-rule semantics: each incoming rule is placed before the first
 // existing rule of the same action whose resource sorts equal or after it,
 // with the catch-all sorting first so a trailing allow cannot defeat specific
-// denies. Existing rules are never reordered, merged, or dropped —
+// denies; an existing action-"*" rule participates as a same-action rule.
+// Existing rules are never reordered, merged, or dropped —
 // collapsing a duplicate triple can flip the effective decision (an
 // allow → deny → allow sequence for one resource would lose its final
 // allow). An incoming rule whose exact triple already exists is skipped,
@@ -368,7 +369,10 @@ func MergeRulesByPrecedence(existing, incoming []map[string]any) []map[string]an
 		idx := len(merged)
 		for i, rule := range merged {
 			ra, rr := actionResource(rule)
-			if ra != action {
+			// The host matches action "*" against every action, so such an
+			// existing rule must be positioned by resource like a same-action
+			// rule; otherwise its decision is defeated by a later default.
+			if ra != action && ra != "*" && action != "*" {
 				if ra > action {
 					idx = i
 					break

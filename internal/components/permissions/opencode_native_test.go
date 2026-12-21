@@ -207,6 +207,15 @@ func TestOpenCodeNativeOverlayKeepsWildcardActionAskRule(t *testing.T) {
 	if got := nativeDecision(rules, "shell", "ls -la"); got != "ask" {
 		t.Errorf("effective decision for 'ls -la' = %q, want ask (the user's action-* rule must govern)", got)
 	}
+	// Commands the user's rule cannot match must keep their managed allow.
+	for _, tc := range []struct{ action, command string }{
+		{"read", "notes.txt"},
+		{"edit", "a.go"},
+	} {
+		if got := nativeDecision(rules, tc.action, tc.command); got != "allow" {
+			t.Errorf("%s %q = %q, want allow (managed default must survive)", tc.action, tc.command, got)
+		}
+	}
 }
 
 // TestOpenCodeNativeOverlayKeepsWildcardActionDenyRule pins (b): the same rule
@@ -216,6 +225,9 @@ func TestOpenCodeNativeOverlayKeepsWildcardActionDenyRule(t *testing.T) {
 	rules := overlayRules(t, raw)
 	if got := nativeDecision(rules, "read", "my-private/x"); got != "deny" {
 		t.Errorf("effective decision for 'my-private/x' = %q, want deny (the user's action-* rule must govern)", got)
+	}
+	if got := nativeDecision(rules, "read", "notes.txt"); got != "allow" {
+		t.Errorf("read 'notes.txt' = %q, want allow (managed default must survive)", got)
 	}
 }
 
