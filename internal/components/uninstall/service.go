@@ -1,7 +1,6 @@
 package uninstall
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1719,7 +1718,10 @@ func removeManagedOpenCodePermissionRules(path string, adapter agents.Adapter) o
 		if !ok {
 			return false, false, nil
 		}
-		managed := managedOpenCodeRuleTriples(adapter)
+		managed, err := managedOpenCodeRuleTriples(adapter)
+		if err != nil {
+			return false, false, fmt.Errorf("cannot derive managed OpenCode permission rules: %w", err)
+		}
 		if len(managed) == 0 {
 			return false, false, nil
 		}
@@ -1738,18 +1740,16 @@ func removeManagedOpenCodePermissionRules(path string, adapter agents.Adapter) o
 		if !changed {
 			return false, false, nil
 		}
-		if len(kept) == 0 {
-			delete(root, "permissions")
-		} else {
-			root["permissions"] = kept
-		}
-		encoded, err := json.MarshalIndent(root, "", "  ")
+		// The injector's own merge rewrites only the touched top-level value:
+		// for .jsonc it keeps comments, formatting and unrelated keys verbatim.
+		overlay, err := json.Marshal(map[string]any{"permissions": map[string]any{"__replace__": kept}})
 		if err != nil {
-			return false, false, fmt.Errorf("marshal json after permission cleanup: %w", err)
+			return false, false, fmt.Errorf("encode permission cleanup overlay: %w", err)
 		}
-		eol := detectEOL(string(raw))
-		encoded = bytes.ReplaceAll(encoded, []byte("\n"), []byte(eol))
-		updated := append(encoded, []byte(eol)...)
+		updated, err := filemerge.MergeJSONObjectsForPath(path, raw, overlay)
+		if err != nil {
+			return false, false, fmt.Errorf("clean native permission rules in %q: %w", path, err)
+		}
 		if jsonIsEmptyObject(updated) {
 			if err := removeFileIfExists(path); err != nil {
 				return false, false, err
@@ -1770,26 +1770,26 @@ func removeManagedOpenCodePermissionRules(path string, adapter agents.Adapter) o
 // managedOpenCodeRuleTriples derives the exact rule set the permission injector
 // writes by injecting into a throwaway native document, rather than copying the
 // safety overlay's rule definitions into this package.
-func managedOpenCodeRuleTriples(adapter agents.Adapter) map[string]struct{} {
+func managedOpenCodeRuleTriples(adapter agents.Adapter) (map[string]struct{}, error) {
 	dir, err := os.MkdirTemp("", "gentle-ai-perm-rules-")
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("create temp dir for permission rule derivation: %w", err)
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "opencode.json")
 	if err := os.WriteFile(path, []byte("{\"permissions\":[]}\n"), 0o600); err != nil {
-		return nil
+		return nil, fmt.Errorf("seed native permission document: %w", err)
 	}
 	if _, err := permissions.InjectAtPath(path, adapter); err != nil {
-		return nil
+		return nil, fmt.Errorf("inject managed permission rules: %w", err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read injected permission rules: %w", err)
 	}
 	root, err := filemerge.UnmarshalJSONObject(raw)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("decode injected permission rules: %w", err)
 	}
 	rules, _ := root["permissions"].([]any)
 	triples := make(map[string]struct{}, len(rules))
@@ -1800,7 +1800,7 @@ func managedOpenCodeRuleTriples(adapter agents.Adapter) map[string]struct{} {
 		}
 		triples[ruleTriple(rule)] = struct{}{}
 	}
-	return triples
+	return triples, nil
 }
 
 func ruleTriple(rule map[string]any) string {
