@@ -49,12 +49,14 @@ func DiscoverCustomAgents(settingsPath string) ([]string, error) {
 		reserved[phase] = true
 	}
 	var custom []string
+	seen := map[string]bool{}
 	for _, scope := range []map[string]any{agents, nativeAgents} {
 		for name, definition := range scope {
 			if _, valid := definition.(map[string]any); !valid {
 				continue
 			}
-			if !reserved[name] {
+			if !reserved[name] && !seen[name] {
+				seen[name] = true
 				custom = append(custom, name)
 			}
 		}
