@@ -224,16 +224,16 @@ func TestOpenCodePermissionsMirrorPiSafetyModel(t *testing.T) {
 		{"bash", "rm notes.txt", "allow"},
 		{"bash", "git reset HEAD~1", "allow"},
 		// Pi hard deny.
-		{"bash", "rm -rf /", "deny"},
-		{"bash", "rm -rf ~", "deny"},
-		{"bash", "rm -rf ~/projects", "deny"},
-		{"bash", "rm -rf $HOME", "deny"},
-		{"bash", "rm -rf $HOME/projects", "deny"},
-		{"bash", "rm -rf ${HOME}", "deny"},
-		{"bash", "rm -rf .", "deny"},
-		{"bash", "rm -rf ..", "deny"},
-		{"bash", "rm -fr /", "deny"},
-		{"bash", "rm -r ~", "deny"},
+		{"bash", "rm -rf /", "ask"},
+		{"bash", "rm -rf ~", "ask"},
+		{"bash", "rm -rf ~/projects", "ask"},
+		{"bash", "rm -rf $HOME", "ask"},
+		{"bash", "rm -rf $HOME/projects", "ask"},
+		{"bash", "rm -rf ${HOME}", "ask"},
+		{"bash", "rm -rf .", "ask"},
+		{"bash", "rm -rf ..", "ask"},
+		{"bash", "rm -fr /", "ask"},
+		{"bash", "rm -r ~", "ask"},
 		{"bash", "git reset --hard", "deny"},
 		{"bash", "git reset --hard HEAD~1", "deny"},
 		{"bash", "git clean -fd", "deny"},
@@ -251,23 +251,23 @@ func TestOpenCodePermissionsMirrorPiSafetyModel(t *testing.T) {
 		{"bash", "git clean --force", "deny"},
 		{"bash", "git reset HEAD~1 --hard", "deny"},
 		{"bash", "git reset -q --hard", "deny"},
-		{"bash", "rm -Rf ./", "deny"},
-		{"bash", "rm -fR ../", "deny"},
-		{"bash", "rm -rfv ~", "deny"},
-		{"bash", "rm -vrf /", "deny"},
-		{"bash", "rm -Rfv .", "deny"},
-		{"bash", "rm -rf build /", "deny"},
-		{"bash", `rm -rf "$HOME"`, "deny"},
-		{"bash", "sudo rm -rf /", "deny"},
+		{"bash", "rm -Rf ./", "ask"},
+		{"bash", "rm -fR ../", "ask"},
+		{"bash", "rm -rfv ~", "ask"},
+		{"bash", "rm -vrf /", "ask"},
+		{"bash", "rm -Rfv .", "ask"},
+		{"bash", "rm -rf build /", "ask"},
+		{"bash", `rm -rf "$HOME"`, "ask"},
+		{"bash", "sudo rm -rf /", "ask"},
 		{"bash", "git -C repo push --force", "deny"},
 		{"bash", "git -C repo reset --hard", "deny"},
 		{"bash", "git push -uf origin main", "deny"},
 		{"bash", "git clean -xdf", "deny"},
 		{"bash", "git clean -x -f", "deny"},
-		{"bash", "sudo rm -R /", "deny"},
-		{"bash", "sudo rm -fR /", "deny"},
-		{"bash", "rm -frv ~", "deny"},
-		{"bash", "rm -rvf /", "deny"},
+		{"bash", "sudo rm -R /", "ask"},
+		{"bash", "sudo rm -fR /", "ask"},
+		{"bash", "rm -frv ~", "ask"},
+		{"bash", "rm -rvf /", "ask"},
 		// Forms that must stay allowed.
 		{"bash", "git clean -n", "allow"},
 		{"bash", "git clean -n -- fixtures/", "allow"},
@@ -691,6 +691,42 @@ func TestInjectOpenCodeIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestInjectClaudeCodePreservesAskWithoutDeny(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"permissions":{"allow":["Read(public.txt)"],"ask":["Bash(git push *)"]},"unrelated":"keep"}`
+	if err := os.WriteFile(settingsPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Inject(home, claudeAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(content, &got); err != nil {
+		t.Fatal(err)
+	}
+	ask := got["permissions"].(map[string]any)["ask"].([]any)
+	want := []any{"Bash(git push *)", "Bash(rm -rf /)", "Bash(sudo rm -rf /)", "Bash(rm -rf ~)", "Bash(sudo rm -rf ~)"}
+	if !reflect.DeepEqual(ask, want) {
+		t.Errorf("ask = %#v; want %#v", ask, want)
+	}
+	second, err := InjectAtPath(settingsPath, claudeAdapter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(settingsPath)
+	if err != nil || second.Changed || string(after) != string(content) {
+		t.Errorf("reinjection changed settings: changed=%v bytes=%q err=%v", second.Changed, after, err)
+	}
+}
+
 func TestInjectClaudeCodePreservesExistingDeny(t *testing.T) {
 	for _, deny := range []string{
 		`["Read(private.txt)","Read(.env.local)","Edit(custom/**)"]`,
@@ -728,7 +764,7 @@ func TestInjectClaudeCodePreservesExistingDeny(t *testing.T) {
 			want := map[string]any{
 				"permissions": map[string]any{
 					"deny": wantDeny, "allow": []any{"Read(public.txt)"},
-					"ask": []any{"Bash(git push *)"}, "defaultMode": "bypassPermissions",
+					"ask": []any{"Bash(git push *)", "Bash(rm -rf /)", "Bash(sudo rm -rf /)", "Bash(rm -rf ~)", "Bash(sudo rm -rf ~)"}, "defaultMode": "bypassPermissions",
 				},
 				"unrelated": "keep",
 			}
@@ -1441,7 +1477,7 @@ func TestInjectKeepsUserDenyByDefault(t *testing.T) {
 			if result, err := Inject(home, adapter); err != nil || result.Changed {
 				t.Fatalf("repeat injection = %+v, %v", result, err)
 			}
-			if got := remoteAction(t, raw, "rm -rf /"); got != "deny" {
+			if got := remoteAction(t, raw, "rm -rf /"); got != "ask" {
 				t.Errorf("overlay deny lost: got %s", got)
 			}
 			// Overlay rules follow the root deny, so any ask or allow the

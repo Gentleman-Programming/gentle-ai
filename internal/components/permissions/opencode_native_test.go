@@ -108,7 +108,7 @@ func TestOpenCodeNativeDocumentsUseOrderedPermissions(t *testing.T) {
 	if resolved["shell\x00*"] != "allow" {
 		t.Fatalf("wildcard shell allow missing: %v", resolved)
 	}
-	if resolved["shell\x00sudo rm -rf /"] != "deny" {
+	if resolved["shell\x00sudo rm -rf /"] != "ask" {
 		t.Fatalf("protected rm deny missing: %v", resolved)
 	}
 	if resolved["edit\x00*"] != "allow" {

@@ -34,11 +34,13 @@ func TargetPath(homeDir string, adapter agents.Adapter) string {
 var claudeCodeOverlayJSON = []byte(`{
   "permissions": {
     "defaultMode": "bypassPermissions",
-    "deny": [
+    "ask": [
       "Bash(rm -rf /)",
       "Bash(sudo rm -rf /)",
       "Bash(rm -rf ~)",
-      "Bash(sudo rm -rf ~)",
+      "Bash(sudo rm -rf ~)"
+    ],
+    "deny": [
       "Read(.env)",
       "Read(.env.*)",
       "Edit(.env)",
@@ -293,24 +295,43 @@ var staleClaudeCodeDenyRules = map[string]string{
 // mergeClaudeCodePermissionsForPath seeds deny only when absent. Existing lists,
 // including an explicit empty list, belong to the user; reinjection must neither
 // replace them nor append defaults that undo a deliberately narrowed policy. It
-// only anchors stale package rules in place, dropping any duplicate.
+// anchors stale package deny rules in place and appends managed ask rules after
+// the user's ones, dropping duplicates on reinjection.
 func mergeClaudeCodePermissionsForPath(path string, base, overlay []byte) ([]byte, error) {
 	existing, err := filemerge.UnmarshalJSONObject(base)
 	if err != nil {
 		return filemerge.MergeJSONObjectsForPath(path, base, overlay)
 	}
 	permissions, _ := existing["permissions"].(map[string]any)
-	if _, exists := permissions["deny"]; !exists {
-		return filemerge.MergeJSONObjectsForPath(path, base, overlay)
-	}
 	defaults, err := filemerge.UnmarshalJSONObject(overlay)
 	if err != nil {
 		return nil, err
 	}
 	if defaultPermissions, ok := defaults["permissions"].(map[string]any); ok {
-		delete(defaultPermissions, "deny")
-		if deny, ok := permissions["deny"].([]any); ok {
-			defaultPermissions["deny"] = anchorStaleClaudeCodeDenyRules(deny)
+		if _, exists := permissions["deny"]; exists {
+			delete(defaultPermissions, "deny")
+			if deny, ok := permissions["deny"].([]any); ok {
+				defaultPermissions["deny"] = anchorStaleClaudeCodeDenyRules(deny)
+			}
+		}
+		if managedAsk, ok := defaultPermissions["ask"].([]any); ok {
+			if userAsk, ok := permissions["ask"].([]any); ok {
+				seen := make(map[string]bool, len(userAsk)+len(managedAsk))
+				combined := make([]any, 0, len(userAsk)+len(managedAsk))
+				for _, rules := range [][]any{userAsk, managedAsk} {
+					for _, rule := range rules {
+						name, _ := rule.(string)
+						if name != "" && seen[name] {
+							continue
+						}
+						if name != "" {
+							seen[name] = true
+						}
+						combined = append(combined, rule)
+					}
+				}
+				defaultPermissions["ask"] = combined
+			}
 		}
 	}
 	overlay, err = json.Marshal(defaults)
