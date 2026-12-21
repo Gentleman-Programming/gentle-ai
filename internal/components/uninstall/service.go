@@ -1,6 +1,7 @@
 package uninstall
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagentfiles"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencoderuntimeplugins"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/permissions"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/skills"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/telemetryruntime"
@@ -554,20 +556,57 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 				// The managed subagents also exist as individual agent files;
 				// remove only the files the ownership ledger (or exact managed
 				// bytes) proves gentle-ai wrote. User-authored files stay.
-				owned, _, _, inventoryErr := opencodeagentfiles.OwnedFiles(s.homeDir, adapter)
-				if inventoryErr == nil {
-					for _, ownedPath := range owned {
-						backupTargets[ownedPath] = struct{}{}
-						path := ownedPath
-						op := operation{typeID: opRemoveFile, path: path, agents: []model.AgentID{agentID}}
-						op.apply = func(string) (bool, bool, error) {
+				owned, _, ledgerFile, inventoryErr := opencodeagentfiles.OwnedFiles(s.homeDir, adapter)
+				if inventoryErr != nil {
+					// Unknown ownership is not an empty inventory: keep every
+					// file and record a retryable failure so the user is told
+					// the agent files still need cleanup.
+					op := operation{
+						typeID: opRemoveFile,
+						path:   ledgerFile,
+						agents: []model.AgentID{agentID},
+						apply: func(string) (bool, bool, error) {
+							return false, false, fmt.Errorf("cannot inventory owned OpenCode agent files: %w", inventoryErr)
+						},
+					}
+					operationsByKey[operationKey(op)] = op
+				}
+				for _, ownedPath := range owned {
+					// Bind removal to the bytes OwnedFiles authorized: a user
+					// edit after the snapshot must survive and be reported.
+					managed, _ := os.ReadFile(ownedPath)
+					backupTargets[ownedPath] = struct{}{}
+					path := ownedPath
+					var drifted bool
+					op := operation{
+						typeID: opRemoveFile,
+						path:   path,
+						agents: []model.AgentID{agentID},
+						apply: func(string) (bool, bool, error) {
+							current, err := os.ReadFile(path)
+							if os.IsNotExist(err) {
+								return false, false, nil
+							}
+							if err != nil {
+								return false, false, err
+							}
+							if !slices.Equal(current, managed) {
+								drifted = true
+								return false, false, nil
+							}
 							if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
 								return false, false, removeErr
 							}
 							return true, true, nil
-						}
-						operationsByKey[operationKey(op)] = op
+						},
+						notes: func() []string {
+							if !drifted {
+								return nil
+							}
+							return []string{fmt.Sprintf("Remove manually if no longer needed: %s (agent file changed after the pre-uninstall snapshot; Gentle AI did not delete it)", path)}
+						},
 					}
+					operationsByKey[operationKey(op)] = op
 				}
 			}
 			for _, op := range retainedOpenCodePluginOperations(adapter, s.homeDir) {
@@ -1260,7 +1299,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			case model.AgentClaudeCode:
 				ops = append(ops, rewriteJSONFile(path, jsonPath{"permissions"}))
 			case model.AgentOpenCode:
-				ops = append(ops, rewriteJSONFile(path, jsonPath{"permission"}))
+				ops = append(ops, rewriteJSONFile(path, jsonPath{"permission"}), removeManagedOpenCodePermissionRules(path, adapter))
 			case model.AgentGeminiCLI:
 				ops = append(ops, rewriteJSONFile(path, jsonPath{"general", "defaultApprovalMode"}))
 			case model.AgentVSCodeCopilot:
@@ -1658,6 +1697,117 @@ func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
 			return true, false, nil
 		},
 	}
+}
+
+// removeManagedOpenCodePermissionRules clears the native ordered `permissions`
+// rules the permission injector wrote, keeping any rule the user authored.
+// Legacy documents are left to the singular-key op that accompanies this one.
+func removeManagedOpenCodePermissionRules(path string, adapter agents.Adapter) operation {
+	return operation{typeID: opRewriteFile, path: path, apply: func(path string) (bool, bool, error) {
+		raw, err := readManagedFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return false, false, nil
+			}
+			return false, false, fmt.Errorf("read json file %q: %w", path, err)
+		}
+		root, err := filemerge.UnmarshalJSONObject(raw)
+		if err != nil {
+			return false, false, nil
+		}
+		existing, ok := root["permissions"].([]any)
+		if !ok {
+			return false, false, nil
+		}
+		managed := managedOpenCodeRuleTriples(adapter)
+		if len(managed) == 0 {
+			return false, false, nil
+		}
+		kept := make([]any, 0, len(existing))
+		changed := false
+		for _, item := range existing {
+			rule, ok := item.(map[string]any)
+			if ok {
+				if _, isManaged := managed[ruleTriple(rule)]; isManaged {
+					changed = true
+					continue
+				}
+			}
+			kept = append(kept, item)
+		}
+		if !changed {
+			return false, false, nil
+		}
+		if len(kept) == 0 {
+			delete(root, "permissions")
+		} else {
+			root["permissions"] = kept
+		}
+		encoded, err := json.MarshalIndent(root, "", "  ")
+		if err != nil {
+			return false, false, fmt.Errorf("marshal json after permission cleanup: %w", err)
+		}
+		eol := detectEOL(string(raw))
+		encoded = bytes.ReplaceAll(encoded, []byte("\n"), []byte(eol))
+		updated := append(encoded, []byte(eol)...)
+		if jsonIsEmptyObject(updated) {
+			if err := removeFileIfExists(path); err != nil {
+				return false, false, err
+			}
+			return true, true, nil
+		}
+		perm := os.FileMode(0o644)
+		if info, statErr := os.Lstat(path); statErr == nil {
+			perm = info.Mode().Perm()
+		}
+		if _, err := filemerge.WriteFileAtomic(path, updated, perm); err != nil {
+			return false, false, err
+		}
+		return true, false, nil
+	}}
+}
+
+// managedOpenCodeRuleTriples derives the exact rule set the permission injector
+// writes by injecting into a throwaway native document, rather than copying the
+// safety overlay's rule definitions into this package.
+func managedOpenCodeRuleTriples(adapter agents.Adapter) map[string]struct{} {
+	dir, err := os.MkdirTemp("", "gentle-ai-perm-rules-")
+	if err != nil {
+		return nil
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "opencode.json")
+	if err := os.WriteFile(path, []byte("{\"permissions\":[]}\n"), 0o600); err != nil {
+		return nil
+	}
+	if _, err := permissions.InjectAtPath(path, adapter); err != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
+		return nil
+	}
+	rules, _ := root["permissions"].([]any)
+	triples := make(map[string]struct{}, len(rules))
+	for _, item := range rules {
+		rule, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		triples[ruleTriple(rule)] = struct{}{}
+	}
+	return triples
+}
+
+func ruleTriple(rule map[string]any) string {
+	action, _ := rule["action"].(string)
+	resource, _ := rule["resource"].(string)
+	effect, _ := rule["effect"].(string)
+	return action + "\x00" + resource + "\x00" + effect
 }
 
 // rewriteClaudeUserConfig removes managed entries from ~/.claude.json. Unlike
