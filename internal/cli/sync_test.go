@@ -29,6 +29,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagentfiles"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencoderuntimeplugins"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/persona"
@@ -418,6 +419,65 @@ func TestSyncOpenCodeCustomAgentAssignmentPreservesUserVariant(t *testing.T) {
 	changed = runSyncInjectionSteps(t, home, selection)
 	if containsString(changed, settingsPath) {
 		t.Fatalf("unchanged assignment reported as changed: %v", changed)
+	}
+}
+
+// TestSyncOpenCodeModelAssignmentFollowsDocumentShape proves the assignment
+// writer targets the plural map on native V2 documents (where custom agents
+// are discovered) and keeps the singular map on legacy documents.
+func TestSyncOpenCodeModelAssignmentFollowsDocumentShape(t *testing.T) {
+	const name = "custom-agent-under-test"
+	for _, tc := range []struct {
+		name      string
+		seed      string
+		agentsKey string
+	}{
+		{
+			name:      "native plural agents",
+			seed:      `{"providers":{"zai":{"settings":{}}},"agents":{"` + name + `":{"system":"user-owned","mode":"subagent"}}}`,
+			agentsKey: "agents",
+		},
+		{
+			name:      "legacy singular agent",
+			seed:      `{"agent":{"` + name + `":{"prompt":"user-owned","variant":"high"}}}`,
+			agentsKey: "agent",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "opencode.json")
+			if err := os.WriteFile(path, []byte(tc.seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var changed []string
+			step := openCodeModelAssignmentSyncStep{
+				path:         path,
+				assignments:  map[string]model.ModelAssignment{name: {ProviderID: "provider", ModelID: "model"}},
+				changedFiles: &changed,
+			}
+			if err := step.Run(); err != nil {
+				t.Fatalf("assignment step: %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var root map[string]any
+			if err := json.Unmarshal(data, &root); err != nil {
+				t.Fatal(err)
+			}
+			agents, _ := root[tc.agentsKey].(map[string]any)
+			entry, _ := agents[name].(map[string]any)
+			if got := entry["model"]; got != "provider/model" {
+				t.Fatalf("%s assignment model = %v, want provider/model", tc.agentsKey, got)
+			}
+			other := "agent"
+			if tc.agentsKey == "agent" {
+				other = "agents"
+			}
+			if others, _ := root[other].(map[string]any); others[name] != nil {
+				t.Fatalf("assignment leaked into %s map: %v", other, others[name])
+			}
+		})
 	}
 }
 
@@ -3611,6 +3671,33 @@ func TestNativeReviewSyncPipelineRollbackRestoresLedgerAndAgent(t *testing.T) {
 	}
 	if !bytes.Equal(ledgerBefore, ledgerAfter) || !bytes.Equal(fileBefore, fileAfter) {
 		t.Fatalf("pipeline did not restore ledger and agent: ledger restored %t, file restored %t", bytes.Equal(ledgerBefore, ledgerAfter), bytes.Equal(fileBefore, fileAfter))
+	}
+}
+
+// TestSyncBackupTargetsIncludeOpenCodeManagedAgentFiles pins sync's snapshot
+// coverage for the wholesale-managed OpenCode agent files and their ownership
+// ledger. Without these targets a post-publish failure can leave new agent
+// definitions and ownership state in place while settings are rolled back.
+func TestSyncBackupTargetsIncludeOpenCodeManagedAgentFiles(t *testing.T) {
+	home := t.TempDir()
+	adapter, err := agents.NewAdapter(model.AgentOpenCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}}
+	targets, err := syncBackupTargetsScoped(home, "", ScopeGlobal, selection, []agents.Adapter{adapter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := adapter.SubAgentsDir(home)
+	want := []string{filepath.Join(dir, opencodeagentfiles.OwnershipLedgerFilename)}
+	for _, name := range opencodeagentfiles.Manifest {
+		want = append(want, filepath.Join(dir, name+".md"))
+	}
+	for _, path := range want {
+		if !containsPath(targets, path) {
+			t.Fatalf("sync backup targets missing OpenCode agent path %s: %v", path, targets)
+		}
 	}
 }
 

@@ -844,12 +844,17 @@ func syncBackupTargetsScoped(homeDir, workspaceDir string, scope InstallScope, s
 		}
 	}
 	for _, adapter := range adapters {
+		dir := adapter.SubAgentsDir(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))
 		if names := reviewassets.NativeAgentFileNames(adapter.Agent()); len(names) > 0 {
-			dir := adapter.SubAgentsDir(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))
 			paths[filepath.Join(dir, reviewassets.OwnershipLedgerFilename)] = struct{}{}
 			for _, name := range names {
 				paths[filepath.Join(dir, name)] = struct{}{}
 			}
+		}
+		// OpenCode's wholesale-managed agent files and ledger are written by
+		// the routing step, outside the reviewassets native-agent manifest.
+		for _, path := range openCodeManagedAgentBackupPaths(dir, adapter.Agent()) {
+			paths[path] = struct{}{}
 		}
 		if adapter.Agent() == model.AgentPi {
 			paths[adapter.SystemPromptFile(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))] = struct{}{}
@@ -1232,12 +1237,21 @@ func (s openCodeModelAssignmentSyncStep) Run() error {
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read OpenCode settings: %w", err)
 	}
+	var root map[string]any
 	if len(original) > 0 {
-		if _, err := filemerge.UnmarshalJSONObject(original); err != nil {
+		root, err = filemerge.UnmarshalJSONObject(original)
+		if err != nil {
 			return fmt.Errorf("refuse to change malformed OpenCode settings: %w", err)
 		}
 	}
-	overlay, err := json.Marshal(map[string]any{"agent": agents})
+	// Native V2 documents define agents under the plural map; discovered
+	// custom agents there must receive their model assignment in that same
+	// map. Legacy documents keep the singular key.
+	agentsKey := "agent"
+	if opencodeactivation.NativeConfig(root) {
+		agentsKey = "agents"
+	}
+	overlay, err := json.Marshal(map[string]any{agentsKey: agents})
 	if err != nil {
 		return fmt.Errorf("marshal OpenCode model assignments: %w", err)
 	}

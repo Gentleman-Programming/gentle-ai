@@ -2216,7 +2216,7 @@ func (s agentRoutingGuidanceStep) applyGuidance(adapter agents.Adapter, options 
 		if changed && s.changedFiles != nil {
 			*s.changedFiles = append(*s.changedFiles, options.SettingsPath)
 		}
-		parityChanged, err := installOpenCodeODDParityAgents(options.SettingsPath, s.homeDir)
+		parityChanged, err := installOpenCodeODDParityAgents(options.SettingsPath, s.homeDir, s.changedFiles)
 		if err != nil {
 			return fmt.Errorf("install OpenCode ODD parity agents: %w", err)
 		}
@@ -2513,11 +2513,11 @@ func userDeniesQuestion(root, orchestrator map[string]any) bool {
 // only gentle-orchestrator, gentleman, review-refuter, and review-validator
 // survived the SDD overlay's retirement; JD and the four review lenses were
 // dropped as collateral.
-func installOpenCodeODDParityAgents(settingsPath, homeDir string) (bool, error) {
-	return installOpenCodeFamilyParityAgents(settingsPath, homeDir, model.AgentOpenCode)
+func installOpenCodeODDParityAgents(settingsPath, homeDir string, changedFiles ...*[]string) (bool, error) {
+	return installOpenCodeFamilyParityAgents(settingsPath, homeDir, model.AgentOpenCode, changedFiles...)
 }
 
-func installOpenCodeFamilyParityAgents(settingsPath, homeDir string, agent model.AgentID) (bool, error) {
+func installOpenCodeFamilyParityAgents(settingsPath, homeDir string, agent model.AgentID, changedFiles ...*[]string) (bool, error) {
 	raw, err := os.ReadFile(settingsPath)
 	if err != nil {
 		return false, err
@@ -2538,6 +2538,14 @@ func installOpenCodeFamilyParityAgents(settingsPath, homeDir string, agent model
 		result, err := opencodeagentfiles.Install(homeDir, opencodeagent.NewAdapter(), settingsPath)
 		if err != nil {
 			return false, err
+		}
+		// The agent files are written independently of the settings document:
+		// a recreated file must reach the sync accumulator even when no
+		// settings entry changed. Keep the bool as the settings-change signal.
+		for _, accumulator := range changedFiles {
+			if accumulator != nil {
+				*accumulator = append(*accumulator, result.Files...)
+			}
 		}
 		return result.SettingsChanged, nil
 	}
@@ -4154,6 +4162,21 @@ func selectedSkillIDs(selection model.Selection) []model.SkillID {
 	return skills.SkillsForPreset(selection.Preset)
 }
 
+// openCodeManagedAgentBackupPaths lists the agent files and ownership ledger
+// written by opencodeagentfiles.Install. The reviewassets native-agent manifest
+// has no OpenCode entry, so callers must add these paths explicitly whenever
+// the OpenCode routing step can recreate managed agent files.
+func openCodeManagedAgentBackupPaths(dir string, agent model.AgentID) []string {
+	if agent != model.AgentOpenCode || dir == "" {
+		return nil
+	}
+	paths := []string{filepath.Join(dir, opencodeagentfiles.OwnershipLedgerFilename)}
+	for _, name := range opencodeagentfiles.Manifest {
+		paths = append(paths, filepath.Join(dir, name+".md"))
+	}
+	return paths
+}
+
 // installBackupTargets lists every path an install is about to rewrite. An
 // install that carries the explicit Claude module opt-in also plans every
 // pilot path, so the snapshot can restore it.
@@ -4263,12 +4286,17 @@ func installBackupTargets(homeDir, workspaceDir string, scope InstallScope, sele
 		}
 		// Native review and Judgment Day agents are installed independently of SDD.
 		// Retired review agents are listed too: the installer may remove them.
+		dir := adapter.SubAgentsDir(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))
 		if names := reviewassets.NativeAgentFileNames(adapter.Agent()); len(names) > 0 {
-			dir := adapter.SubAgentsDir(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))
 			paths[filepath.Join(dir, reviewassets.OwnershipLedgerFilename)] = struct{}{}
 			for _, name := range names {
 				paths[filepath.Join(dir, name)] = struct{}{}
 			}
+		}
+		// OpenCode's wholesale-managed agent files and ledger are written by
+		// the routing step, outside the reviewassets native-agent manifest.
+		for _, path := range openCodeManagedAgentBackupPaths(dir, adapter.Agent()) {
+			paths[path] = struct{}{}
 		}
 		// The managed plugin step writes and retires plugins in the global
 		// config root for every plugin-receiving agent, whatever the scope.

@@ -16,6 +16,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagentfiles"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/telemetryruntime"
@@ -2109,6 +2110,34 @@ func TestInstallPrepareValidationScopesRefusalsToSelectedWriters(t *testing.T) {
 // installBackupTargets without the Claude module opt-in.
 func backupTargets(homeDir, workspaceDir string, scope InstallScope, selection model.Selection, resolved planner.ResolvedPlan) ([]string, error) {
 	return installBackupTargets(homeDir, workspaceDir, scope, selection, resolved, false)
+}
+
+// TestInstallBackupTargetsIncludeOpenCodeManagedAgentFiles pins the install
+// snapshot coverage for the wholesale-managed OpenCode agent files and their
+// ownership ledger. They are written by the routing step, not the reviewassets
+// installer, so they need explicit snapshot targets for rollback.
+func TestInstallBackupTargetsIncludeOpenCodeManagedAgentFiles(t *testing.T) {
+	home := t.TempDir()
+	selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}}
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	targets, err := backupTargets(home, "", ScopeGlobal, selection, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := agents.NewAdapter(model.AgentOpenCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := adapter.SubAgentsDir(home)
+	want := []string{filepath.Join(dir, opencodeagentfiles.OwnershipLedgerFilename)}
+	for _, name := range opencodeagentfiles.Manifest {
+		want = append(want, filepath.Join(dir, name+".md"))
+	}
+	for _, path := range want {
+		if !containsPath(targets, path) {
+			t.Fatalf("install backup targets missing OpenCode agent path %s: %v", path, targets)
+		}
+	}
 }
 
 // TestComponentPathsAntigravityUsesSharedConfigRoot pins agy 1.4's shared

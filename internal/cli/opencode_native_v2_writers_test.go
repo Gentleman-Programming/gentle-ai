@@ -138,3 +138,62 @@ func TestOpenCodeWritersEmitNativeV2OnNativeDocuments(t *testing.T) {
 		t.Fatalf("user-authored agent file was overwritten: %s", kept)
 	}
 }
+
+// TestInstallOpenCodeODDParityAgentsForwardsRecreatedFiles proves a parity
+// install that recreates a missing agent file reports the file path to the
+// sync accumulator even when the settings document itself does not change.
+func TestInstallOpenCodeODDParityAgentsForwardsRecreatedFiles(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {"zai": {"settings": {"baseURL": "https://example.invalid"}}}
+}`
+	if err := os.WriteFile(settingsPath, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installOpenCodeODDParityAgents(settingsPath, home); err != nil {
+		t.Fatalf("first parity install: %v", err)
+	}
+	agentsDir := filepath.Join(home, ".config", "opencode", "agents")
+	missing := filepath.Join(agentsDir, "review-risk.md")
+	if err := os.Remove(missing); err != nil {
+		t.Fatal(err)
+	}
+
+	var changed []string
+	if _, err := installOpenCodeODDParityAgents(settingsPath, home, &changed); err != nil {
+		t.Fatalf("second parity install: %v", err)
+	}
+	found := false
+	for _, path := range changed {
+		if path == missing {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("recreated agent file not forwarded to accumulator: %v", changed)
+	}
+	data, err := os.ReadFile(missing)
+	if err != nil {
+		t.Fatalf("missing agent file was not recreated: %v", err)
+	}
+	if !strings.HasPrefix(string(data), "---\n") {
+		t.Fatalf("recreated agent file lacks managed frontmatter: %s", data)
+	}
+
+	// A later no-op install still reports no settings change and forwards
+	// nothing, preserving the existing caller contract.
+	var noop []string
+	if settingsChanged, err := installOpenCodeODDParityAgents(settingsPath, home, &noop); err != nil {
+		t.Fatalf("third parity install: %v", err)
+	} else if settingsChanged {
+		t.Fatal("no-op parity install reported a settings change")
+	}
+	if len(noop) != 0 {
+		t.Fatalf("no-op parity install forwarded files: %v", noop)
+	}
+}
