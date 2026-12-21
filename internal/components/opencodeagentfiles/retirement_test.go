@@ -1,0 +1,263 @@
+package opencodeagentfiles
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+)
+
+func writeTestSettings(t *testing.T, path string, root map[string]any) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestSettings(t *testing.T, path string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func managedTestEntry(t *testing.T, name string) map[string]any {
+	t.Helper()
+	entry, err := opencodeagents.NativeEntryByName(model.AgentOpenCode, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
+
+// S8: a user-authored definition that merely wears the managed shape must be
+// preserved; hidden + a non-empty system + a permissions array is not proof of
+// ownership.
+func TestRemoveManagedAgentsPreservesUserAuthoredNativeEntry(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "opencode.json")
+	userEntry := map[string]any{
+		"hidden":      true,
+		"system":      "My worker instructions",
+		"permissions": []any{},
+	}
+	writeTestSettings(t, settingsPath, map[string]any{
+		"agents": map[string]any{"gentle-ai-worker": userEntry},
+	})
+
+	changed, err := RemoveManagedAgentsFromSettings(settingsPath, nil)
+	if err != nil {
+		t.Fatalf("RemoveManagedAgentsFromSettings: %v", err)
+	}
+	if changed {
+		t.Fatal("user-authored native entry was reported as migrated")
+	}
+	got := readTestSettings(t, settingsPath)
+	agents, _ := got["agents"].(map[string]any)
+	if _, ok := agents["gentle-ai-worker"]; !ok {
+		t.Fatal("user-authored native entry was deleted")
+	}
+}
+
+// S7: a genuine managed entry's model/variant pins travel into the emitted
+// agent file; the entry is still retired from settings.
+func TestInstallCarriesModelAndVariantIntoAgentFile(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, "opencode.json")
+	entry := managedTestEntry(t, "gentle-ai-worker")
+	entry["model"] = "local/worker"
+	entry["variant"] = "fast"
+	writeTestSettings(t, settingsPath, map[string]any{
+		"agents": map[string]any{"gentle-ai-worker": entry},
+	})
+
+	adapter := opencode.NewAdapter()
+	if _, err := Install(home, adapter, settingsPath); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(adapter.SubAgentsDir(home), "gentle-ai-worker.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	if !strings.Contains(content, `model: "local/worker"`) {
+		t.Fatalf("rendered agent file lost the model pin:\n%s", content)
+	}
+	if !strings.Contains(content, `variant: "fast"`) {
+		t.Fatalf("rendered agent file lost the variant pin:\n%s", content)
+	}
+	got := readTestSettings(t, settingsPath)
+	agents, _ := got["agents"].(map[string]any)
+	if _, ok := agents["gentle-ai-worker"]; ok {
+		t.Fatal("managed settings entry with pins was not retired")
+	}
+
+	// Repeated installs must not drop pins once the settings entry is gone.
+	for i := 2; i <= 3; i++ {
+		if _, err := Install(home, adapter, settingsPath); err != nil {
+			t.Fatalf("Install %d: %v", i, err)
+		}
+		data, err = os.ReadFile(filepath.Join(adapter.SubAgentsDir(home), "gentle-ai-worker.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content = string(data)
+		if !strings.Contains(content, `model: "local/worker"`) || !strings.Contains(content, `variant: "fast"`) {
+			t.Fatalf("install %d dropped the pins:\n%s", i, content)
+		}
+	}
+}
+
+// S7: an expanded (object-form) model pin keeps its provider, model and
+// variant in the emitted agent file, including after the settings entry is
+// retired on the following installs.
+func TestInstallCarriesObjectFormModelPinIntoAgentFile(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, "opencode.json")
+	entry := managedTestEntry(t, "gentle-ai-worker")
+	entry["model"] = map[string]any{
+		"providerID": "local",
+		"model":      "worker",
+		"variant":    "fast",
+	}
+	writeTestSettings(t, settingsPath, map[string]any{
+		"agents": map[string]any{"gentle-ai-worker": entry},
+	})
+
+	adapter := opencode.NewAdapter()
+	for i := 1; i <= 3; i++ {
+		if _, err := Install(home, adapter, settingsPath); err != nil {
+			t.Fatalf("Install %d: %v", i, err)
+		}
+		data, err := os.ReadFile(filepath.Join(adapter.SubAgentsDir(home), "gentle-ai-worker.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		if !strings.Contains(content, `model: "local/worker"`) {
+			t.Fatalf("install %d: object-form model pin lost:\n%s", i, content)
+		}
+		if !strings.Contains(content, `variant: "fast"`) {
+			t.Fatalf("install %d: object-form variant pin lost:\n%s", i, content)
+		}
+	}
+}
+
+// S7: an object-form pin without a variant must not invent one.
+func TestInstallObjectFormModelPinWithoutVariant(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, "opencode.json")
+	entry := managedTestEntry(t, "gentle-ai-worker")
+	entry["model"] = map[string]any{"providerID": "local", "model": "worker"}
+	writeTestSettings(t, settingsPath, map[string]any{
+		"agents": map[string]any{"gentle-ai-worker": entry},
+	})
+
+	adapter := opencode.NewAdapter()
+	if _, err := Install(home, adapter, settingsPath); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(adapter.SubAgentsDir(home), "gentle-ai-worker.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	if !strings.Contains(content, `model: "local/worker"`) {
+		t.Fatalf("object-form model pin lost:\n%s", content)
+	}
+	if strings.Contains(testFrontmatter(content), "variant:") {
+		t.Fatalf("variant invented for a pin without one:\n%s", testFrontmatter(content))
+	}
+}
+
+func testFrontmatter(content string) string {
+	if !strings.HasPrefix(content, "---\n") {
+		return ""
+	}
+	end := strings.Index(content[4:], "\n---")
+	if end < 0 {
+		return ""
+	}
+	return content[4 : 4+end]
+}
+
+// S3: on a native document the singular `agent` map is visited too, so an
+// earlier unmarked managed definition cannot remain beside the new file.
+func TestRemoveManagedAgentsRetiresSingularMapOnNativeDocument(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "opencode.json")
+	writeTestSettings(t, settingsPath, map[string]any{
+		"permissions": []any{},
+		"agent": map[string]any{
+			"jd-fix-agent": managedTestEntry(t, "jd-fix-agent"),
+			"gentle-orchestrator": map[string]any{
+				"mode":   "primary",
+				"prompt": "{file:./AGENTS.md}",
+				"hidden": false,
+				"agent":  map[string]any{"permission": map[string]any{"task": "deny"}},
+			},
+		},
+		"agents": map[string]any{"general": map[string]any{"description": "user-owned"}},
+	})
+
+	changed, err := RemoveManagedAgentsFromSettings(settingsPath, nil)
+	if err != nil {
+		t.Fatalf("RemoveManagedAgentsFromSettings: %v", err)
+	}
+	if !changed {
+		t.Fatal("stale singular-map definition was not retired")
+	}
+	got := readTestSettings(t, settingsPath)
+	singular, _ := got["agent"].(map[string]any)
+	if _, ok := singular["jd-fix-agent"]; ok {
+		t.Fatal("stale singular-map definition survived retirement")
+	}
+	if _, ok := singular["gentle-orchestrator"]; !ok {
+		t.Fatal("non-manifest singular-map entry was dropped")
+	}
+}
+
+// Existing behaviour: a genuine managed entry in the plural map (here a
+// non-parity role, which needs the exact-template check) is still retired.
+func TestRemoveManagedAgentsRetiresGenuinePluralEntry(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "opencode.json")
+	writeTestSettings(t, settingsPath, map[string]any{
+		"agents": map[string]any{
+			"review-validator": managedTestEntry(t, "review-validator"),
+			"general":          map[string]any{"description": "user-owned"},
+		},
+	})
+
+	changed, err := RemoveManagedAgentsFromSettings(settingsPath, nil)
+	if err != nil {
+		t.Fatalf("RemoveManagedAgentsFromSettings: %v", err)
+	}
+	if !changed {
+		t.Fatal("genuine managed plural entry was not retired")
+	}
+	got := readTestSettings(t, settingsPath)
+	agents, _ := got["agents"].(map[string]any)
+	if _, ok := agents["review-validator"]; ok {
+		t.Fatal("genuine managed plural entry survived retirement")
+	}
+	if _, ok := agents["general"]; !ok {
+		t.Fatal("user-owned agent was dropped from the plural map")
+	}
+}

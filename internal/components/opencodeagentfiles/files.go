@@ -6,11 +6,13 @@
 package opencodeagentfiles
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
@@ -19,6 +21,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/managedownership"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
 )
 
 // OwnershipLedgerFilename identifies the managed-agent ownership record.
@@ -50,12 +53,23 @@ type ownershipLedger struct {
 	Files   map[string]string `json:"files"`
 }
 
+// agentPins are the user-selected model/variant overrides carried from a
+// migrated settings entry into the emitted agent file.
+type agentPins struct {
+	model   string
+	variant string
+}
+
 // Render renders one managed agent file exactly as the emitter writes it:
 // frontmatter carrying the settings-entry fields (the OpenCode V2 agent-file
 // format accepts the same fields as an `agents` configuration entry) and the
 // embedded prompt as the document body, which becomes the agent's system
-// prompt.
+// prompt. Callers migrating a settings entry pass its pins via renderWithPins.
 func Render(agent model.AgentID, name string) (string, error) {
+	return renderWithPins(agent, name, agentPins{})
+}
+
+func renderWithPins(agent model.AgentID, name string, pins agentPins) (string, error) {
 	entry, err := opencodeagents.NativeEntryByName(agent, name)
 	if err != nil {
 		return "", err
@@ -68,6 +82,12 @@ func Render(agent model.AgentID, name string) (string, error) {
 	fmt.Fprintf(&b, "description: %s\n", yamlString(description))
 	b.WriteString("mode: subagent\n")
 	b.WriteString("hidden: true\n")
+	if pins.model != "" {
+		fmt.Fprintf(&b, "model: %s\n", yamlString(pins.model))
+	}
+	if pins.variant != "" {
+		fmt.Fprintf(&b, "variant: %s\n", yamlString(pins.variant))
+	}
 	b.WriteString("permissions:\n")
 	for _, rule := range rules {
 		action, _ := rule["action"].(string)
@@ -129,14 +149,10 @@ func Install(homeDir string, adapter agents.Adapter, settingsPath string) (Resul
 	if dir == "" {
 		return result, errors.New("empty OpenCode agents directory")
 	}
-	rendered := make(map[string]string, len(Manifest))
-	for _, name := range Manifest {
-		content, err := Render(adapter.Agent(), name)
-		if err != nil {
-			return result, err
-		}
-		rendered[name] = content
-	}
+	// Pins are read before any file is rewritten: retirement removes the
+	// settings entries that carry them, and re-runs recover them from the
+	// installed files.
+	pins := managedSettingsPins(settingsPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return result, fmt.Errorf("create OpenCode agents directory: %w", err)
 	}
@@ -171,7 +187,15 @@ func Install(homeDir string, adapter agents.Adapter, settingsPath string) (Resul
 			skippedNames[name] = true
 			continue
 		}
-		desired := []byte(rendered[name])
+		p := pins[name]
+		if p == (agentPins{}) && exists {
+			p = pinsFromFile(data)
+		}
+		content, err := renderWithPins(adapter.Agent(), name, p)
+		if err != nil {
+			return result, err
+		}
+		desired := []byte(content)
 		if !exists || string(data) != string(desired) {
 			if _, err := journal.WriteWithMode(path, desired, 0o644); err != nil {
 				return result, fmt.Errorf("write agent file %s: %w", name, err)
@@ -222,11 +246,12 @@ func Install(homeDir string, adapter agents.Adapter, settingsPath string) (Resul
 }
 
 // RemoveManagedAgentsFromSettings migrates the settings document to the
-// file-based layout by removing the managed subagent entries from the native
-// `agents` map. Removal is ownership-gated: an entry is removed only when it
-// carries a managed shape (the hidden + prompt/permission or
-// system/permissions forms the installers write) and its name was not skipped
-// on the file side because a user-authored file owns that name. A document
+// file-based layout by removing owned managed subagent entries. On native
+// documents both the `agents` map and the earlier singular `agent` map are
+// visited; legacy documents keep their plural-map-only treatment. Removal is
+// ownership-gated: an entry is removed only when its content matches the
+// shipped template (model/variant pins aside) and its name was not skipped on
+// the file side because a user-authored file owns that name. A document
 // without any managed entry is left untouched, and an unparseable document is
 // skipped (the settings writers fail closed on it elsewhere).
 func RemoveManagedAgentsFromSettings(settingsPath string, skipNames map[string]bool) (bool, error) {
@@ -241,52 +266,183 @@ func RemoveManagedAgentsFromSettings(settingsPath string, skipNames map[string]b
 	if err != nil {
 		return false, nil
 	}
-	agents, _ := root["agents"].(map[string]any)
-	namesToRemove := []string{}
-	for _, name := range Manifest {
-		entry, ok := agents[name]
-		if !ok {
+	keys := settingsAgentKeys(root)
+	updated := raw
+	changed := false
+	for _, key := range keys {
+		agents, _ := root[key].(map[string]any)
+		namesToRemove := []string{}
+		for _, name := range Manifest {
+			entry, ok := agents[name]
+			if !ok || skipNames[name] {
+				// A user-authored agent file owns this name: the settings entry
+				// survives alongside it.
+				continue
+			}
+			entryMap, valid := entry.(map[string]any)
+			if !valid || !isManagedAgentEntry(model.AgentOpenCode, name, entryMap) {
+				// User-authored settings entry: survive.
+				continue
+			}
+			namesToRemove = append(namesToRemove, name)
+		}
+		if len(namesToRemove) == 0 {
 			continue
 		}
-		if skipNames[name] {
-			// A user-authored agent file owns this name: the settings entry
-			// survives alongside it.
-			continue
+		next, _, err := filemerge.RemoveJSONCMembers(updated, []string{key}, namesToRemove, true)
+		if err != nil {
+			return changed, err
 		}
-		if entryMap, valid := entry.(map[string]any); !valid || !isManagedAgentEntry(entryMap) {
-			// User-authored settings entry: survive.
-			continue
+		if !bytes.Equal(next, updated) {
+			updated, changed = next, true
 		}
-		namesToRemove = append(namesToRemove, name)
 	}
-	if len(namesToRemove) == 0 {
+	if !changed {
 		return false, nil
-	}
-	updated, _, err := filemerge.RemoveJSONCMembers(raw, []string{"agents"}, namesToRemove, true)
-	if err != nil {
-		return false, err
 	}
 	result, err := filemerge.WriteFileAtomic(settingsPath, updated, filemerge.ExistingFileMode(settingsPath, 0o644))
 	return result.Changed, err
 }
 
+// settingsAgentKeys lists the settings maps that may hold managed entries.
+// Native documents can still carry older singular-map definitions.
+func settingsAgentKeys(root map[string]any) []string {
+	keys := []string{"agents"}
+	if opencode.NativeConfig(root) {
+		keys = append(keys, "agent")
+	}
+	return keys
+}
+
+// managedSettingsPins collects model/variant pins from settings entries that
+// carry real ownership evidence, so migration can carry them into agent files.
+func managedSettingsPins(settingsPath string) map[string]agentPins {
+	pins := make(map[string]agentPins)
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return pins
+	}
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
+		return pins
+	}
+	for _, key := range settingsAgentKeys(root) {
+		agents, _ := root[key].(map[string]any)
+		for _, name := range Manifest {
+			entry, ok := agents[name].(map[string]any)
+			if !ok || !isManagedAgentEntry(model.AgentOpenCode, name, entry) {
+				continue
+			}
+			modelPin, variantPin := "", ""
+			switch rawModel := entry["model"].(type) {
+			case string:
+				modelPin = rawModel
+				variantPin, _ = entry["variant"].(string)
+			case map[string]any:
+				// Expanded native selectors normalize to the same frontmatter
+				// shape the string form emits: FullID plus a separate variant.
+				if assignment, ok := model.ParseModelReference(rawModel); ok {
+					modelPin = assignment.FullID()
+					variantPin = assignment.Effort
+				}
+			}
+			if modelPin == "" && variantPin == "" {
+				continue
+			}
+			if _, exists := pins[name]; !exists {
+				pins[name] = agentPins{model: modelPin, variant: variantPin}
+			}
+		}
+	}
+	return pins
+}
+
+// pinsFromFile recovers pins from the frontmatter of an installed agent file,
+// so repeated installs do not drop overrides whose settings entry is gone.
+func pinsFromFile(data []byte) agentPins {
+	var pins agentPins
+	inFrontmatter := false
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "---" {
+			if inFrontmatter {
+				break
+			}
+			inFrontmatter = true
+			continue
+		}
+		if !inFrontmatter {
+			continue
+		}
+		if value, ok := strings.CutPrefix(trimmed, "model: "); ok {
+			if s, err := strconv.Unquote(value); err == nil {
+				pins.model = s
+			}
+		} else if value, ok := strings.CutPrefix(trimmed, "variant: "); ok {
+			if s, err := strconv.Unquote(value); err == nil {
+				pins.variant = s
+			}
+		}
+	}
+	return pins
+}
+
 // isManagedAgentEntry recognizes the agent shapes the installers write, in
 // both the native (system/permissions) and legacy (prompt/permission) forms.
-// Anything else is treated as user-authored and never removed.
-func isManagedAgentEntry(entry map[string]any) bool {
+// Shape alone is not ownership: the prompt and permission content must match
+// the shipped template (model/variant pins aside), or the entry is user-owned
+// and survives untouched.
+func isManagedAgentEntry(agent model.AgentID, name string, entry map[string]any) bool {
 	hidden, _ := entry["hidden"].(bool)
 	if !hidden {
 		return false
 	}
 	if system, ok := entry["system"].(string); ok && system != "" {
-		_, hasRules := entry["permissions"].([]any)
-		return hasRules
+		if _, hasRules := entry["permissions"].([]any); hasRules {
+			owned, err := opencodeagents.NativeShape(name, entry)
+			if err == nil && owned {
+				// Parity roles ship a native template that NativeShape checks.
+				return true
+			}
+			// Other managed roles (review-refuter/validator) have no parity
+			// spec, so compare exactly against their native template.
+			return nativeTemplateMatches(agent, name, entry)
+		}
 	}
 	if prompt, ok := entry["prompt"].(string); ok && prompt != "" {
-		_, hasRules := entry["permission"].(map[string]any)
-		return hasRules
+		if _, hasRules := entry["permission"].(map[string]any); hasRules {
+			owned, err := opencodeagents.Shape(name, entry)
+			return err == nil && owned
+		}
 	}
 	return false
+}
+
+func nativeTemplateMatches(agent model.AgentID, name string, entry map[string]any) bool {
+	want, err := opencodeagents.NativeEntryByName(agent, name)
+	if err != nil {
+		return false
+	}
+	gotJSON, err := json.Marshal(withoutPins(entry))
+	if err != nil {
+		return false
+	}
+	wantJSON, err := json.Marshal(withoutPins(want))
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(gotJSON, wantJSON)
+}
+
+func withoutPins(entry map[string]any) map[string]any {
+	comparable := make(map[string]any, len(entry))
+	for k, v := range entry {
+		if k == "model" || k == "variant" {
+			continue
+		}
+		comparable[k] = v
+	}
+	return comparable
 }
 
 // OwnedFiles inspects the OpenCode global agents directory and reports which
