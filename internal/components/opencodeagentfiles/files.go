@@ -251,9 +251,11 @@ func Install(homeDir string, adapter agents.Adapter, settingsPath string) (Resul
 // visited; legacy documents keep their plural-map-only treatment. Removal is
 // ownership-gated: an entry is removed only when its content matches the
 // shipped template (model/variant pins aside) and its name was not skipped on
-// the file side because a user-authored file owns that name. A document
-// without any managed entry is left untouched, and an unparseable document is
-// skipped (the settings writers fail closed on it elsewhere).
+// the file side because a user-authored file owns that name. Native documents
+// also receive the root settings-authority marker so subsequent Gentle AI
+// writers and restore reads stay on this document after the last managed entry
+// retires; legacy documents are untouched. An unparseable document is skipped
+// (the settings writers fail closed on it elsewhere).
 func RemoveManagedAgentsFromSettings(settingsPath string, skipNames map[string]bool) (bool, error) {
 	raw, err := os.ReadFile(settingsPath)
 	if os.IsNotExist(err) {
@@ -266,6 +268,7 @@ func RemoveManagedAgentsFromSettings(settingsPath string, skipNames map[string]b
 	if err != nil {
 		return false, nil
 	}
+	native := opencode.NativeConfig(root)
 	keys := settingsAgentKeys(root)
 	updated := raw
 	changed := false
@@ -290,6 +293,19 @@ func RemoveManagedAgentsFromSettings(settingsPath string, skipNames map[string]b
 			continue
 		}
 		next, _, err := filemerge.RemoveJSONCMembers(updated, []string{key}, namesToRemove, true)
+		if err != nil {
+			return changed, err
+		}
+		if !bytes.Equal(next, updated) {
+			updated, changed = next, true
+		}
+	}
+	if changed && native && root[opencode.SettingsAuthorityMarker] != true {
+		overlay, err := json.Marshal(map[string]any{opencode.SettingsAuthorityMarker: true})
+		if err != nil {
+			return changed, err
+		}
+		next, err := filemerge.MergeJSONObjectsForPath(settingsPath, updated, overlay)
 		if err != nil {
 			return changed, err
 		}

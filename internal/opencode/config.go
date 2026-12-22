@@ -12,6 +12,10 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
+// SettingsAuthorityMarker is the root-level key that keeps a native settings
+// document authoritative after managed agent entries migrate into agent files.
+const SettingsAuthorityMarker = "__gentle_ai_settings_authority"
+
 // ConfigSnapshot is the file-backed OpenCode configuration view shared by UI,
 // install, and sync flows.
 type ConfigSnapshot struct {
@@ -407,6 +411,9 @@ func managedConfigPriority(path string) int {
 	root, err := filemerge.UnmarshalJSONObject(raw)
 	if err != nil {
 		return 0
+	}
+	if root[SettingsAuthorityMarker] == true {
+		return 2
 	}
 	agents, _ := root["agent"].(map[string]any)
 	nativeAgents, _ := root["agents"].(map[string]any)

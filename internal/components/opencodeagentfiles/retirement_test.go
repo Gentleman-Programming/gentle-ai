@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	opencodeconfig "github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
 )
 
 func writeTestSettings(t *testing.T, path string, root map[string]any) {
@@ -336,5 +338,98 @@ func TestRemoveManagedAgentsRetiresGenuinePluralEntry(t *testing.T) {
 	}
 	if _, ok := agents["general"]; !ok {
 		t.Fatal("user-owned agent was dropped from the plural map")
+	}
+}
+
+// A4/I11: retiring the last managed settings entry on a native JSONC document
+// must leave a stable root authority marker behind so later writes and restore
+// reads do not switch to a competing opencode.json.
+func TestInstallKeepsSettingsAuthorityMarkerOnNativeJSONC(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, "opencode.jsonc")
+	entry, err := json.Marshal(managedTestEntry(t, "gentle-ai-worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := `{
+  // User-owned comment above permissions.
+  "permissions": [],
+  "agents": {
+    "gentle-ai-worker": ` + string(entry) + `,
+    "custom": {"description": "user-owned"},
+  },
+}`
+	if err := os.WriteFile(settingsPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	adapter := opencode.NewAdapter()
+	if _, err := Install(home, adapter, settingsPath); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.Contains(got, `"__gentle_ai_settings_authority": true`) {
+		t.Fatalf("native settings lost the authority marker:\n%s", got)
+	}
+	if !strings.Contains(got, "// User-owned comment above permissions.") {
+		t.Fatalf("Install dropped the user comment:\n%s", got)
+	}
+	root, err := filemerge.UnmarshalJSONObject(data)
+	if err != nil {
+		t.Fatalf("merged JSONC is unparseable: %v", err)
+	}
+	if root[opencodeconfig.SettingsAuthorityMarker] != true {
+		t.Fatalf("authority marker = %v, want true", root[opencodeconfig.SettingsAuthorityMarker])
+	}
+	agents, _ := root["agents"].(map[string]any)
+	if _, ok := agents["gentle-ai-worker"]; ok {
+		t.Fatal("managed settings entry survived retirement")
+	}
+	if _, ok := agents["custom"]; !ok {
+		t.Fatal("user-owned settings entry was dropped")
+	}
+
+	// Reinjection on the migrated document is byte-idempotent.
+	if _, err := Install(home, adapter, settingsPath); err != nil {
+		t.Fatalf("second Install: %v", err)
+	}
+	again, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != got {
+		t.Fatalf("second Install changed the settings document:\n%s\nwant:\n%s", again, got)
+	}
+}
+
+// A4/I11: the authority marker is native-only; legacy V1 documents keep their
+// original shape so a V1 host is not handed a V2-only root key.
+func TestRemoveManagedAgentsLeavesLegacyDocumentUnmarked(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), "opencode.json")
+	var spec opencodeagents.Spec
+	for _, candidate := range opencodeagents.Parity(model.AgentOpenCode) {
+		if candidate.Name == "gentle-ai-worker" {
+			spec = candidate
+			break
+		}
+	}
+	entry, err := opencodeagents.Entry(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestSettings(t, settingsPath, map[string]any{
+		"agent": map[string]any{"gentle-ai-worker": entry},
+	})
+
+	if _, err := RemoveManagedAgentsFromSettings(settingsPath, nil); err != nil {
+		t.Fatalf("RemoveManagedAgentsFromSettings: %v", err)
+	}
+	root := readTestSettings(t, settingsPath)
+	if _, ok := root[opencodeconfig.SettingsAuthorityMarker]; ok {
+		t.Fatal("legacy settings document received the native authority marker")
 	}
 }
