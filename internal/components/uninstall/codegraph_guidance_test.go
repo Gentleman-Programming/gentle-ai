@@ -212,15 +212,19 @@ func TestUninstallKeepsPromptWhenCodeGraphMarkersAreAmbiguous(t *testing.T) {
 	guidance := communitytool.CodeGraphGuidanceMarkdown() + "\n"
 	block := open + "\n" + guidance + close + "\n"
 	for name, content := range map[string]string{
-		"opening marker quoted above the block": "Do not edit `" + open + "`.\n\nMy rules.\n\n" + block,
-		"closing marker quoted above the block": "It ends at `" + close + "`.\n\n" + block,
-		"both markers quoted, no block":         "Between `" + open + "` and `" + close + "` is generated.\n",
-		"two blocks":                            block + "My rules.\n" + block,
-		"block never closed":                    "My rules.\n" + open + "\n" + guidance,
-		"markers quoted on their own lines":     "Example:\n\n" + open + "\nMy rules.\n" + close + "\n",
-		"quoted example with the title":         "Example:\n\n" + open + "\n## CodeGraph\n\nMy rules.\n" + close + "\n",
-		"opening marker lost, quoted above":     open + "\nMy rules.\n\n" + guidance + close + "\n",
-		"closing marker lost, quoted below":     open + "\n" + guidance + "\nMy rules.\n" + close + "\n",
+		"opening marker quoted above the block":      "Do not edit `" + open + "`.\n\nMy rules.\n\n" + block,
+		"closing marker quoted above the block":      "It ends at `" + close + "`.\n\n" + block,
+		"both markers quoted, no block":              "Between `" + open + "` and `" + close + "` is generated.\n",
+		"two blocks":                                 block + "My rules.\n" + block,
+		"block never closed":                         "My rules.\n" + open + "\n" + guidance,
+		"markers quoted on their own lines":          "Example:\n\n" + open + "\nMy rules.\n" + close + "\n",
+		"own rules between its first and last lines": open + "\n" + strings.Replace(guidance, "\n\nBroad ", "\n\nMy rules.\n\nBroad ", 1) + close + "\n",
+		"own rule added inside the block":            open + "\n" + guidance + "My rule.\n" + close + "\n",
+		"indented block":                             "- item\n  " + block,
+		"text after the closing marker":              open + "\n" + guidance + close + " my note\n",
+		"quoted example with the title":              "Example:\n\n" + open + "\n## CodeGraph\n\nMy rules.\n" + close + "\n",
+		"opening marker lost, quoted above":          open + "\nMy rules.\n\n" + guidance + close + "\n",
+		"closing marker lost, quoted below":          open + "\n" + guidance + "\nMy rules.\n" + close + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -239,26 +243,32 @@ func TestUninstallKeepsPromptWhenCodeGraphMarkersAreAmbiguous(t *testing.T) {
 }
 
 // The guidance text changes between releases, and editors may convert it to
-// CRLF; both are still the block Gentle AI wrote.
-func TestUninstallRemovesCodeGraphGuidanceVariants(t *testing.T) {
+// CRLF; both are still the block Gentle AI wrote. Everything around it stays
+// byte for byte.
+func TestUninstallRemovesOnlyTheCodeGraphGuidanceBytes(t *testing.T) {
 	const (
 		open  = "<!-- gentle-ai:codegraph-guidance -->\n"
 		close = "<!-- /gentle-ai:codegraph-guidance -->\n"
 	)
-	lines := strings.Split(communitytool.CodeGraphGuidanceMarkdown(), "\n")
-	older := strings.Join([]string{lines[0], "", lines[2], "", "Steps of an earlier release.", "", lines[len(lines)-1]}, "\n") + "\n"
-	for name, content := range map[string]string{
-		"earlier release": "My rules.\n" + open + older + close,
-		"CRLF":            strings.ReplaceAll("My rules.\n"+open+communitytool.CodeGraphGuidanceMarkdown()+"\n"+close, "\n", "\r\n"),
+	block := open + communitytool.CodeGraphGuidanceMarkdown() + "\n" + close
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for name, tt := range map[string]struct{ prompt, want string }{
+		"earlier release":            {"Mine.\n\n" + open + readTestFile(t, filepath.Join("testdata", "codegraph_guidance_v4.0.0.md")) + close, "Mine.\n"},
+		"CRLF":                       {crlf("Mine.\n\n" + block), "Mine.\r\n"},
+		"no final newline":           {"Mine.\n\n" + strings.TrimSuffix(block, "\n"), "Mine.\n"},
+		"blank lines around":         {"Mine.\n\n\n\n" + block + "\n\nMore.\n", "Mine.\n\n\n\n\nMore.\n"},
+		"CRLF text after":            {crlf("Mine.\n\n" + block + "\nMore.\n"), "Mine.\r\n\r\nMore.\r\n"},
+		"text right after the block": {"Mine.\n\n" + block + "More.\n", "Mine.\n\nMore.\n"},
+		"text only after the block":  {block + "\nMore.\n", "\nMore.\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			prompt := filepath.Join(home, ".claude", "CLAUDE.md")
-			writePromptAndState(t, home, prompt, content, model.AgentClaudeCode)
+			writePromptAndState(t, home, prompt, tt.prompt, model.AgentClaudeCode)
 			uninstallAgent(t, home, model.AgentClaudeCode, nil)
-			if got := readTestFile(t, prompt); strings.TrimSpace(got) != "My rules." {
-				t.Fatalf("prompt after uninstall = %q, want only the user text", got)
+			if got := readTestFile(t, prompt); got != tt.want {
+				t.Fatalf("prompt after uninstall = %q, want %q", got, tt.want)
 			}
 		})
 	}

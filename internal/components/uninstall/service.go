@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -1651,33 +1650,57 @@ const (
 	codeGraphGuidanceClose = "<!-- /gentle-ai:codegraph-guidance -->"
 )
 
-// codeGraphGuidanceBlock matches markers that enclose the text Gentle AI wrote:
-// every release starts and ends the guidance with these same lines.
-var codeGraphGuidanceBlock = regexp.MustCompile(`(?ms)^` + codeGraphGuidanceOpen + `\r?\n` +
-	`## CodeGraph\r?\n\r?\nWhen answering structural or codebase questions, use CodeGraph before broad filesystem searches\..*` +
-	`^Broad Read/Glob/Grep exploration before this CodeGraph check is explicitly discouraged for structural/codebase questions\.\r?\n` +
-	codeGraphGuidanceClose + `\r?$`)
-
-// removeCodeGraphGuidance removes the block only when its markers appear once
-// and enclose the guidance itself. Users also quote markers in their own text,
-// and removing from a quoted one would take that text with it.
+// removeCodeGraphGuidance removes the block only when each marker appears once,
+// on its own line, and they enclose exactly what a release wrote. Users quote
+// markers and edit the block, and that text must survive.
 func removeCodeGraphGuidance(path string) operation {
-	ambiguous := false
+	kept := false
 	op := rewriteMarkdownFile(path, func(content string) (string, bool) {
 		opens, closes := strings.Count(content, codeGraphGuidanceOpen), strings.Count(content, codeGraphGuidanceClose)
-		if opens == 1 && closes == 1 && codeGraphGuidanceBlock.MatchString(content) {
-			return removeMarkdownSections(content, "codegraph-guidance")
+		if opens == 1 && closes == 1 {
+			if updated, ok := cutCodeGraphGuidance(content); ok {
+				return updated, true
+			}
 		}
-		ambiguous = opens+closes > 0
+		kept = opens+closes > 0
 		return content, false
 	})
 	op.notes = func() []string {
-		if !ambiguous {
+		if !kept {
 			return nil
 		}
-		return []string{fmt.Sprintf("Kept the CodeGraph guidance in %s: its markers do not enclose only the text Gentle AI writes, so your own text could be removed with it. Delete it by hand if you no longer want it.", path)}
+		return []string{fmt.Sprintf("Kept the CodeGraph guidance in %s: its markers do not enclose exactly what a release wrote, so your own text could be removed with it. Delete it by hand if you no longer want it.", path)}
 	}
 	return op
+}
+
+// cutCodeGraphGuidance undoes what setup appended, a blank line and the block,
+// and leaves every other byte as it was.
+func cutCodeGraphGuidance(content string) (string, bool) {
+	before, rest, _ := strings.Cut(content, codeGraphGuidanceOpen)
+	body, after, closed := strings.Cut(rest, codeGraphGuidanceClose)
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	afterLine, ownLine := cutLeadingEOL(after)
+	if !closed || (before != "" && !strings.HasSuffix(before, "\n")) || (after != "" && !ownLine) ||
+		!strings.HasPrefix(body, "\n") || !strings.HasSuffix(body, "\n") ||
+		!communitytool.IsReleasedCodeGraphGuidance(strings.TrimSuffix(body[1:], "\n")) {
+		return content, false
+	}
+	// Without a blank line on the other side, this one separates user text.
+	if _, blank := cutLeadingEOL(afterLine); afterLine == "" || blank {
+		trimmed := strings.TrimSuffix(strings.TrimSuffix(before, "\n"), "\r")
+		if strings.HasSuffix(trimmed, "\n") {
+			before = trimmed
+		}
+	}
+	return before + afterLine, true
+}
+
+func cutLeadingEOL(s string) (string, bool) {
+	if rest, ok := strings.CutPrefix(s, "\r\n"); ok {
+		return rest, true
+	}
+	return strings.CutPrefix(s, "\n")
 }
 
 func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
