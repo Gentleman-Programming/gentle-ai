@@ -273,3 +273,19 @@ func TestUninstallRemovesOnlyTheCodeGraphGuidanceBytes(t *testing.T) {
 		})
 	}
 }
+
+// Each section leaves its separating blank line behind, so a prompt Gentle AI
+// wrote alone must not survive as a file of blank lines.
+func TestUninstallDeletesPromptLeftWithOnlyBlankLines(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	prompt := filepath.Join(home, ".claude", "CLAUDE.md")
+	writePromptAndState(t, home, prompt, "<!-- gentle-ai:persona -->\nmanaged\n<!-- /gentle-ai:persona -->\n", model.AgentClaudeCode)
+	if _, err := communitytool.InjectCodeGraphGuidance(home); err != nil {
+		t.Fatal(err)
+	}
+	uninstallAgent(t, home, model.AgentClaudeCode, nil)
+	if _, err := os.Stat(prompt); !os.IsNotExist(err) {
+		t.Fatalf("prompt still exists (stat error %v): %q", err, readTestFile(t, prompt))
+	}
+}
