@@ -251,6 +251,9 @@ func TestShellReadyShowsAndSavesTelemetryChoice(t *testing.T) {
 	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	assertViewContains(t, m.View(), "Ready", "Anonymous telemetry", privacyPolicyURLForTest, "t: turn telemetry off")
 	m = pressInstallKey(m, telemetryToggleKey)
+	// Going back to edit and reviewing again keeps the pending choice.
+	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	assertViewContains(t, m.View(), "Ready", "t: turn telemetry on")
 	assertNoTelemetryState(t, home)
 	if m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter}); !m.ShellInstallSelection().Confirmed {
