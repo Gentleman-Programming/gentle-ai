@@ -70,7 +70,7 @@ func newUserNativeSlice(ctx context.Context) (*userNativeSlice, error) {
 		return nil, err
 	}
 	s.busStamp = privateStamp(socket)
-	for _, tool := range []string{"/usr/bin/busctl", "/usr/bin/systemctl"} {
+	for _, tool := range []string{userSystemTool("busctl"), userSystemTool("systemctl")} {
 		s.tools[tool], err = userSupervisorSHA(ctx, tool)
 		if err != nil {
 			return nil, err
@@ -81,10 +81,10 @@ func newUserNativeSlice(ctx context.Context) (*userNativeSlice, error) {
 		return nil, err
 	}
 	s.name = "gentleshell" + hex.EncodeToString(nonce) + ".slice"
-	if _, err = s.run(ctx, "/usr/bin/busctl", userNativeSliceCreateArgs(s.name)...); err != nil {
+	if _, err = s.run(ctx, userSystemTool("busctl"), userNativeSliceCreateArgs(s.name)...); err != nil {
 		return s, s.uncertain(err)
 	}
-	output, err := s.run(ctx, "/usr/bin/systemctl", "--user", "show", s.name, "--property=ControlGroup", "--value")
+	output, err := s.run(ctx, userSystemTool("systemctl"), "--user", "show", s.name, "--property=ControlGroup", "--value")
 	member := strings.TrimSpace(output)
 	if err != nil || !privateHierarchyPath(member) || filepath.Base(member) != s.name {
 		return s, s.uncertain(err)
@@ -242,7 +242,7 @@ func (s *userNativeSlice) settle(ctx context.Context) error {
 	if err := s.empty(); err != nil {
 		return s.uncertain(err)
 	}
-	if _, err := s.run(ctx, "/usr/bin/systemctl", "--user", "stop", s.name); err != nil {
+	if _, err := s.run(ctx, userSystemTool("systemctl"), "--user", "stop", s.name); err != nil {
 		return s.uncertain(err)
 	}
 	if _, err := os.Lstat(s.group.Path); !os.IsNotExist(err) {

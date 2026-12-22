@@ -228,7 +228,7 @@ func TestUnixUpdateBusyWorker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(userCapabilityDrop, "--no-new-privs", "--", self, "-test.run=^TestUnixUpdateBusyWorker$")
+		cmd := exec.Command(UserCapabilityDrop(), "--no-new-privs", "--", self, "-test.run=^TestUnixUpdateBusyWorker$")
 		cmd.Env = append(os.Environ(), "GENTLE_BUSY_WORKER=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("worker: %v\n%s", err, out)

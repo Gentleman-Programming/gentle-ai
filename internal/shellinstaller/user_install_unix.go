@@ -275,7 +275,8 @@ func userSupervisorSHA(ctx context.Context, source string) (string, error) {
 		}
 		owner := st.Sys().(*syscall.Stat_t).Uid
 		group := st.Sys().(*syscall.Stat_t).Gid
-		trustedTmp := current == userTrustedTmp && owner == 0 && st.Mode()&os.ModeSticky != 0
+		// The sticky bit keeps the nixbld group from replacing root's store entries (#6429).
+		trustedSticky := (current == userTrustedTmp || current == "/nix/store") && owner == 0 && st.Mode()&os.ModeSticky != 0
 		// Debian/Ubuntu ship the User Private Group scheme: a group-writable
 		// ancestor whose group is the user's own private group (gid == uid) has
 		// no other members and is as trusted as 0755, so the standard GOPATH
@@ -283,7 +284,7 @@ func userSupervisorSHA(ctx context.Context, source string) (string, error) {
 		// ancestors, foreign groups, and root's shared gid keep the refusal.
 		privateGroup := os.Getuid() != 0 && group == uint32(os.Getuid())
 		writable := st.Mode().Perm()&0002 != 0 || (st.Mode().Perm()&0020 != 0 && !privateGroup)
-		if (owner != 0 && owner != uint32(os.Getuid())) || (writable && !trustedTmp) {
+		if (owner != 0 && owner != uint32(os.Getuid())) || (writable && !trustedSticky) {
 			return "", userSupervisorAncestorRefusal(current, owner, st.Mode().Perm())
 		}
 		if current == "/" {
