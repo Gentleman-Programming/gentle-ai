@@ -555,6 +555,26 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 			}
 		}
 	}
+	if removesAllAgentComponents(componentIDs) {
+		for _, agentID := range agentIDs {
+			adapter, _ := s.registry.Get(agentID)
+			// Pi's CodeGraph guidance is retired by UninstallPiCodeGraph.
+			if agentID == model.AgentPi || !adapter.SupportsSystemPrompt() {
+				continue
+			}
+			path := adapter.SystemPromptFile(s.homeDir)
+			backupTargets[path] = struct{}{}
+			op := rewriteMarkdownFile(path, func(content string) (string, bool) {
+				return removeMarkdownSections(content, "codegraph-guidance")
+			})
+			op.agents = []model.AgentID{agentID}
+			key := operationKey(op)
+			if existing, ok := operationsByKey[key]; ok {
+				op = mergeRewriteOps(existing, op)
+			}
+			operationsByKey[key] = op
+		}
+	}
 	publishAntigravity := slices.Contains(agentIDs, model.AgentAntigravity)
 	retireLegacyAntigravity := publishAntigravity && removesAllAgentComponents(componentIDs)
 	if publishAntigravity {
