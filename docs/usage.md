@@ -134,6 +134,10 @@ Before the final installation confirmation, the customizable installer explains 
 
 The selection defaults to ON when no global preference exists; choose **Disable RDD** to opt out. An existing explicit global OFF remains selected. You can return from the confirmation screen to revise it. Gentle AI saves the selected global setting only after installation succeeds; an interrupted or failed installation leaves it unchanged. Existing clone-local overrides remain unchanged, so a clone's effective mode can differ from the global setting. RDD evidence does not authorize commits, pushes, pull requests, or releases; ordinary repository policy still governs delivery.
 
+### Telemetry during installation
+
+The screen where you confirm the installation shows whether anonymous telemetry is on and links to the [privacy policy](privacy.md). Press `t` to turn it off or back on. The choice is saved when you confirm, before anything is installed; leaving the screen saves nothing. If `DO_NOT_TRACK`, `GENTLE_AI_TELEMETRY=0`, or `CI` already turns telemetry off, the screen says so and offers no switch.
+
 ### Disable TUI spinner animation
 
 Set `GENTLE_AI_NO_ANIMATION=1` to keep TUI spinner frames static:
