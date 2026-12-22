@@ -1070,6 +1070,7 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 	// After every prompt writer, including community-tool guidance.
 	apply = append(apply, geminiModulesSteps("agent:gemini-modules", r.homeDir, r.workspaceDir, r.scope, r.resolved.Agents, nil)...)
 	apply = append(apply, antigravityRulesSteps("agent:antigravity-rules", r.homeDir, r.workspaceDir, r.scope, r.resolved.Agents, nil)...)
+	apply = append(apply, codexProjectGuidanceSteps("agent:codex-project-guidance", r.workspaceDir, r.scope, r.resolved.Agents, nil)...)
 
 	if needsCompatibilitySkillsRefresh(r.resolved.OrderedComponents) {
 		apply = append(apply, compatibilitySkillsRefreshStep{
@@ -4189,6 +4190,9 @@ func installBackupTargets(homeDir, workspaceDir string, scope InstallScope, sele
 		paths[path] = struct{}{}
 	}
 	for _, path := range geminiModulesBackupPaths(homeDir, workspaceDir, scope, resolved.Agents) {
+		paths[path] = struct{}{}
+	}
+	for _, path := range codexProjectGuidancePaths(workspaceDir, scope, resolved.Agents) {
 		paths[path] = struct{}{}
 	}
 	for _, adapter := range adapters {
