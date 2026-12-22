@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 )
 
 type InstallFlags struct {
@@ -17,6 +19,8 @@ type InstallFlags struct {
 	Scope      string
 	Channel    string
 	DryRun     bool
+
+	NoTelemetry bool
 
 	ForceCommunityTools bool
 
@@ -59,6 +63,8 @@ FLAGS
                                      even when the installed CLI is already current and reconciled; nothing is uninstalled first
   --claude-orchestrator-modules      Global Claude only: install the orchestrator as a core plus on-demand modules
                                      under ~/.claude/gentle-ai/orchestrator/ (default off; see docs/rollback.md)
+  --no-telemetry                     Turn anonymous telemetry off before installing (same as gentle-ai telemetry disable)
+                                     Privacy policy: `+telemetry.PrivacyPolicyURL+`
   --dry-run                          Preview plan without executing
   --help, -h                         Show this help
 
@@ -99,6 +105,7 @@ func ParseInstallFlags(args []string) (InstallFlags, error) {
 	registerListFlag(fs, "pi-exclude-package", &opts.PiExcludePackages)
 	fs.BoolVar(&opts.ClaudeOrchestratorModules, "claude-orchestrator-modules", false, "global Claude only: install the orchestrator as a core plus on-demand modules")
 	fs.BoolVar(&opts.ForceCommunityTools, "force-community-tools", false, "reinstall the selected community tools at @latest and re-run their reconcile even when the installed CLI is current")
+	fs.BoolVar(&opts.NoTelemetry, "no-telemetry", false, "turn anonymous telemetry off before installing")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "preview plan without executing")
 
 	if err := fs.Parse(args); err != nil {

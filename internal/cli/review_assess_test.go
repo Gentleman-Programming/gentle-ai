@@ -164,7 +164,7 @@ func TestReviewAssessProcessBoundaryCandidate(t *testing.T) {
 // arguments, in the exact order review assess documents (cwd, contract,
 // optional agent, next-transition, optional base-ref/committed-only pair).
 // agent and baseRef are empty when the caller omitted --agent/--base-ref.
-func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessmentNextTransition, repo, agent, baseRef string) {
+func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessmentNextTransition, repo, agent, baseRef string, options ...ReviewTransitionArgument) {
 	t.Helper()
 	if transition == nil {
 		t.Fatal("review_due=true result published no next_transition")
@@ -179,6 +179,9 @@ func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessment
 	wantNames = append(wantNames, "next-transition")
 	if baseRef != "" {
 		wantNames = append(wantNames, "base-ref", "committed-only")
+	}
+	for _, option := range options {
+		wantNames = append(wantNames, option.Name)
 	}
 	if len(transition.Arguments) != len(wantNames) {
 		t.Fatalf("next_transition arguments = %#v, want names %v", transition.Arguments, wantNames)
@@ -200,6 +203,11 @@ func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessment
 	byName := map[string]string{}
 	for _, argument := range transition.Arguments {
 		byName[argument.Name] = argument.Value
+	}
+	for _, option := range options {
+		if byName[option.Name] != option.Value {
+			t.Fatalf("next_transition %s = %q, want %q", option.Name, byName[option.Name], option.Value)
+		}
 	}
 	if byName["cwd"] != repo {
 		t.Fatalf("next_transition cwd = %q, want repository root %q", byName["cwd"], repo)

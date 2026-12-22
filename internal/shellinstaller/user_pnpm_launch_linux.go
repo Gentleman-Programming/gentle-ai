@@ -24,10 +24,15 @@ func userPNPMLaunchEnv(role string, base []string, prefix, root string) []string
 	return env
 }
 
-func userLaunchPNPM(ctx context.Context, root, role string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func userLaunchPNPM(ctx context.Context, root, role string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	if (role != "pi" && role != "gentle-shell") || strings.ContainsRune(root, os.PathListSeparator) {
 		return privateError("refused", errors.New("invalid PNPM launcher role or PATH root"))
 	}
+	release, err := userSessionLock(root, false)
+	if err != nil {
+		return err
+	}
+	defer userReleaseOperationLock(release, &err)
 	manifest, err := userReadManifest(ctx, root)
 	if err != nil || manifest.PNPM == nil {
 		return privateError("refused", err)

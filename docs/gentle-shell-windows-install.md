@@ -21,6 +21,19 @@ shell profile, existing Pi or personal configuration is overwritten.
 These commands are candidate instructions, not a claim that stock native 4.0.0
 already contains this unreleased installer.
 
+## Updating while Gentle Shell is open
+
+Run the installer from a separate terminal outside the installation folder.
+If the update pauses, save your work, exit Gentle Shell normally and close
+any listed programs using its files. Move other terminals out of the folder.
+Press **Enter** to check again or **Esc** to cancel. The installer never
+stops those processes for you.
+
+If Gentle Shell was running, press **r** after a successful update to open
+one new console using the updated installation, or **Enter** to finish
+without reopening. This does not replay commands or restore individual
+sessions. If reopening fails, try `TARGET\bin\gentle-shell.cmd` manually.
+
 ## Review boundaries
 
 | Boundary | Implementation |
