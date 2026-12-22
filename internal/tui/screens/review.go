@@ -13,8 +13,9 @@ func ReviewOptions() []string {
 }
 
 // RenderReview adds the installer-only, deferred RDD selection to the final
-// confirmation when reviewMode is non-empty.
-func RenderReview(payload planner.ReviewPayload, cursor int, reviewMode string) string {
+// confirmation when reviewMode is non-empty. The telemetry choice sits right
+// above the actions, so a long component list never scrolls it away.
+func RenderReview(payload planner.ReviewPayload, cursor int, reviewMode string, telemetry ...string) string {
 	var b strings.Builder
 
 	b.WriteString(styles.TitleStyle.Render("Review and Confirm"))
@@ -64,6 +65,13 @@ func RenderReview(payload planner.ReviewPayload, cursor int, reviewMode string) 
 	if len(payload.UnsupportedAgents) > 0 {
 		b.WriteString(styles.WarningStyle.Render("Unsupported agents: " + joinIDs(payload.UnsupportedAgents)))
 		b.WriteString("\n\n")
+	}
+
+	for _, line := range telemetry {
+		b.WriteString(styles.UnselectedStyle.Render(line) + "\n")
+	}
+	if len(telemetry) > 0 {
+		b.WriteString("\n")
 	}
 
 	b.WriteString(renderOptions(ReviewOptions(), cursor))
