@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"GENTLE_SHELL_INTERACTIVE_HOST", "DO_NOT_TRACK", "GENTLE_AI_TELEMETRY", "GENTLE_AI_HOME"} {
 		_ = os.Unsetenv(name)
 	}
+	if os.Getenv("GENTLE_PRIVATE_GUEST") == "approved" {
+		os.Exit(m.Run()) // The guest brings its own empty home and checks it.
+	}
 	home, err := os.MkdirTemp("", "gentle-ai-shellinstaller-home-")
 	if err != nil {
 		panic(err)
