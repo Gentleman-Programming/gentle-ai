@@ -32,6 +32,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagentfiles"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencoderuntimeplugins"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/permissions"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/persona"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/telemetryruntime"
@@ -334,18 +335,15 @@ func TestSyncOpenCodeGuidanceRejectsSymlinkBeforeAssignmentStep(t *testing.T) {
 	var rejected bool
 	for _, step := range rt.stagePlan().Apply {
 		if err := step.Run(); err != nil {
-			if step.ID() != "sync:agent-guidance:opencode" {
-				t.Fatalf("expected guidance to refuse symlink before migration, got %s: %v", step.ID(), err)
+			if step.ID() != "sync:opencode:model-assignments" && step.ID() != "sync:agent-guidance:opencode" {
+				t.Fatalf("expected assignment or guidance to refuse symlink, got %s: %v", step.ID(), err)
 			}
 			rejected = true
 			break
 		}
-		if step.ID() == "sync:opencode:model-assignments" {
-			t.Fatal("assignment step ran before guidance refused the symlink")
-		}
 	}
 	if !rejected {
-		t.Fatal("guidance accepted settings symlink after priming")
+		t.Fatal("sync accepted settings symlink after priming")
 	}
 	if data, err := os.ReadFile(target); err != nil || !bytes.Equal(data, original) {
 		t.Fatalf("settings target modified: %q, %v", data, err)
@@ -526,6 +524,160 @@ func TestSyncOpenCodeAssignmentsIgnoreRetiredAndOtherAgents(t *testing.T) {
 	}
 	if got := settings.Agent["custom-refactor-agent"]["variant"]; got != "low" {
 		t.Fatalf("explicit custom-agent effort = %v, want low", got)
+	}
+}
+
+// I2: on native V2 documents, effort belongs in the selector string so the
+// host-facing config reader sees it; legacy documents keep model/variant split.
+func TestSyncOpenCodeAssignmentEncodesEffortInNativeSelector(t *testing.T) {
+	for _, tc := range []struct {
+		name, seed, wantModel string
+		wantVariant           any
+	}{
+		{
+			name:      "native selector",
+			seed:      `{"providers":{},"agents":{"custom-refactor-agent":{"system":"user-owned"}}}`,
+			wantModel: "provider/model#high",
+		},
+		{
+			name:        "legacy fields",
+			seed:        `{"agent":{"custom-refactor-agent":{"prompt":"user-owned","variant":"high"}}}`,
+			wantModel:   "provider/model",
+			wantVariant: "high",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "opencode.json")
+			if err := os.WriteFile(path, []byte(tc.seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var changed []string
+			step := openCodeModelAssignmentSyncStep{
+				path:         path,
+				assignments:  map[string]model.ModelAssignment{"custom-refactor-agent": {ProviderID: "provider", ModelID: "model", Effort: "high"}},
+				changedFiles: &changed,
+			}
+			if err := step.Run(); err != nil {
+				t.Fatalf("assignment step: %v", err)
+			}
+			root, err := filemerge.UnmarshalJSONObject(func() []byte {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}())
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := "agent"
+			if opencodeactivation.NativeConfig(root) && strings.Contains(tc.seed, `"agents"`) {
+				key = "agents"
+			}
+			agents, _ := root[key].(map[string]any)
+			entry, _ := agents["custom-refactor-agent"].(map[string]any)
+			if got := entry["model"]; got != tc.wantModel {
+				t.Fatalf("%s assignment model = %v, want %s", key, got, tc.wantModel)
+			}
+			if got := entry["variant"]; got != tc.wantVariant {
+				t.Fatalf("%s assignment variant = %v, want %v", key, got, tc.wantVariant)
+			}
+			snapshot, err := opencodeactivation.ReadConfigSnapshot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := snapshot.Assignments["custom-refactor-agent"].Assignment; got.Effort != "high" {
+				t.Fatalf("config snapshot effort = %q, want high", got.Effort)
+			}
+		})
+	}
+}
+
+// I3: an assignment without effort preserves the effort suffix of the
+// existing selector, while an explicit effort replaces it.
+func TestSyncOpenCodeAssignmentPreservesEffortWhenOmitted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	if err := os.WriteFile(path, []byte(`{"agents":{"custom-refactor-agent":{"model":"provider/old#high"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var changed []string
+	step := openCodeModelAssignmentSyncStep{
+		path:         path,
+		assignments:  map[string]model.ModelAssignment{"custom-refactor-agent": {ProviderID: "provider", ModelID: "new"}},
+		changedFiles: &changed,
+	}
+	if err := step.Run(); err != nil {
+		t.Fatalf("assignment step: %v", err)
+	}
+	root, err := filemerge.UnmarshalJSONObject(func() []byte {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, _ := root["agents"].(map[string]any)
+	entry, _ := agents["custom-refactor-agent"].(map[string]any)
+	if got := entry["model"]; got != "provider/new#high" {
+		t.Fatalf("assignment without effort = %v, want provider/new#high", got)
+	}
+	step.assignments = map[string]model.ModelAssignment{"custom-refactor-agent": {ProviderID: "provider", ModelID: "newer", Effort: "low"}}
+	if err := step.Run(); err != nil {
+		t.Fatalf("explicit assignment step: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = filemerge.UnmarshalJSONObject(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, _ = root["agents"].(map[string]any)
+	entry, _ = agents["custom-refactor-agent"].(map[string]any)
+	if got := entry["model"]; got != "provider/newer#low" {
+		t.Fatalf("explicit effort assignment = %v, want provider/newer#low", got)
+	}
+}
+
+// A5: model assignment must run before agent-file publication so that the
+// published file carries the persisted provider/model and effort.
+func TestSyncPublishesAssignedModelIntoAgentFile(t *testing.T) {
+	home := t.TempDir()
+	setOpenCodeTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	settingsPath := effectiveOpenCodeSettingsPath(home, "", ScopeGlobal, opencodeagent.NewAdapter())
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"providers":{},"agents":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	selection := model.Selection{
+		Agents: []model.AgentID{model.AgentOpenCode},
+		ModelAssignments: map[string]model.ModelAssignment{
+			"gentle-ai-worker": {ProviderID: "local", ModelID: "worker", Effort: "fast"},
+		},
+	}
+	runSyncInjectionSteps(t, home, selection)
+
+	filePath := filepath.Join(opencodeagent.NewAdapter().SubAgentsDir(home), "gentle-ai-worker.md")
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `model: "local/worker"`) || !strings.Contains(string(data), `variant: "fast"`) {
+		t.Fatalf("published agent file disagrees with assignment:\n%s", data)
+	}
+	snapshot, err := opencodeactivation.ReadConfigSnapshot(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot.Assignments["gentle-ai-worker"].Assignment; got.ProviderID != "local" || got.ModelID != "worker" || got.Effort != "fast" {
+		t.Fatalf("settings assignment = %+v, want local/worker#fast", got)
 	}
 }
 
@@ -3698,6 +3850,32 @@ func TestSyncBackupTargetsIncludeOpenCodeManagedAgentFiles(t *testing.T) {
 		if !containsPath(targets, path) {
 			t.Fatalf("sync backup targets missing OpenCode agent path %s: %v", path, targets)
 		}
+	}
+}
+
+// Workspace-scoped sync snapshots the native rules sidecar next to the project
+// settings document it loads, so rollback cannot orphan that sidecar.
+func TestSyncBackupTargetsWorkspaceIncludeOpenCodeNativeRulesSidecar(t *testing.T) {
+	for _, settingsName := range []string{"opencode.json", "opencode.jsonc"} {
+		t.Run(settingsName, func(t *testing.T) {
+			home, workspace := t.TempDir(), t.TempDir()
+			setOpenCodeTestHome(t, home)
+			settingsPath := filepath.Join(workspace, settingsName)
+			mustWriteFile(t, settingsPath, []byte(`{"permissions":[]}`))
+			adapter, err := agents.NewAdapter(model.AgentOpenCode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}}
+			targets, err := syncBackupTargetsScoped(home, workspace, ScopeWorkspace, selection, []agents.Adapter{adapter})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sidecar := permissions.NativeRulesLedgerPath(settingsPath)
+			if !containsPath(targets, sidecar) {
+				t.Fatalf("workspace sync backup targets missing native rules sidecar %s: %v", sidecar, targets)
+			}
+		})
 	}
 }
 

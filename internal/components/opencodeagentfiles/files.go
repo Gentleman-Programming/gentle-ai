@@ -315,7 +315,8 @@ func settingsAgentKeys(root map[string]any) []string {
 }
 
 // managedSettingsPins collects model/variant pins from settings entries that
-// carry real ownership evidence, so migration can carry them into agent files.
+// carry ownership evidence or are pins-only assignment overlays, so migration
+// can carry them into agent files.
 func managedSettingsPins(settingsPath string) map[string]agentPins {
 	pins := make(map[string]agentPins)
 	raw, err := os.ReadFile(settingsPath)
@@ -330,14 +331,19 @@ func managedSettingsPins(settingsPath string) map[string]agentPins {
 		agents, _ := root[key].(map[string]any)
 		for _, name := range Manifest {
 			entry, ok := agents[name].(map[string]any)
-			if !ok || !isManagedAgentEntry(model.AgentOpenCode, name, entry) {
+			if !ok || (!isManagedAgentEntry(model.AgentOpenCode, name, entry) && !pinsOnlyEntry(entry)) {
 				continue
 			}
 			modelPin, variantPin := "", ""
 			switch rawModel := entry["model"].(type) {
 			case string:
-				modelPin = rawModel
-				variantPin, _ = entry["variant"].(string)
+				modelPin, variantPin = rawModel, ""
+				if assignment, ok := model.ParseModelReference(rawModel); ok && assignment.Effort != "" {
+					modelPin, variantPin = assignment.FullID(), assignment.Effort
+				}
+				if variantPin == "" {
+					variantPin, _ = entry["variant"].(string)
+				}
 			case map[string]any:
 				// Expanded native selectors normalize to the same frontmatter
 				// shape the string form emits: FullID plus a separate variant.
@@ -355,6 +361,21 @@ func managedSettingsPins(settingsPath string) map[string]agentPins {
 		}
 	}
 	return pins
+}
+
+// pinsOnlyEntry recognizes the model/variant overlay written by the sync model
+// assignment step. Such an entry has no prompt or permission fields to prove
+// template ownership, but carries the user's selected pins for a managed name.
+func pinsOnlyEntry(entry map[string]any) bool {
+	if _, hasModel := entry["model"]; !hasModel {
+		return false
+	}
+	for key := range entry {
+		if key != "model" && key != "variant" {
+			return false
+		}
+	}
+	return true
 }
 
 // pinsFromFile recovers pins from the frontmatter of an installed agent file,
@@ -393,12 +414,12 @@ func pinsFromFile(data []byte) agentPins {
 // the shipped template (model/variant pins aside), or the entry is user-owned
 // and survives untouched.
 func isManagedAgentEntry(agent model.AgentID, name string, entry map[string]any) bool {
-	hidden, _ := entry["hidden"].(bool)
-	if !hidden {
-		return false
-	}
 	if system, ok := entry["system"].(string); ok && system != "" {
 		if _, hasRules := entry["permissions"].([]any); hasRules {
+			hidden, _ := entry["hidden"].(bool)
+			if !hidden {
+				return false
+			}
 			owned, err := opencodeagents.NativeShape(name, entry)
 			if err == nil && owned {
 				// Parity roles ship a native template that NativeShape checks.

@@ -188,6 +188,83 @@ func TestInstallObjectFormModelPinWithoutVariant(t *testing.T) {
 	}
 }
 
+// A5: model assignment writes a pins-only native entry before file
+// publication. Migration must carry its selector into the agent file.
+func TestInstallCarriesPinsOnlyAssignmentEntryIntoAgentFile(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, "opencode.json")
+	writeTestSettings(t, settingsPath, map[string]any{
+		"providers": map[string]any{},
+		"agents": map[string]any{
+			"gentle-ai-worker": map[string]any{"model": "local/worker#fast"},
+		},
+	})
+
+	adapter := opencode.NewAdapter()
+	for i := 1; i <= 2; i++ {
+		if _, err := Install(home, adapter, settingsPath); err != nil {
+			t.Fatalf("Install %d: %v", i, err)
+		}
+		data, err := os.ReadFile(filepath.Join(adapter.SubAgentsDir(home), "gentle-ai-worker.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := string(data)
+		if !strings.Contains(content, `model: "local/worker"`) {
+			t.Fatalf("install %d: pins-only assignment lost the model pin:\n%s", i, content)
+		}
+		if !strings.Contains(content, `variant: "fast"`) {
+			t.Fatalf("install %d: pins-only assignment lost the variant pin:\n%s", i, content)
+		}
+	}
+}
+
+// I4: legacy managed definitions ship hidden:false for gentle-ai-* roles.
+// Ownership recognition must reach Shape rather than gating on hidden.
+func TestRemoveManagedAgentsRetiresLegacyEntryWithHiddenFalse(t *testing.T) {
+	var spec opencodeagents.Spec
+	for _, candidate := range opencodeagents.Parity(model.AgentOpenCode) {
+		if candidate.Name == "gentle-ai-worker" {
+			spec = candidate
+			break
+		}
+	}
+	entry, err := opencodeagents.Entry(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := entry["hidden"].(bool); hidden {
+		t.Fatal("fixture expected hidden:false for gentle-ai-worker")
+	}
+	if !isManagedAgentEntry(model.AgentOpenCode, "gentle-ai-worker", entry) {
+		t.Fatal("legacy managed definition with hidden:false was not recognized")
+	}
+
+	settingsPath := filepath.Join(t.TempDir(), "opencode.json")
+	writeTestSettings(t, settingsPath, map[string]any{
+		"providers": map[string]any{},
+		"agent": map[string]any{
+			"gentle-ai-worker": entry,
+			"custom-worker":    map[string]any{"prompt": "mine", "permission": map[string]any{}},
+		},
+	})
+	changed, err := RemoveManagedAgentsFromSettings(settingsPath, nil)
+	if err != nil {
+		t.Fatalf("RemoveManagedAgentsFromSettings: %v", err)
+	}
+	if !changed {
+		t.Fatal("legacy managed definition was not retired")
+	}
+	got := readTestSettings(t, settingsPath)
+	singular, _ := got["agent"].(map[string]any)
+	if _, ok := singular["gentle-ai-worker"]; ok {
+		t.Fatal("legacy managed definition survived retirement")
+	}
+	if _, ok := singular["custom-worker"]; !ok {
+		t.Fatal("user-authored legacy definition was dropped")
+	}
+}
+
 func testFrontmatter(content string) string {
 	if !strings.HasPrefix(content, "---\n") {
 		return ""
