@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -16,20 +15,10 @@ func TestShapeVerifierOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tpl, err := assets.Read("opencode/agents/gentle-ai-verify.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	method, err := assets.Read("skills/_shared/verify-method.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 3132b5bc6 predates v4.5.0: derive it from what v4.5.0 shipped.
+	tpl := releasedFixture(t, "v4.5.0", "gentle-ai-verify.md", releasedAgentAssets["gentle-ai-verify"])
+	method := releasedFixture(t, "v4.5.0", "verify-method.md", releasedVerifyMethod)
 	body := method[strings.Index(method, "For behavior changes"):]
-	// 3132b5bc6 predates v4.5.0: derive it from the template v4.5.0 shipped.
-	tpl, ok := releasedPrompt("gentle-ai-verify", tpl)
-	if !ok {
-		t.Fatal("v4.5.0 verifier template derivation failed")
-	}
 	released, ok := releasedPrompt("gentle-ai-verify", cur["prompt"].(string))
 	if !ok {
 		t.Fatal("v4.5.0 verifier prompt derivation failed")
