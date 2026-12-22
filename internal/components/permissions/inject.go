@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
@@ -163,9 +165,18 @@ func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult,
 				return InjectionResult{}, err
 			}
 			if native {
+				added, err := addedNativeRuleTriples(raw, nativeOverlay)
+				if err != nil {
+					return InjectionResult{}, err
+				}
 				writeResult, err := mergeJSONFile(settingsPath, nativeOverlay, filemerge.MergeJSONObjectsForPath)
 				if err != nil {
 					return InjectionResult{}, err
+				}
+				if len(added) > 0 {
+					if err := recordAddedNativeRules(settingsPath, added); err != nil {
+						return InjectionResult{}, err
+					}
 				}
 				return InjectionResult{Changed: writeResult.Changed, Files: []string{settingsPath}}, nil
 			}
@@ -231,6 +242,140 @@ func openCodeNativeOverlay(raw []byte) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return overlay, true, nil
+}
+
+const nativeRulesLedgerVersion = 1
+
+type nativeRulesLedger struct {
+	Version int      `json:"version"`
+	Added   []string `json:"added"`
+}
+
+// NativeRulesLedgerPath is the sidecar recording the ordered native permission
+// rules that injection actually added to settingsPath. A user-authored rule
+// identical to a managed triple is deduplicated by the merge and never recorded.
+func NativeRulesLedgerPath(settingsPath string) string {
+	return filepath.Join(filepath.Dir(settingsPath), ".gentle-ai-native-rules-"+filepath.Base(settingsPath)+".json")
+}
+
+func addedNativeRuleTriples(beforeRaw, afterRaw []byte) (map[string]struct{}, error) {
+	before, err := nativeRuleTripleCounts(beforeRaw)
+	if err != nil {
+		return nil, err
+	}
+	after, err := nativeRuleTripleCounts(afterRaw)
+	if err != nil {
+		return nil, err
+	}
+	added := make(map[string]struct{})
+	for triple, count := range after {
+		if count > before[triple] {
+			added[triple] = struct{}{}
+		}
+	}
+	return added, nil
+}
+
+func nativeRuleTripleCounts(raw []byte) (map[string]int, error) {
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode native permission document: %w", err)
+	}
+	rules, _ := root["permissions"].([]any)
+	counts := make(map[string]int, len(rules))
+	for _, item := range rules {
+		rule, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		action, _ := rule["action"].(string)
+		resource, _ := rule["resource"].(string)
+		effect, _ := rule["effect"].(string)
+		counts[action+"\x00"+resource+"\x00"+effect]++
+	}
+	return counts, nil
+}
+
+func recordAddedNativeRules(settingsPath string, added map[string]struct{}) error {
+	ledgerPath := NativeRulesLedgerPath(settingsPath)
+	recorded := make(map[string]struct{}, len(added))
+	if raw, err := os.ReadFile(ledgerPath); err == nil {
+		var existing nativeRulesLedger
+		if err := json.Unmarshal(raw, &existing); err == nil && existing.Version == nativeRulesLedgerVersion {
+			for _, triple := range existing.Added {
+				recorded[triple] = struct{}{}
+			}
+		}
+	}
+	for triple := range added {
+		recorded[triple] = struct{}{}
+	}
+	triples := make([]string, 0, len(recorded))
+	for triple := range recorded {
+		triples = append(triples, triple)
+	}
+	slices.Sort(triples)
+	encoded, err := json.Marshal(nativeRulesLedger{Version: nativeRulesLedgerVersion, Added: triples})
+	if err != nil {
+		return fmt.Errorf("encode native permission rules ledger: %w", err)
+	}
+	if _, err := filemerge.WriteFileAtomic(ledgerPath, encoded, 0o600); err != nil {
+		return fmt.Errorf("write native permission rules ledger: %w", err)
+	}
+	return nil
+}
+
+// ManagedNativeRuleTriples returns the ordered native permission triples that
+// may be removed for settingsPath. When injection recorded its additions in
+// the sidecar ledger, only those triples are returned; otherwise the legacy
+// content-based derivation is used for documents written before the ledger.
+func ManagedNativeRuleTriples(raw []byte, adapter agents.Adapter, settingsPath string) (map[string]struct{}, error) {
+	if adapter.Agent() != model.AgentOpenCode {
+		return nil, nil
+	}
+	if settingsPath != "" {
+		if ledgerRaw, err := os.ReadFile(NativeRulesLedgerPath(settingsPath)); err == nil {
+			var ledger nativeRulesLedger
+			if err := json.Unmarshal(ledgerRaw, &ledger); err != nil {
+				return nil, fmt.Errorf("decode native permission rules ledger: %w", err)
+			}
+			if ledger.Version != nativeRulesLedgerVersion {
+				return nil, fmt.Errorf("unsupported native permission rules ledger version %d", ledger.Version)
+			}
+			triples := make(map[string]struct{}, len(ledger.Added))
+			for _, triple := range ledger.Added {
+				triples[triple] = struct{}{}
+			}
+			return triples, nil
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("read native permission rules ledger: %w", err)
+		}
+	}
+	dir, err := os.MkdirTemp("", "gentle-ai-perm-rules-")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir for permission rule derivation: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "opencode.json")
+	if err := os.WriteFile(path, []byte("{\"permissions\":[]}\n"), 0o600); err != nil {
+		return nil, fmt.Errorf("seed native permission document: %w", err)
+	}
+	if _, err := InjectAtPath(path, adapter); err != nil {
+		return nil, fmt.Errorf("inject managed permission rules: %w", err)
+	}
+	injected, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read injected permission rules: %w", err)
+	}
+	counts, err := nativeRuleTripleCounts(injected)
+	if err != nil {
+		return nil, err
+	}
+	triples := make(map[string]struct{}, len(counts))
+	for triple := range counts {
+		triples[triple] = struct{}{}
+	}
+	return triples, nil
 }
 
 // withoutNativeRulesLooserThanUserDefault drops managed rules looser than a

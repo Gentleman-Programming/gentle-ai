@@ -87,6 +87,10 @@ type Service struct {
 	// engramUninstallScope controls whether Engram cleanup removes global
 	// integration files/config (global) or project-local .engram data only.
 	engramUninstallScope model.EngramUninstallScope
+
+	// Test hooks for deterministic replacement-window checks; nil in normal runs.
+	betweenInventoryAndPlan func(path string)
+	beforeAgentFileStaging  func(path string)
 }
 
 type opType int
@@ -94,6 +98,9 @@ type opType int
 const (
 	opRewriteFile opType = iota
 	opRemoveFile
+	// opRemoveOwnershipLedger runs after every file removal so the ledger
+	// survives until the agent files it accounts for are gone.
+	opRemoveOwnershipLedger
 	opRemoveTree
 	// opRetireSDD runs after every file and tree removal, so the empty
 	// directories it leaves are still pruned by opRemoveIfEmpty.
@@ -569,43 +576,111 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 						},
 					}
 					operationsByKey[operationKey(op)] = op
-				}
-				for _, ownedPath := range owned {
-					// Bind removal to the bytes OwnedFiles authorized: a user
-					// edit after the snapshot must survive and be reported.
-					managed, _ := os.ReadFile(ownedPath)
-					backupTargets[ownedPath] = struct{}{}
-					path := ownedPath
-					var drifted bool
-					op := operation{
-						typeID: opRemoveFile,
-						path:   path,
-						agents: []model.AgentID{agentID},
-						apply: func(string) (bool, bool, error) {
-							current, err := os.ReadFile(path)
-							if os.IsNotExist(err) {
-								return false, false, nil
-							}
-							if err != nil {
-								return false, false, err
-							}
-							if !slices.Equal(current, managed) {
-								drifted = true
-								return false, false, nil
-							}
-							if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-								return false, false, removeErr
-							}
-							return true, true, nil
-						},
-						notes: func() []string {
-							if !drifted {
-								return nil
-							}
-							return []string{fmt.Sprintf("Remove manually if no longer needed: %s (agent file changed after the pre-uninstall snapshot; Gentle AI did not delete it)", path)}
-						},
+				} else {
+					if s.betweenInventoryAndPlan != nil {
+						for _, ownedFile := range owned {
+							s.betweenInventoryAndPlan(ownedFile.Path)
+						}
 					}
-					operationsByKey[operationKey(op)] = op
+					for _, ownedFile := range owned {
+						// Bind removal to the bytes OwnedFiles authorized, not
+						// to whatever later occupies the path.
+						authorized := ownedFile.Data
+						path := ownedFile.Path
+						backupTargets[path] = struct{}{}
+						var drifted bool
+						op := operation{
+							typeID: opRemoveFile,
+							path:   path,
+							agents: []model.AgentID{agentID},
+							apply: func(string) (bool, bool, error) {
+								current, err := os.ReadFile(path)
+								if os.IsNotExist(err) {
+									return false, false, nil
+								}
+								if err != nil {
+									return false, false, err
+								}
+								if !slices.Equal(current, authorized) {
+									drifted = true
+									return false, false, nil
+								}
+								if s.beforeAgentFileStaging != nil {
+									s.beforeAgentFileStaging(path)
+								}
+								// Move into a private staging directory before
+								// deleting, then verify the staged bytes: a
+								// replacement between the first read and the
+								// rename is restored instead of deleted.
+								stagingDir, err := os.MkdirTemp(filepath.Dir(path), ".gentle-ai-uninstall-staging-")
+								if err != nil {
+									return false, false, err
+								}
+								keepStaging := false
+								defer func() {
+									if !keepStaging {
+										_ = os.RemoveAll(stagingDir)
+									}
+								}()
+								staged := filepath.Join(stagingDir, filepath.Base(path))
+								if err := os.Rename(path, staged); err != nil {
+									if os.IsNotExist(err) {
+										return false, false, nil
+									}
+									return false, false, err
+								}
+								stagedBytes, err := os.ReadFile(staged)
+								if err != nil {
+									keepStaging = true
+									return false, false, fmt.Errorf("read staged agent file %q (copy kept at %q): %w", path, staged, err)
+								}
+								if !slices.Equal(stagedBytes, authorized) {
+									if restoreErr := os.Rename(staged, path); restoreErr != nil {
+										keepStaging = true
+										return false, false, fmt.Errorf("restore replaced agent file %q (copy kept at %q): %w", path, staged, restoreErr)
+									}
+									drifted = true
+									return false, false, nil
+								}
+								return true, true, nil
+							},
+							notes: func() []string {
+								if !drifted {
+									return nil
+								}
+								return []string{fmt.Sprintf("Remove manually if no longer needed: %s (agent file changed after the pre-uninstall snapshot; Gentle AI did not delete it)", path)}
+							},
+						}
+						operationsByKey[operationKey(op)] = op
+					}
+					if ledgerFile != "" {
+						backupTargets[ledgerFile] = struct{}{}
+						dir := adapter.SubAgentsDir(s.homeDir)
+						op := operation{
+							typeID: opRemoveOwnershipLedger,
+							path:   ledgerFile,
+							agents: []model.AgentID{agentID},
+							apply: func(string) (bool, bool, error) {
+								for _, name := range opencodeagentfiles.Manifest {
+									if _, statErr := os.Lstat(filepath.Join(dir, name+".md")); statErr == nil {
+										return false, false, nil
+									} else if !os.IsNotExist(statErr) {
+										return false, false, statErr
+									}
+								}
+								if _, statErr := os.Lstat(ledgerFile); os.IsNotExist(statErr) {
+									return false, false, nil
+								} else if statErr != nil {
+									return false, false, statErr
+								}
+								if err := removeFileIfExists(ledgerFile); err != nil {
+									return false, false, err
+								}
+								return true, true, nil
+							},
+						}
+						operationsByKey[operationKey(op)] = op
+					}
 				}
 			}
 			for _, op := range retainedOpenCodePluginOperations(adapter, s.homeDir) {
@@ -815,7 +890,7 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 		switch op.typeID {
 		case opRewriteFile:
 			result.ChangedFiles = append(result.ChangedFiles, op.path)
-		case opRemoveFile:
+		case opRemoveFile, opRemoveOwnershipLedger:
 			if removed {
 				result.RemovedFiles = append(result.RemovedFiles, op.path)
 			}
@@ -1298,7 +1373,9 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			case model.AgentClaudeCode:
 				ops = append(ops, rewriteJSONFile(path, jsonPath{"permissions"}))
 			case model.AgentOpenCode:
-				ops = append(ops, rewriteJSONFile(path, jsonPath{"permission"}), removeManagedOpenCodePermissionRules(path, adapter))
+				ledger := permissions.NativeRulesLedgerPath(path)
+				targets = append(targets, ledger)
+				ops = append(ops, rewriteJSONFile(path, jsonPath{"permission"}), removeManagedOpenCodePermissionRules(path, adapter), removeFile(ledger))
 			case model.AgentGeminiCLI:
 				ops = append(ops, rewriteJSONFile(path, jsonPath{"general", "defaultApprovalMode"}))
 			case model.AgentVSCodeCopilot:
@@ -1718,7 +1795,7 @@ func removeManagedOpenCodePermissionRules(path string, adapter agents.Adapter) o
 		if !ok {
 			return false, false, nil
 		}
-		managed, err := managedOpenCodeRuleTriples(adapter)
+		managed, err := permissions.ManagedNativeRuleTriples(raw, adapter, path)
 		if err != nil {
 			return false, false, fmt.Errorf("cannot derive managed OpenCode permission rules: %w", err)
 		}
@@ -1765,42 +1842,6 @@ func removeManagedOpenCodePermissionRules(path string, adapter agents.Adapter) o
 		}
 		return true, false, nil
 	}}
-}
-
-// managedOpenCodeRuleTriples derives the exact rule set the permission injector
-// writes by injecting into a throwaway native document, rather than copying the
-// safety overlay's rule definitions into this package.
-func managedOpenCodeRuleTriples(adapter agents.Adapter) (map[string]struct{}, error) {
-	dir, err := os.MkdirTemp("", "gentle-ai-perm-rules-")
-	if err != nil {
-		return nil, fmt.Errorf("create temp dir for permission rule derivation: %w", err)
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "opencode.json")
-	if err := os.WriteFile(path, []byte("{\"permissions\":[]}\n"), 0o600); err != nil {
-		return nil, fmt.Errorf("seed native permission document: %w", err)
-	}
-	if _, err := permissions.InjectAtPath(path, adapter); err != nil {
-		return nil, fmt.Errorf("inject managed permission rules: %w", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read injected permission rules: %w", err)
-	}
-	root, err := filemerge.UnmarshalJSONObject(raw)
-	if err != nil {
-		return nil, fmt.Errorf("decode injected permission rules: %w", err)
-	}
-	rules, _ := root["permissions"].([]any)
-	triples := make(map[string]struct{}, len(rules))
-	for _, item := range rules {
-		rule, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		triples[ruleTriple(rule)] = struct{}{}
-	}
-	return triples, nil
 }
 
 func ruleTriple(rule map[string]any) string {

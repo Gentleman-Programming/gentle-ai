@@ -445,11 +445,19 @@ func withoutPins(entry map[string]any) map[string]any {
 	return comparable
 }
 
+// OwnedFile pairs an authorized agent file path with the bytes that proved
+// ownership, so a later removal cannot be bound to a replaced file.
+type OwnedFile struct {
+	Path string
+	Data []byte
+}
+
 // OwnedFiles inspects the OpenCode global agents directory and reports which
 // managed agent files gentle-ai owns (per the ownership ledger or exact
 // managed bytes), which files were preserved as user-authored, and where the
-// ownership ledger lives. Uninstall uses this to remove only owned bytes.
-func OwnedFiles(homeDir string, adapter agents.Adapter) (owned []string, skipped []string, ledgerFile string, err error) {
+// ownership ledger lives. Uninstall uses this to remove only owned bytes; the
+// ledger itself is returned separately so it is removed last.
+func OwnedFiles(homeDir string, adapter agents.Adapter) (owned []OwnedFile, skipped []string, ledgerFile string, err error) {
 	if adapter.Agent() != model.AgentOpenCode {
 		return nil, nil, "", nil
 	}
@@ -470,18 +478,15 @@ func OwnedFiles(homeDir string, adapter agents.Adapter) (owned []string, skipped
 		}
 		expected, known := ledger.Files[name]
 		if known && managedownership.Hash(data) == expected {
-			owned = append(owned, path)
+			owned = append(owned, OwnedFile{Path: path, Data: data})
 			continue
 		}
 		rendered, renderErr := Render(adapter.Agent(), name)
 		if renderErr == nil && string(data) == rendered {
-			owned = append(owned, path)
+			owned = append(owned, OwnedFile{Path: path, Data: data})
 			continue
 		}
 		skipped = append(skipped, path)
-	}
-	if len(owned) == len(Manifest) {
-		owned = append(owned, ledgerFile)
 	}
 	return owned, skipped, ledgerFile, nil
 }
