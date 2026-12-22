@@ -196,12 +196,11 @@ func userBusEnvironment() ([]string, error) {
 	if err := privateNativeHome(home); err != nil {
 		return nil, err
 	}
-	return []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus, "PATH=" + userUnitPath(userNixOSSystemBin), "TERM=xterm-256color"}, nil
+	return []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus, "PATH=/usr/bin:/bin", "TERM=xterm-256color"}, nil
 }
 
-// userManagerProbe runs systemctl, the path userSystemTool returned.
-func userManagerProbe(ctx context.Context, systemctl string) *exec.Cmd {
-	return exec.CommandContext(ctx, systemctl, "--user", "show", "--property=Version", "--value")
+func userManagerProbe(ctx context.Context) *exec.Cmd {
+	return exec.CommandContext(ctx, "/usr/bin/systemctl", "--user", "show", "--property=Version", "--value")
 }
 
 func userManagerVersion(version []byte) error {
@@ -241,7 +240,7 @@ func userManagerVersion(version []byte) error {
 }
 
 type userServicePlan struct {
-	arguments func(string, string, bool, string, string, []string, []string) ([]string, error)
+	arguments func(string, bool, string, string, []string, []string) ([]string, error)
 	cancel    func() error
 }
 
@@ -261,18 +260,8 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	helper, err := QualifyCapabilityDrop()
-	if err != nil {
-		return err
-	}
-	// The manager tools are qualified once here and only run afterwards.
-	systemctl, err := userSystemTool("systemctl")
-	if err != nil {
-		return err
-	}
-	systemdRun, err := userSystemTool("systemd-run")
-	if err != nil {
-		return err
+	if _, err := userSupervisorSHA(ctx, userCapabilityDrop); err != nil {
+		return fmt.Errorf("qualify capability-clearing helper %s: %w", userCapabilityDrop, err)
 	}
 	env, err := userBusEnvironment()
 	if err != nil {
@@ -280,7 +269,7 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 	}
 	probeCtx, probeCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer probeCancel()
-	probe := userManagerProbe(probeCtx, systemctl)
+	probe := userManagerProbe(probeCtx)
 	probe.Env = env
 	version, err := probe.Output()
 	if err != nil {
@@ -316,42 +305,31 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 			resultErr = failure
 		}
 	}()
-	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+filepath.Join(receiptDir, "kernel.json"))
-	env = append(env, userProgressEnvironment(ctx)...)
-	// The unit sees only this list: forward the registry, reconfigure and
-	// Main fallback intents explicitly or the worker silently loses them.
-	env = append(env, userServiceIntentEnvironment(os.Getenv("HOME"))...)
-	// The configured unit budget (gentle-ai shell limits) rides in the unit
-	// environment so the inner leaf check verifies the same values.
-	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	env, err = userUnitEnvironment(ctx, env, unit, filepath.Join(receiptDir, "kernel.json"))
 	if err != nil {
 		return err
 	}
-	env = append(env, limitsEnv...)
-	// A launch also carries its shared-memory decision, made here outside the
-	// unit: a server started inside it would die with the unit.
-	env = append(env, userEngramContextEnv(ctx)...)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	commandArgs := userServiceArgs(helper, unit, interactive, self, cwd, args, env)
+	commandArgs := userServiceArgs(unit, interactive, self, cwd, args, env)
 	if plan != nil {
 		if plan.arguments == nil {
 			return privateError("refused", errors.New("service argument builder unavailable"))
 		}
-		commandArgs, err = plan.arguments(helper, unit, interactive, self, cwd, args, env)
+		commandArgs, err = plan.arguments(unit, interactive, self, cwd, args, env)
 		if err != nil {
 			return err
 		}
 	}
-	cmd := exec.CommandContext(ctx, systemdRun, commandArgs...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", commandArgs...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Cancel = func() error {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stopCancel()
-		stop := exec.CommandContext(stopCtx, systemctl, "--user", "stop", unit)
+		stop := exec.CommandContext(stopCtx, "/usr/bin/systemctl", "--user", "stop", unit)
 		stop.Env = env
 		stop.Stdout, stop.Stderr = io.Discard, io.Discard
 		if err := stop.Run(); err != nil {
@@ -366,6 +344,29 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 	readbackErr := userUnitReadback(filepath.Join(receiptDir, "kernel.json"))
 	terminated = readbackErr == nil
 	return userServiceResult(runErr, readbackErr)
+}
+
+// userUnitEnvironment is the `env -i` allowlist of the delegated user unit: the
+// unit sees only this list.
+func userUnitEnvironment(ctx context.Context, env []string, unit, receipt string) ([]string, error) {
+	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+receipt)
+	env = append(env, userProgressEnvironment(ctx)...)
+	// The desktop-host marker rides inside the `env -i` allowlist, or the
+	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
+	env = append(env, userInteractiveHostEnvironment()...)
+	// Forward the registry, reconfigure and Main fallback intents explicitly
+	// or the worker silently loses them.
+	env = append(env, userServiceIntentEnvironment(os.Getenv("HOME"))...)
+	// The configured unit budget (gentle-ai shell limits) rides in the unit
+	// environment so the inner leaf check verifies the same values.
+	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	if err != nil {
+		return nil, err
+	}
+	env = append(env, limitsEnv...)
+	// A launch also carries its shared-memory decision, made here outside the
+	// unit: a server started inside it would die with the unit.
+	return append(env, userEngramContextEnv(ctx)...), nil
 }
 
 func userServiceResult(runErr, readbackErr error) error {

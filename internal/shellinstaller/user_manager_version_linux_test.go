@@ -11,15 +11,8 @@ import (
 
 func TestUserManagerProbeReadsManagerVersion(t *testing.T) {
 	want := []string{"/usr/bin/systemctl", "--user", "show", "--property=Version", "--value"}
-	if got := userManagerProbe(context.Background(), "/usr/bin/systemctl").Args; !reflect.DeepEqual(got, want) {
+	if got := userManagerProbe(context.Background()).Args; !reflect.DeepEqual(got, want) {
 		t.Fatalf("client version is not manager evidence: %v", got)
-	}
-}
-
-func TestRootSystemManagerProbeReadsManagerVersion(t *testing.T) {
-	want := []string{"/usr/bin/systemctl", "--system", "show", "--property=Version", "--value"}
-	if got := rootSystemManagerProbe(context.Background(), "/usr/bin/systemctl").Args; !reflect.DeepEqual(got, want) {
-		t.Fatalf("system manager probe differs: %v", got)
 	}
 }
 
@@ -39,7 +32,7 @@ func TestUserManagerVersionAcceptsPackagedPrerelease(t *testing.T) {
 }
 
 func TestUserServiceDescriptionDoesNotUsePiArguments(t *testing.T) {
-	args := userServiceArgs("/usr/bin/setpriv", "owned-unit", false, "/owned/supervisor", "/owned/project", []string{"launch", "private-pi-argument"}, nil)
+	args := userServiceArgs("owned-unit", false, "/owned/supervisor", "/owned/project", []string{"launch", "private-pi-argument"}, nil)
 	var descriptions []string
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "--description=") {

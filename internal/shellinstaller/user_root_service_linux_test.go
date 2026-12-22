@@ -4,15 +4,13 @@ package shellinstaller
 
 import (
 	"encoding/json"
-	"os"
-	"slices"
 	"strings"
 	"testing"
 )
 
 func TestRootServiceArgsMirrorUserSandbox(t *testing.T) {
-	user := userServiceArgs("/usr/bin/setpriv", "gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
-	root := rootServiceArgs("/nix/store/0-util-linux/bin/setpriv", "gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
+	user := userServiceArgs("gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
+	root := rootServiceArgs("gentle-shell-abcd1234abcd1234", false, "/bin/self", "/cwd", []string{"internal-check"}, []string{"HOME=/root"})
 	if user[0] != "--user" {
 		t.Fatalf("user args must stay user-scoped, first = %q", user[0])
 	}
@@ -24,7 +22,7 @@ func TestRootServiceArgsMirrorUserSandbox(t *testing.T) {
 	joined := strings.Join(root, " ")
 	for _, want := range []string{
 		"MemoryMax=8589934592", "MemorySwapMax=0", "TasksMax=512", "NoNewPrivileges=yes",
-		"/nix/store/0-util-linux/bin/setpriv", "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
+		"/usr/bin/setpriv", "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
 		"/bin/self", "shell", "internal-check",
 	} {
 		if !strings.Contains(joined, want) {
@@ -46,10 +44,6 @@ func TestRootServiceEnvironmentSealsAndCarriesBinding(t *testing.T) {
 		if strings.HasPrefix(entry, "DBUS_SESSION_BUS_ADDRESS=") || strings.HasPrefix(entry, "XDG_RUNTIME_DIR=") {
 			t.Fatalf("the system path must not require user-manager sockets: %s", entry)
 		}
-	}
-	// A host without the NixOS system profile keeps the fixed unit PATH.
-	if _, err := os.Lstat("/run/current-system"); os.IsNotExist(err) && !slices.Contains(env, "PATH=/usr/bin:/bin") {
-		t.Fatalf("stock unit PATH changed: %s", joined)
 	}
 }
 

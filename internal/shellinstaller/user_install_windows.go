@@ -560,6 +560,9 @@ func userWindowsRetireReplacement(destination string, now time.Time) (backup, id
 	if err != nil {
 		return "", "", err
 	}
+	if _, err := UserUpdatePreflight(destination); err != nil {
+		return "", "", err
+	}
 	if err := userWindowsRenameBusy(destination, destination, backup); err != nil {
 		return "", "", err
 	}

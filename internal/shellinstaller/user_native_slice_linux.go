@@ -24,10 +24,7 @@ type userNativeSlice struct {
 	group                     userUnitEvidence
 	env                       []string
 	runtimeIdentity, busStamp string
-	// busctl and systemctl are the physical paths userSystemTool returned
-	// once at creation; tools maps each to its digest at that time.
-	busctl, systemctl string
-	tools             map[string]string
+	tools                     map[string]string
 }
 
 func userNativeSliceName(name string) bool {
@@ -73,13 +70,7 @@ func newUserNativeSlice(ctx context.Context) (*userNativeSlice, error) {
 		return nil, err
 	}
 	s.busStamp = privateStamp(socket)
-	if s.busctl, err = userSystemTool("busctl"); err != nil {
-		return nil, err
-	}
-	if s.systemctl, err = userSystemTool("systemctl"); err != nil {
-		return nil, err
-	}
-	for _, tool := range []string{s.busctl, s.systemctl} {
+	for _, tool := range []string{"/usr/bin/busctl", "/usr/bin/systemctl"} {
 		s.tools[tool], err = userSupervisorSHA(ctx, tool)
 		if err != nil {
 			return nil, err
@@ -90,10 +81,10 @@ func newUserNativeSlice(ctx context.Context) (*userNativeSlice, error) {
 		return nil, err
 	}
 	s.name = "gentleshell" + hex.EncodeToString(nonce) + ".slice"
-	if _, err = s.run(ctx, s.busctl, userNativeSliceCreateArgs(s.name)...); err != nil {
+	if _, err = s.run(ctx, "/usr/bin/busctl", userNativeSliceCreateArgs(s.name)...); err != nil {
 		return s, s.uncertain(err)
 	}
-	output, err := s.run(ctx, s.systemctl, "--user", "show", s.name, "--property=ControlGroup", "--value")
+	output, err := s.run(ctx, "/usr/bin/systemctl", "--user", "show", s.name, "--property=ControlGroup", "--value")
 	member := strings.TrimSpace(output)
 	if err != nil || !privateHierarchyPath(member) || filepath.Base(member) != s.name {
 		return s, s.uncertain(err)
@@ -251,7 +242,7 @@ func (s *userNativeSlice) settle(ctx context.Context) error {
 	if err := s.empty(); err != nil {
 		return s.uncertain(err)
 	}
-	if _, err := s.run(ctx, s.systemctl, "--user", "stop", s.name); err != nil {
+	if _, err := s.run(ctx, "/usr/bin/systemctl", "--user", "stop", s.name); err != nil {
 		return s.uncertain(err)
 	}
 	if _, err := os.Lstat(s.group.Path); !os.IsNotExist(err) {

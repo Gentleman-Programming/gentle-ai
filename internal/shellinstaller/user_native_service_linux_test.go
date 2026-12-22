@@ -165,7 +165,7 @@ func TestUserNativeService(t *testing.T) {
 			}
 			args := []string{"internal-install", "selected"}
 			interactive := scenario != "pipe"
-			got, buildErr := userNativeServiceFileArguments(custody, ctx, "/usr/bin/setpriv", "owned-unit", interactive, "/qualified/self", parent, args, env)
+			got, buildErr := userNativeServiceFileArguments(custody, ctx, "owned-unit", interactive, "/qualified/self", parent, args, env)
 			if scenario != "pty" && scenario != "pipe" {
 				if buildErr == nil || got != nil {
 					t.Fatal("unsafe custody accepted", got, buildErr)
@@ -174,7 +174,7 @@ func TestUserNativeService(t *testing.T) {
 				if buildErr != nil {
 					t.Fatal(buildErr)
 				}
-				base := userServiceArgs("/usr/bin/setpriv", "owned-unit", interactive, "/qualified/self", parent, args, env)
+				base := userServiceArgs("owned-unit", interactive, "/qualified/self", parent, args, env)
 				var retained []string
 				additions := map[string]bool{
 					"--property=PrivateUsers=yes":       false,
@@ -209,7 +209,7 @@ func TestUserNativeService(t *testing.T) {
 
 func TestUserNativeServiceRejectsUnprepared(t *testing.T) {
 	var custody *userNativeServiceCustody
-	if args, err := custody.args(context.Background(), "/usr/bin/setpriv", "unit", false, "/self", "/cwd", nil, nil); err == nil || args != nil {
+	if args, err := custody.args(context.Background(), "unit", false, "/self", "/cwd", nil, nil); err == nil || args != nil {
 		t.Fatal("nil custody accepted")
 	}
 	root := userMainCustodyStage(t)

@@ -29,6 +29,7 @@ type shellInstallModel struct {
 	confirmed     bool
 	preview       string
 	err           error
+	telemetry     *InstallTelemetry
 }
 
 func newShellInstallSelectionModel(cancel context.CancelFunc) shellInstallModel {
@@ -67,8 +68,16 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.review {
+		if key.String() == "t" {
+			m.telemetry = m.telemetry.Toggle()
+			return m, nil
+		}
 		if key.String() != "y" {
 			m.review = false
+			return m, nil
+		}
+		saved, ok := m.telemetry.Save()
+		if m.telemetry = saved; !ok {
 			return m, nil
 		}
 		if m.selectionOnly {
@@ -89,6 +98,9 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = err
 		if err == nil {
 			m.req.Confirmation, m.review = token, true
+			if m.telemetry == nil { // Editing keeps a pending choice.
+				m.telemetry = LoadInstallTelemetry()
+			}
 		}
 	case "left", "right":
 		// Separate remains fixed; only the channel field toggles.
@@ -127,6 +139,7 @@ func (m shellInstallModel) View() string {
 		"Tab selects field; Enter reviews; Escape cancels. Personal PATH and configuration are not changed."}
 	rows[m.field+1] = "> " + rows[m.field+1]
 	if m.review {
+		rows = append(rows, m.telemetry.Lines()...)
 		rows = append(rows, "Confirm this physical selection and both command bindings? y installs; any other key edits.", m.req.Confirmation)
 	}
 	if m.err != nil {

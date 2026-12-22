@@ -135,7 +135,7 @@ func (w *NativeInstallerRuntime) nativeEnvironment() []string {
 		"NODE_OPTIONS=--v8-pool-size=1",
 		// An explicit private store avoids pnpm probing cwd with a temporary file.
 		"PNPM_CONFIG_STORE_DIR=" + filepath.Join(w.root, "pnpm/store"),
-		"PATH=" + filepath.Dir(w.node) + ":" + filepath.Join(w.root, "pnpm") + ":" + userSystemPath(),
+		"PATH=" + filepath.Dir(w.node) + ":" + filepath.Join(w.root, "pnpm") + ":/usr/bin:/bin",
 	}
 }
 

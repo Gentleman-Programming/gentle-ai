@@ -181,7 +181,7 @@ func userInspectInstall(req UserInstallRequest) (string, error) {
 func userEnvironment(root, prefix, agent string) []string {
 	return []string{"HOME=" + root + "/home", "TMPDIR=" + root + "/tmp", "XDG_CONFIG_HOME=" + root + "/config", "XDG_STATE_HOME=" + root + "/state",
 		"GENTLE_PI_CONFIG_HOME=" + root + "/config", "PI_CODING_AGENT_DIR=" + agent, "GENTLE_PI_AGENT_HOME=" + agent, "GENTLE_PI_NO_SKILL_REGISTRY=1",
-		"PATH=" + root + "/runtime/node/bin:" + userSystemPath(), "NPM_CONFIG_PREFIX=" + prefix, "npm_config_prefix=" + prefix,
+		"PATH=" + root + "/runtime/node/bin:/usr/bin:/bin", "NPM_CONFIG_PREFIX=" + prefix, "npm_config_prefix=" + prefix,
 		"NPM_CONFIG_IGNORE_SCRIPTS=true", "npm_config_ignore_scripts=true", "NPM_CONFIG_USERCONFIG=" + root + "/config/user.npmrc",
 		"NPM_CONFIG_GLOBALCONFIG=" + root + "/config/global.npmrc", "NPM_CONFIG_CACHE=" + root + "/runtime/cache", "NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false", "NODE_USE_SYSTEM_CA=1"}
 }
@@ -280,6 +280,14 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		}
 	}()
 	if _, statErr := os.Lstat(req.Destination); statErr == nil && userReconfigureTarget() == req.Destination {
+		release, lockErr := userSessionLock(req.Destination, true)
+		if lockErr != nil {
+			return result, lockErr
+		}
+		defer userReleaseOperationLock(release, &err)
+		if err := userCheckShellProcesses(req.Destination); err != nil {
+			return result, err
+		}
 		// A reconfigure that only changes the SDK update channel swaps the
 		// installed SDK declaration in place; components, preferences,
 		// runtimes and the supervisor stay untouched. Any other reconfigure
@@ -845,7 +853,7 @@ func userBootstrap(ctx context.Context, root, workspace string) error {
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", filepath.Join(root, "bootstrap-gentle-shell-private-node.sh"), "--destination", filepath.Join(root, "runtime/node"), "--node-archive", archive)
-	cmd.Dir, cmd.Env = root, []string{"PATH=" + userSystemPath(), "HOME=" + root, "TMPDIR=" + root}
+	cmd.Dir, cmd.Env = root, []string{"PATH=/usr/bin:/bin", "HOME=" + root, "TMPDIR=" + root}
 	output, err := userOwnedRun(ctx, cmd, cancel)
 	if err != nil {
 		return fmt.Errorf("Node bootstrap: %w; bounded output: %s", err, output)
@@ -1363,8 +1371,10 @@ func userLaunchCommand(ctx context.Context, root string, manifest userManifest, 
 	// the program identity says so (Gentleman-Programming/gentle-shell#3419). The service env
 	// below is replaced here, so the entry belongs to this list. Stock `pi` and
 	// `gentle-shell` share this launch (one binding, hash-verified on reread), so both carry
-	// the identity by design; the PNPM launcher splits roles instead.
+	// the identity by design; the PNPM launcher splits roles instead. The caller's
+	// interactive-host marker is replaced away with it, so it rides here too (#6472).
 	cmd.Env = append(append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0"), userProgramIdentityEnv()...)
+	cmd.Env = append(cmd.Env, userInteractiveHostEnvironment()...)
 	// Shared memory: only the outer entry's Engram decision, never caller env;
 	// a Separate launch without one runs with memory disabled.
 	cmd.Env = append(cmd.Env, userEngramSeparateLaunch(manifest.Mode, userEngramContextEnv(ctx))...)
@@ -1511,6 +1521,11 @@ func userLaunchPrepare(ctx context.Context, root string, manifest userManifest) 
 
 func userLaunch(ctx context.Context, root string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	userRootRiskBanner(stderr)
+	release, err := userSessionLock(root, false)
+	if err != nil {
+		return err
+	}
+	defer userReleaseOperationLock(release, &err)
 	ctx = userEngramLaunchScope(ctx, root, args)
 	manifest, err := userReadManifest(ctx, root)
 	if err != nil {

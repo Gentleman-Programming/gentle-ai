@@ -50,7 +50,7 @@ func userShellLauncherPath(name string) (string, error) {
 }
 
 // userLauncherOnPathIntent carries the caller terminal's decision into a
-// delegated unit, whose own PATH is the fixed system one (userUnitPath, #5758). Only the
+// delegated unit, whose own PATH is the fixed /usr/bin:/bin (#5758). Only the
 // boolean crosses the unit; the caller's PATH never does.
 const userLauncherOnPathIntent = "GENTLE_AI_LAUNCHER_DIR_ON_PATH"
 

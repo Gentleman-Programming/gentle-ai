@@ -107,7 +107,7 @@ func TestUserNativeCoordinatePrivate(t *testing.T) {
 		t.Fatal(e)
 	}
 	env := append(append([]string{}, operation.env...), "GENTLE_COORDINATE_VERIFY=child")
-	args, e := plan.arguments("/usr/bin/setpriv", "coordinate-guard-probe", false, self, "/fixture", []string{"-test.run=^TestUserNativeCoordinatePrivate$", "-test.timeout=110s", "-test.v"}, env)
+	args, e := plan.arguments("coordinate-guard-probe", false, self, "/fixture", []string{"-test.run=^TestUserNativeCoordinatePrivate$", "-test.timeout=110s", "-test.v"}, env)
 	if e != nil {
 		t.Fatal(e)
 	}

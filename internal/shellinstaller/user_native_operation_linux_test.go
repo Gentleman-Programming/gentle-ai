@@ -51,7 +51,7 @@ func TestUserNativeOperationStopPrivate(t *testing.T) {
 	if err != nil || plan.cancel == nil {
 		t.Fatal("owner cancellation unavailable", err)
 	}
-	args, err := plan.arguments("/usr/bin/setpriv", "probe", false, "/probe/self", "/fixture", []string{"internal-native-coordinate"}, operation.env)
+	args, err := plan.arguments("probe", false, "/probe/self", "/fixture", []string{"internal-native-coordinate"}, operation.env)
 	if err != nil {
 		t.Fatal(err)
 	}

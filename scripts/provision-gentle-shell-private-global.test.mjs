@@ -240,21 +240,3 @@ test('an unverified Engram download publishes nothing and keeps the install', as
   assert.equal(fs.readFileSync(path.join(bin, 'engram'), 'utf8'), 'foreign');
   assert.deepEqual(fs.readdirSync(bin), ['engram']);
 });
-
-// Stock npm, its children and the companion tar run on the system PATH the
-// installer passed: /usr/bin:/bin, plus the NixOS profile only when the
-// installer qualified it (#6429). Any other inherited PATH keeps the fixed one,
-// and tar is found on that PATH instead of a fixed /usr/bin/tar.
-test('provisioner children keep the installer-qualified system PATH', () => {
-  const expression = declared('systemPath');
-  const node = '/stage/runtime/node/bin/node';
-  const selected = inherited => Function('process', 'path', 'node', `return ${expression};`)({ env: { PATH: inherited } }, path, node);
-  assert.equal(selected('/stage/runtime/node/bin:/usr/bin:/bin'), '/usr/bin:/bin');
-  assert.equal(selected('/stage/runtime/node/bin:/usr/bin:/bin:/run/current-system/sw/bin'), '/usr/bin:/bin:/run/current-system/sw/bin');
-  for (const foreign of [undefined, '/decoy:/stage/runtime/node/bin:/usr/bin:/bin', '/stage/runtime/node/bin:/usr/bin:/bin:/decoy', '/usr/bin:/bin:/run/current-system/sw/bin']) {
-    assert.equal(selected(foreign), '/usr/bin:/bin', `${foreign} admitted`);
-  }
-  assert.match(source, /PATH: `\$\{path\.dirname\(node\)\}:\$\{systemPath\}`/);
-  assert.match(source, /spawnSync\('tar', \['-xOzf', '-', 'package\/runtime\/gentle-shell-bundled\.mjs'\], \{ input: tarball, env,/);
-  assert.doesNotMatch(source, /\/usr\/bin\/tar/);
-});

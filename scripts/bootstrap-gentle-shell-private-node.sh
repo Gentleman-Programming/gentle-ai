@@ -5,9 +5,7 @@ set -eu
 umask 077
 # Withhold all raw stock diagnostics; only fixed bounded owned messages escape.
 exec 3>&2 2>/dev/null
-# The installer passes /usr/bin:/bin, plus the NixOS system profile only after
-# qualifying it root-only (#6429). Any other inherited PATH is replaced.
-case "${PATH-}" in /usr/bin:/bin:/run/current-system/sw/bin) ;; *) PATH=/usr/bin:/bin;; esac
+PATH=/usr/bin:/bin
 export PATH
 fail() { printf 'STOP: %s\n' "$1" >&3; exit 1; }
 test "$#" = 4 || fail 'invalid arguments'
@@ -20,7 +18,6 @@ name=$(basename -- "$destination")
 case "$name" in ''|.|..|*[!A-Za-z0-9_.-]*) fail 'invalid destination';; esac
 # One fixed official archive per kernel; beside it only utility spellings differ.
 handoff=
-loader=
 case "$(uname -s)" in
     Linux)
         accepted=783130984963db7ba9cbd01089eaf2c2efb055c7c1693c943174b967b3050cb8 bytes=57224421
@@ -30,8 +27,6 @@ case "$(uname -s)" in
         file_preimage() { stat -c '%d:%i:%s:%y:%z' "$1"; }
         bounded() { timeout --kill-after=2 15 "$@"; }
         publish() { mv -T --no-clobber "$1" "$2"; }
-        # The official linux-x64 Node only starts through this fixed glibc loader.
-        loader=/lib64/ld-linux-x86-64.so.2
         ;;
     Darwin)
         accepted=e1a97e14c99c803e96c7339403282ea05a499c32f8d83defe9ef5ec66f979ed1 bytes=52087559
@@ -130,18 +125,13 @@ test -x "$node" && test -f "$npm" || fail 'stock runtime absent'
 probe() {
     bounded env -i HOME="$stage/home" TMPDIR="$stage/tmp" \
         XDG_CONFIG_HOME="$stage/config" XDG_STATE_HOME="$stage/state" \
-        PATH="$stage/node/bin:$PATH" NPM_CONFIG_USERCONFIG="$stage/config/user.npmrc" \
+        PATH="$stage/node/bin:/usr/bin:/bin" NPM_CONFIG_USERCONFIG="$stage/config/user.npmrc" \
         NPM_CONFIG_GLOBALCONFIG="$stage/config/global.npmrc" \
         "$@"
 }
 # Outer Bash supplies per-UID PID limits. This portable shell supplies CPU time.
 ulimit -t 60
-probe "$node" --max-old-space-size=256 --version >"$stage/probe" 2>"$stage/diagnostic" || {
-    # NixOS has no such loader unless nix-ld provides it: name that, not exit 127.
-    test -z "$loader" || test -e "$loader" ||
-        fail "Node cannot run: dynamic loader $loader is missing; on NixOS set programs.nix-ld.enable = true"
-    fail 'stock Node probe failed'
-}
+probe "$node" --max-old-space-size=256 --version >"$stage/probe" 2>"$stage/diagnostic" || fail 'stock Node probe failed'
 test "$(cat "$stage/probe")" = v24.18.0 || fail 'stock Node version differs'
 probe "$node" --max-old-space-size=256 "$npm" --version >"$stage/probe" 2>"$stage/diagnostic" || fail 'stock npm probe failed'
 test "$(cat "$stage/probe")" = 11.16.0 || fail 'stock npm version differs'
@@ -152,9 +142,8 @@ done
 # DATA provenance and full regular-file inventory are not execution authority.
 printf 'accepted-archive-sha256=%s\nbytes=%s\nNode=24.18.0\nnpm=11.16.0\n' "$accepted" "$bytes" \
     > "$stage/node/BOOTSTRAP-PROVENANCE"
-# pipefail needs bash, found on the fixed PATH like every other tool.
 # shellcheck disable=SC2086 # fixed per-kernel command words
-bash -o pipefail -c 'cd "$1" && shift && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "$@"' \
+/bin/bash -o pipefail -c 'cd "$1" && shift && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "$@"' \
     bash "$stage/node" $sha256 > "$stage/inventory" 2>"$stage/diagnostic" || fail 'inventory failed'
 mv "$stage/inventory" "$stage/node/BOOTSTRAP-SHA256SUMS"
 private_parent && test "$(directory_preimage "$parent")" = "$parent_preimage" || fail 'parent preimage changed'

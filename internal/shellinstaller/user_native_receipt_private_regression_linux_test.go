@@ -16,9 +16,9 @@ import (
 
 func receiptPrivateService(ctx context.Context, plan *userServicePlan, self, mode string) (string, error) {
 	original := plan.arguments
-	plan.arguments = func(helper, unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
+	plan.arguments = func(unit string, interactive bool, self, cwd string, args, env []string) ([]string, error) {
 		env = append(append([]string{}, env...), "GENTLE_NATIVE_RECEIPT_PRIVATE="+mode)
-		values, err := original(helper, unit, interactive, self, cwd, args, env)
+		values, err := original(unit, interactive, self, cwd, args, env)
 		if err != nil {
 			return nil, err
 		}

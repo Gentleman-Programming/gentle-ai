@@ -14,7 +14,7 @@ func TestUserManagerClearsCapabilitiesBeforeSupervisor(t *testing.T) {
 		t.Run(map[bool]string{false: "pipe", true: "pty"}[interactive], func(t *testing.T) {
 			self := "/owned/supervisor"
 			values := []string{"internal-launch", "/owned/target", "--property=NoNewPrivileges=no", "literal argument"}
-			args := userServiceArgs("/nix/store/0-util-linux/bin/setpriv", "gentle-shell-0123456789abcdef", interactive, self, "/owned/project", values, []string{"HOME=/owned/home"})
+			args := userServiceArgs("gentle-shell-0123456789abcdef", interactive, self, "/owned/project", values, []string{"HOME=/owned/home"})
 			start := -1
 			for index, value := range args {
 				if value == "/usr/bin/env" {
@@ -22,7 +22,7 @@ func TestUserManagerClearsCapabilitiesBeforeSupervisor(t *testing.T) {
 					break
 				}
 			}
-			want := append([]string{"/usr/bin/env", "-i", "HOME=/owned/home", "/nix/store/0-util-linux/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"}, values...)
+			want := append([]string{"/usr/bin/env", "-i", "HOME=/owned/home", "/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"}, values...)
 			if start < 0 || !reflect.DeepEqual(args[start:], want) {
 				t.Fatalf("manager supervisor can inherit capabilities: %q", args)
 			}

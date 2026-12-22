@@ -22,12 +22,31 @@ func rootServiceEnvironment() ([]string, error) {
 	if err := privateNativeHome(home); err != nil {
 		return nil, err
 	}
-	return []string{"HOME=" + home, "PATH=" + userUnitPath(userNixOSSystemBin), "TERM=xterm-256color", AcceptRootRiskEnvironment()}, nil
+	return []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TERM=xterm-256color", AcceptRootRiskEnvironment()}, nil
 }
 
-// rootSystemManagerProbe runs systemctl, the path userSystemTool returned.
-func rootSystemManagerProbe(ctx context.Context, systemctl string) *exec.Cmd {
-	return exec.CommandContext(ctx, systemctl, "--system", "show", "--property=Version", "--value")
+// rootUnitEnvironment is the `env -i` allowlist of the root system unit: the
+// unit sees only this list.
+func rootUnitEnvironment(ctx context.Context, env []string, unit, receipt string) ([]string, error) {
+	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+receipt)
+	env = append(env, userProgressEnvironment(ctx)...)
+	// The desktop-host marker rides inside the `env -i` allowlist, or the
+	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
+	env = append(env, userInteractiveHostEnvironment()...)
+	// The unit's PATH is the fixed system one: the launcher step needs the
+	// caller terminal's decision, never its PATH.
+	env = append(env, userLauncherIntentEnvironment(os.Getenv("HOME"))...)
+	// The configured unit budget (gentle-ai shell limits) rides in the unit
+	// environment so the inner leaf check verifies the same values.
+	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	if err != nil {
+		return nil, err
+	}
+	return append(env, limitsEnv...), nil
+}
+
+func rootSystemManagerProbe(ctx context.Context) *exec.Cmd {
+	return exec.CommandContext(ctx, "/usr/bin/systemctl", "--system", "show", "--property=Version", "--value")
 }
 
 // rootSystemService runs the accepted root workload inside a transient system
@@ -46,18 +65,8 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	helper, err := QualifyCapabilityDrop()
-	if err != nil {
-		return err
-	}
-	// The manager tools are qualified once here and only run afterwards.
-	systemctl, err := userSystemTool("systemctl")
-	if err != nil {
-		return err
-	}
-	systemdRun, err := userSystemTool("systemd-run")
-	if err != nil {
-		return err
+	if _, err := userSupervisorSHA(ctx, userCapabilityDrop); err != nil {
+		return fmt.Errorf("qualify capability-clearing helper %s: %w", userCapabilityDrop, err)
 	}
 	env, err := rootServiceEnvironment()
 	if err != nil {
@@ -65,7 +74,7 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 	}
 	probeCtx, probeCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer probeCancel()
-	probe := rootSystemManagerProbe(probeCtx, systemctl)
+	probe := rootSystemManagerProbe(probeCtx)
 	probe.Env = env
 	version, err := probe.Output()
 	if err != nil {
@@ -101,29 +110,21 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 			resultErr = failure
 		}
 	}()
-	env = append(env, "GENTLE_SHELL_UNIT="+unit, "GENTLE_SHELL_UNIT_RECEIPT="+filepath.Join(receiptDir, "kernel.json"))
-	env = append(env, userProgressEnvironment(ctx)...)
-	// The unit's PATH is the fixed system one: the launcher step needs the
-	// caller terminal's decision, never its PATH.
-	env = append(env, userLauncherIntentEnvironment(os.Getenv("HOME"))...)
-	// The configured unit budget (gentle-ai shell limits) rides in the unit
-	// environment so the inner leaf check verifies the same values.
-	limitsEnv, err := userUnitLimitsEnvironment(os.Getenv("HOME"))
+	env, err = rootUnitEnvironment(ctx, env, unit, filepath.Join(receiptDir, "kernel.json"))
 	if err != nil {
 		return err
 	}
-	env = append(env, limitsEnv...)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, systemdRun, rootServiceArgs(helper, unit, interactive, self, cwd, args, env)...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", rootServiceArgs(unit, interactive, self, cwd, args, env)...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Cancel = func() error {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stopCancel()
-		stop := exec.CommandContext(stopCtx, systemctl, "stop", unit)
+		stop := exec.CommandContext(stopCtx, "/usr/bin/systemctl", "stop", unit)
 		stop.Env = env
 		stop.Stdout, stop.Stderr = io.Discard, io.Discard
 		if err := stop.Run(); err != nil {

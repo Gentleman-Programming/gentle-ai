@@ -678,6 +678,57 @@ func TestAdmitArtifactNamesOutOfScopeCitationToken(t *testing.T) {
 	})
 }
 
+// TestAdmitArtifactChecksLineRangeProofCitations is the RED-first proof for
+// #6450: a proof_refs citation with a line range (path:N-M) was not recognized
+// as a citation, so it was admitted as prose even when the path was not
+// frozen. A range now names a path through the same grammar as
+// finding.location, and the path alone is still what admission checks: a line
+// past the end of a frozen file is admitted exactly as before.
+func TestAdmitArtifactChecksLineRangeProofCitations(t *testing.T) {
+	// internal/a.go holds three lines in both frozen trees.
+	for _, tt := range []struct {
+		name    string
+		proof   string
+		refused bool
+		// location is the citation the refusal names; a token the location
+		// grammar cannot parse is scrubbed from the diagnostic, as before.
+		location string
+	}{
+		{name: "unknown path with a line range", proof: "see missing.go:12-20", refused: true, location: "missing.go:12-20"},
+		{name: "unknown nested path with a line range", proof: "see internal/missing.go:448-452", refused: true, location: "internal/missing.go:448-452"},
+		{name: "frozen path with a line range", proof: "see internal/a.go:1-3"},
+		{name: "frozen path with a range past the file end", proof: "see internal/a.go:2-9"},
+		{name: "frozen path with a single line", proof: "see internal/a.go:1"},
+		{name: "frozen path with a line past the file end", proof: "see internal/a.go:7"},
+		{name: "unknown path with a single line", proof: "see missing.go:12", refused: true, location: "missing.go:12"},
+		{name: "unknown path with a line past int range", proof: "see missing.go:99999999999999999999", refused: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, request := admittedArtifactFixture(t)
+			request.Result.Findings[0].ProofRefs = []string{tt.proof}
+			canonical, admission, err := AdmitArtifact(t.Context(), request)
+			if !tt.refused {
+				if err != nil || admission.Decision != ArtifactAdmissionCompleted {
+					t.Fatalf("AdmitArtifact(%q) = %q, %v; want completed", tt.proof, admission.Decision, err)
+				}
+				if !slices.Equal(canonical.Findings[0].ProofRefs, []string{tt.proof}) {
+					t.Fatalf("admitted proof %q was not preserved: %#v", tt.proof, canonical.Findings[0].ProofRefs)
+				}
+				return
+			}
+			var admissionErr *ArtifactAdmissionError
+			if err == nil || admission.Decision != ArtifactAdmissionOutOfScope ||
+				!errors.As(err, &admissionErr) || admissionErr.Diagnostic == nil ||
+				admissionErr.Diagnostic.Code != "proof_path_out_of_scope" ||
+				admissionErr.Diagnostic.Location != tt.location ||
+				admissionErr.Diagnostic.Reason != "unknown_or_malformed_repository_path" {
+				t.Fatalf("AdmitArtifact(%q) = %q, %#v, %v; want proof_path_out_of_scope naming %q",
+					tt.proof, admission.Decision, admissionErr, err, tt.location)
+			}
+		})
+	}
+}
+
 // TestAdmitArtifactAdmitsFreeFormEvidenceSocketAddresses is the RED-first proof
 // for issue #5624: a reviewer's evidence prose may quote the host:port literal
 // it is reviewing ("bind = 127.0.0.1:8000"). Admission path-adjudicated that
