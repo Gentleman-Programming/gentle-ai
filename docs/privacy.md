@@ -1,6 +1,6 @@
 # Privacy
 
-Gentle AI sends anonymous usage telemetry **by default**. Telemetry never includes your code, prompts, diffs, file paths, repository names, usernames, or hostnames. To turn telemetry off, run:
+Gentle AI sends anonymous usage telemetry **by default**. Telemetry never includes your code, prompts, diffs, file paths, repository names, or hostnames, and does not collect usernames. A custom model name that starts with a public family name, such as `gpt-yourname`, is sent as written. To turn telemetry off, run:
 
 ```bash
 gentle-ai telemetry disable
@@ -13,8 +13,8 @@ gentle-ai telemetry disable
 | Install and heartbeat events | A random install ID, Gentle AI version, operating system, architecture, installed agents and components, whether receipt-driven development is enabled, and sync and review counters |
 | Runtime usage from Pi, OpenCode, Claude Code, and Codex | Model, effort, agent class, token counts, timing, and error category. No install ID |
 
-- **Before anything is sent:** the first interactive `install`, `update`, or `sync` that completes shows a notice and sends no install or heartbeat event. Those can be sent from the next run on, and runtime usage from your next agent activity, unless you opt out first.
-- **Other ways to opt out:** set `DO_NOT_TRACK=1` or `GENTLE_AI_TELEMETRY=0`. Telemetry is also off when `CI` or `GITHUB_ACTIONS` is set.
+- **Before anything is sent:** the first `install`, `update`, or `sync` that completes prints a notice and sends no install or heartbeat event. Those can be sent from the next run on, and runtime usage from your next agent activity, unless you opt out first.
+- **Other ways to opt out:** set `DO_NOT_TRACK=1` or `GENTLE_AI_TELEMETRY=0`. Telemetry is also off when `CI` or `GITHUB_ACTIONS` is set to anything other than empty, `0`, or `false`.
 - **See it first:** `gentle-ai telemetry preview` prints the next install or heartbeat event without sending it.
 - **Where it goes:** `telemetry.gentlemanprogramming.com`, a collector run by the project. It does not store IP addresses.
 - **How long it is kept:** raw events are kept for 90 days, then deleted or aggregated.
