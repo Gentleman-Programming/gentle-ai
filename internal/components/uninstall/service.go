@@ -368,6 +368,31 @@ func otherInstalledAgents(homeDir string, agentIDs []model.AgentID) ([]string, e
 	return remaining, nil
 }
 
+// promptReadByOtherAgent reports whether an agent this run is not removing
+// uses the same prompt file. It asks the discovery CodeGraph setup uses to
+// choose the prompts it writes; when the install state is unreadable, every
+// detected agent counts, so guidance is kept rather than taken from one.
+func (s *Service) promptReadByOtherAgent(path string, agentIDs []model.AgentID) bool {
+	prompt, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	others := agents.DiscoverSelected(s.registry, s.homeDir)
+	if agents.ReadSelectionScope(s.homeDir).Mode == agents.SelectionScopeUnavailable {
+		others = agents.DiscoverInstalled(s.registry, s.homeDir)
+	}
+	for _, other := range others {
+		adapter, ok := s.registry.Get(other.ID)
+		if !ok || slices.Contains(agentIDs, other.ID) || !adapter.SupportsSystemPrompt() {
+			continue
+		}
+		if info, err := os.Stat(adapter.SystemPromptFile(s.homeDir)); err == nil && os.SameFile(prompt, info) {
+			return true
+		}
+	}
+	return false
+}
+
 func expandVisualPolishUninstallComponents(components []model.ComponentID) []model.ComponentID {
 	shouldExpand := false
 	visualPolish := model.VisualPolishComponents()
@@ -563,6 +588,9 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 				continue
 			}
 			path := adapter.SystemPromptFile(s.homeDir)
+			if s.promptReadByOtherAgent(path, agentIDs) {
+				continue
+			}
 			backupTargets[path] = struct{}{}
 			op := rewriteMarkdownFile(path, func(content string) (string, bool) {
 				return removeMarkdownSections(content, "codegraph-guidance")
@@ -1589,6 +1617,8 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 	}
 }
 
+// rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
+// text, whose line endings may be mixed, so mutate must not normalize them.
 func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)) operation {
 	return operation{
 		typeID: opRewriteFile,
@@ -1598,12 +1628,10 @@ func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)
 			if err != nil {
 				return false, false, err
 			}
-			eol := detectEOL(content)
 			updated, changed := mutate(content)
 			if !changed {
 				return false, false, nil
 			}
-			updated = restoreEOL(updated, eol)
 			if strings.TrimSpace(updated) == "" {
 				if err := removeFileIfExists(path); err != nil {
 					return false, false, err

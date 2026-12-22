@@ -71,3 +71,132 @@ func TestUninstallRemovesCodeGraphGuidanceOnlyOnFullRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestUninstallKeepsPromptLineEndings(t *testing.T) {
+	const persona = "<!-- gentle-ai:persona -->\r\nmanaged\r\n<!-- /gentle-ai:persona -->\r\n"
+	for _, tt := range []struct {
+		name, prompt, want string
+		codeGraph          bool
+		components         []model.ComponentID
+	}{
+		{name: "CodeGraph guidance, CRLF", prompt: "# My rules\r\n\r\nkeep this\r\n", want: "# My rules\r\n\r\nkeep this\r\n", codeGraph: true},
+		{name: "CodeGraph guidance, mixed", prompt: "# My rules\n\r\nkeep this\r\n", want: "# My rules\n\r\nkeep this\r\n", codeGraph: true},
+		{name: "persona section", prompt: "# My rules\n\r\nkeep this\r\n" + persona, want: "# My rules\n\r\nkeep this\r\n\r\n", components: []model.ComponentID{model.ComponentPersona}},
+		{
+			name:       "persona preamble",
+			prompt:     "## Rules\r\n## Personality\r\nSenior Architect\r\n\r\n<!-- gentle-ai:other -->\r\nkeep\r\n<!-- /gentle-ai:other -->\r\nmine\n",
+			want:       "<!-- gentle-ai:other -->\r\nkeep\r\n<!-- /gentle-ai:other -->\r\nmine\n",
+			components: []model.ComponentID{model.ComponentPersona},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			prompt := filepath.Join(home, ".claude", "CLAUDE.md")
+			writePromptAndState(t, home, prompt, tt.prompt, model.AgentClaudeCode)
+			if tt.codeGraph {
+				if _, err := communitytool.InjectCodeGraphGuidance(home); err != nil {
+					t.Fatal(err)
+				}
+			}
+			uninstallAgent(t, home, model.AgentClaudeCode, tt.components)
+			if got := readTestFile(t, prompt); got != tt.want {
+				t.Fatalf("prompt after uninstall = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// CODEX_HOME can point Codex at the directory of another agent, directly or
+// through a symlink, so both read one prompt file.
+func TestUninstallKeepsCodeGraphGuidanceAnotherAgentStillReads(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		symlink    bool
+		breakState bool
+	}{
+		{name: "same directory"},
+		{name: "symlinked directory", symlink: true},
+		{name: "unreadable install state", breakState: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const userText = "# My rules\n"
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			shared := filepath.Join(home, ".config", "opencode")
+			prompt := filepath.Join(shared, "AGENTS.md")
+			writePromptAndState(t, home, prompt, userText, model.AgentOpenCode, model.AgentCodex)
+			codexHome := shared
+			if tt.symlink {
+				codexHome = filepath.Join(home, "codex")
+				if err := os.Symlink(shared, codexHome); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			t.Setenv("CODEX_HOME", codexHome)
+			if _, err := communitytool.InjectCodeGraphGuidance(home); err != nil {
+				t.Fatal(err)
+			}
+			installed := readTestFile(t, prompt)
+			if !strings.Contains(installed, "<!-- gentle-ai:codegraph-guidance -->") {
+				t.Fatalf("setup did not write the guidance:\n%s", installed)
+			}
+
+			if tt.breakState {
+				if err := os.WriteFile(state.Path(home), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				svc, err := NewService(home, t.TempDir(), "dev")
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc.snapshotter = &recordingSnapshotter{}
+				// The run itself may report the unreadable state.
+				_, _ = svc.PartialUninstall([]model.AgentID{model.AgentOpenCode}, nil)
+				if got := readTestFile(t, prompt); got != installed {
+					t.Fatalf("uninstall changed the prompt Codex may still read:\n%s", got)
+				}
+				return
+			}
+
+			uninstallAgent(t, home, model.AgentOpenCode, nil)
+			if got := readTestFile(t, prompt); got != installed {
+				t.Fatalf("uninstalling OpenCode changed the prompt Codex still reads:\n%s", got)
+			}
+			uninstallAgent(t, home, model.AgentCodex, nil)
+			if got := readTestFile(t, prompt); got != userText {
+				t.Fatalf("prompt after the last agent = %q, want %q", got, userText)
+			}
+		})
+	}
+}
+
+func writePromptAndState(t *testing.T, home, prompt, content string, installed ...model.AgentID) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(prompt), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(prompt, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(installed))
+	for _, id := range installed {
+		ids = append(ids, string(id))
+	}
+	if err := state.Write(home, state.InstallState{InstalledAgents: ids}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func uninstallAgent(t *testing.T, home string, agent model.AgentID, components []model.ComponentID) {
+	t.Helper()
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.snapshotter = &recordingSnapshotter{}
+	if _, err := svc.PartialUninstall([]model.AgentID{agent}, components); err != nil {
+		t.Fatal(err)
+	}
+}
