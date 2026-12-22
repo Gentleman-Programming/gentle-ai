@@ -155,6 +155,7 @@ func TestUninstallKeepsCodeGraphGuidanceAnotherAgentStillReads(t *testing.T) {
 			const userText = "# My rules\n"
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home) // CODEX_HOME counts only for the real user home.
 			t.Setenv("XDG_CONFIG_HOME", "")
 			shared := filepath.Join(home, ".config", "opencode")
 			prompt := filepath.Join(shared, "AGENTS.md")
