@@ -172,11 +172,6 @@ func userWindowsEnvironment(root string) ([]string, error) {
 			env = append(env, name+"="+value)
 		}
 	}
-	home, err := userWindowsProfileFolder()
-	if err != nil {
-		return nil, err
-	}
-	env = append(env, userTelemetryOptOutEnvironment(home)...)
 	if root == "" {
 		return append(env, "PATH="+filepath.Join(system, "System32")), nil
 	}

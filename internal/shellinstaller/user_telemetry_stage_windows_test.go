@@ -60,22 +60,22 @@ func TestUserWindowsStageCarriesTelemetryOptOut(t *testing.T) {
 	}
 }
 
-func TestWindowsEnvironmentForwardsTelemetryOptOut(t *testing.T) {
+// Only an install forwards the user's opt-out. The shared worker environment
+// must not, or every launch would override the installed home's own setting.
+func TestWindowsOptOutIsForwardedOutsideTheSharedEnvironment(t *testing.T) {
 	home := telemetryStageProfile(t)
 	t.Setenv("GENTLE_AI_HOME", filepath.Join(home, "custom"))
-	before, err := userWindowsEnvironment("")
-	if err != nil {
-		t.Skip(err)
-	}
 	if err := telemetry.SetEnabled(home, false); err != nil {
 		t.Fatal(err)
 	}
-	got, err := userWindowsEnvironment("")
-	if err != nil {
-		t.Fatal(err)
+	if got := userTelemetryOptOutEnvironment(home); !slices.Equal(got, []string{"GENTLE_AI_TELEMETRY=0"}) {
+		t.Fatalf("install forwards %q", got)
 	}
-	added := slices.DeleteFunc(slices.Clone(got), func(entry string) bool { return slices.Contains(before, entry) })
-	if want := []string{"GENTLE_AI_TELEMETRY=0"}; !slices.Equal(added, want) || len(got) != len(before)+1 {
-		t.Fatalf("forwarded %q, want only %q added", added, want)
+	env, err := userWindowsEnvironment("")
+	if err != nil {
+		t.Skip(err)
+	}
+	if slices.Contains(env, "GENTLE_AI_TELEMETRY=0") {
+		t.Fatalf("shared environment carries the opt-out: %q", env)
 	}
 }
