@@ -874,7 +874,11 @@ func TestUserManagerVersionRefusalNamesFoundVersion(t *testing.T) {
 func TestUserSupervisorAcceptsNixStoreTool(t *testing.T) {
 	tools, _ := filepath.Glob("/nix/store/*/bin/*")
 	for _, tool := range tools {
-		if info, err := os.Lstat(tool); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		info, err := os.Lstat(tool)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+			continue
+		}
+		if physical, err := filepath.EvalSymlinks(tool); err != nil || physical != tool {
 			continue
 		}
 		if _, err := userSupervisorSHA(context.Background(), tool); err != nil {

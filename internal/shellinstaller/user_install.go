@@ -56,7 +56,8 @@ const userNixOSSystemBin = "/run/current-system/sw/bin"
 
 // userSystemTool returns the stock /usr/bin path of a system tool or, only when
 // that is absent, the physical file behind its NixOS system profile entry. It
-// never consults PATH, and callers still qualify the returned file.
+// never consults PATH and does not qualify the file: like /usr/bin, the profile
+// is trusted because only root can change it.
 func userSystemTool(name string) string {
 	return userSystemToolIn("/usr/bin", userNixOSSystemBin, name)
 }
