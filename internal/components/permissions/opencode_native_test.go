@@ -298,3 +298,58 @@ func TestOpenCodeNativeWriterPreservesSequenceAndIsIdempotent(t *testing.T) {
 		t.Errorf("second write changed the file:\nfirst:  %s\nsecond: %s", first, second)
 	}
 }
+
+// TestOpenCodeNativeOverlayKeepsBroadUserDenyAgainstManagedAsk pins P1 with the
+// real managed defaults: a broader user deny must win over a narrower managed
+// ask, while unrelated managed rules keep their own decisions.
+func TestOpenCodeNativeOverlayKeepsBroadUserDenyAgainstManagedAsk(t *testing.T) {
+	raw := []byte(`{"permissions":[{"action":"shell","resource":"git *","effect":"deny"}]}`)
+	rules := overlayRules(t, raw)
+	for _, command := range []string{"git push origin", "git status"} {
+		if got := nativeDecision(rules, "shell", command); got != "deny" {
+			t.Errorf("effective decision for %q = %q, want deny (the user's broader rule must govern)", command, got)
+		}
+	}
+	if got := nativeDecision(rules, "shell", "npm publish"); got != "ask" {
+		t.Errorf("effective decision for 'npm publish' = %q, want ask (managed ask must survive)", got)
+	}
+	if got := nativeDecision(rules, "shell", "ls -la"); got != "allow" {
+		t.Errorf("effective decision for 'ls -la' = %q, want allow", got)
+	}
+}
+
+// TestWithoutNativeRulesLooserThanUserDefaultUsesLastRule pins P2: floors come
+// from the last applicable user rule, not the maximum strictness seen.
+func TestWithoutNativeRulesLooserThanUserDefaultUsesLastRule(t *testing.T) {
+	managed := []map[string]any{
+		{"action": "shell", "resource": "git push *", "effect": "ask"},
+		{"action": "shell", "resource": "*", "effect": "allow"},
+		{"action": "shell", "resource": "chmod -R 777 *", "effect": "deny"},
+	}
+	denyThenAllow := []map[string]any{
+		{"action": "shell", "resource": "*", "effect": "deny"},
+		{"action": "shell", "resource": "*", "effect": "allow"},
+	}
+	kept := withoutNativeRulesLooserThanUserDefault(denyThenAllow, managed)
+	if len(kept) != len(managed) {
+		t.Errorf("last user rule is allow: kept %d rules, want all %d: %v", len(kept), len(managed), kept)
+	}
+	allowThenDeny := []map[string]any{
+		{"action": "shell", "resource": "*", "effect": "allow"},
+		{"action": "shell", "resource": "*", "effect": "deny"},
+	}
+	kept = withoutNativeRulesLooserThanUserDefault(allowThenDeny, managed)
+	if len(kept) != 1 || kept[0]["effect"] != "deny" {
+		t.Errorf("last user rule is deny: kept %v, want the managed deny only", kept)
+	}
+	// A global deny before an action-specific allow leaves the shell floor at
+	// allow, because the action-specific rule is the last match for shell.
+	interleaved := []map[string]any{
+		{"action": "*", "resource": "*", "effect": "deny"},
+		{"action": "shell", "resource": "*", "effect": "allow"},
+	}
+	kept = withoutNativeRulesLooserThanUserDefault(interleaved, managed)
+	if len(kept) != len(managed) {
+		t.Errorf("last applicable shell rule is allow: kept %d rules, want all %d: %v", len(kept), len(managed), kept)
+	}
+}

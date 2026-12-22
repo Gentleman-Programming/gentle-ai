@@ -181,15 +181,21 @@ func permissionAction(t *testing.T, raw []byte, tool, input string) string {
 	if err := json.Unmarshal(root["permission"], &permission); err != nil {
 		t.Fatal(err)
 	}
+	// The global "*" rule applies to every tool and is the host's default
+	// when no tool-scoped pattern matches.
+	action := "allow"
+	var rootAction string
+	if rawRoot, ok := permission["*"]; ok && json.Unmarshal(rawRoot, &rootAction) == nil {
+		action = rootAction
+	}
+	if permission[tool] == nil {
+		return action
+	}
 	if json.Unmarshal(permission[tool], &scalar) == nil {
 		return scalar
 	}
-	if permission[tool] == nil {
-		return "allow"
-	}
 	decoder := json.NewDecoder(strings.NewReader(string(permission[tool])))
 	_, _ = decoder.Token()
-	action := "ask"
 	for decoder.More() {
 		key, _ := decoder.Token()
 		var value string
@@ -1477,8 +1483,8 @@ func TestInjectKeepsUserDenyByDefault(t *testing.T) {
 			if result, err := Inject(home, adapter); err != nil || result.Changed {
 				t.Fatalf("repeat injection = %+v, %v", result, err)
 			}
-			if got := remoteAction(t, raw, "rm -rf /"); got != "ask" {
-				t.Errorf("overlay deny lost: got %s", got)
+			if got := remoteAction(t, raw, "rm -rf /"); got != "deny" {
+				t.Errorf("rm -rf / = %s, want deny (the user's global deny governs; recursive rm is an ask, filtered out)", got)
 			}
 			// Overlay rules follow the root deny, so any ask or allow the
 			// overlay added would loosen it; only the user's allow may remain.

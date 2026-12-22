@@ -154,3 +154,32 @@ func TestMergeRulesByPrecedenceCatchAllBeforeQuotedDenies(t *testing.T) {
 		t.Errorf("effective decision for quoted ssh = %q, want deny", got)
 	}
 }
+
+// TestMergeRulesByPrecedenceStricterUserRuleBeatsNarrowerManaged pins P1: a
+// broadly scoped user deny must be placed after narrower managed asks, so the
+// user's denial wins wherever both patterns match.
+func TestMergeRulesByPrecedenceStricterUserRuleBeatsNarrowerManaged(t *testing.T) {
+	cases := []struct {
+		name, resource, managed, command string
+	}{
+		{"git broad deny", "git *", "git push *", "git push origin"},
+		{"rm broad deny", "rm -rf *", "rm -rf -r *", "rm -rf -r /"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			user := []map[string]any{{"action": "shell", "resource": tt.resource, "effect": "deny"}}
+			incoming := []map[string]any{
+				{"action": "shell", "resource": "*", "effect": "allow"},
+				{"action": "shell", "resource": tt.managed, "effect": "ask"},
+				{"action": "shell", "resource": "unrelated *", "effect": "ask"},
+			}
+			merged := MergeRulesByPrecedence(user, incoming)
+			if got := resolve(merged, "shell", tt.command); got != "deny" {
+				t.Errorf("effective decision for %q = %q, want deny", tt.command, got)
+			}
+			if got := resolve(merged, "shell", "unrelated cmd"); got != "ask" {
+				t.Errorf("effective decision for 'unrelated cmd' = %q, want ask", got)
+			}
+		})
+	}
+}

@@ -324,9 +324,10 @@ func NativeEntryByName(agent model.AgentID, name string) (map[string]any, error)
 // MergeRulesByPrecedence inserts incoming rules into existing rules so the
 // effective decision of every existing rule is preserved under the
 // last-matching-rule semantics: each incoming rule is placed before the first
-// existing rule of the same action whose resource sorts equal or after it,
-// with the catch-all sorting first so a trailing allow cannot defeat specific
-// denies; an existing action-"*" rule participates as a same-action rule.
+// compatible existing rule that is stricter than it or whose resource sorts
+// equal or after it, with the catch-all sorting first so a trailing allow
+// cannot defeat specific denies; an existing action-"*" rule is compatible
+// with every action.
 // Existing rules are never reordered, merged, or dropped —
 // collapsing a duplicate triple can flip the effective decision (an
 // allow → deny → allow sequence for one resource would lose its final
@@ -356,6 +357,11 @@ func MergeRulesByPrecedence(existing, incoming []map[string]any) []map[string]an
 		resource, _ := r["resource"].(string)
 		return action, resource
 	}
+	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
+	level := func(r map[string]any) int {
+		effect, _ := r["effect"].(string)
+		return strictness[effect]
+	}
 	for _, in := range incoming {
 		if in == nil {
 			continue
@@ -366,12 +372,12 @@ func MergeRulesByPrecedence(existing, incoming []map[string]any) []map[string]an
 		}
 		seen[key] = true
 		action, resource := actionResource(in)
+		inLevel := level(in)
 		idx := len(merged)
 		for i, rule := range merged {
 			ra, rr := actionResource(rule)
 			// The host matches action "*" against every action, so such an
-			// existing rule must be positioned by resource like a same-action
-			// rule; otherwise its decision is defeated by a later default.
+			// existing rule is compatible with all incoming actions.
 			if ra != action && ra != "*" && action != "*" {
 				if ra > action {
 					idx = i
@@ -379,7 +385,10 @@ func MergeRulesByPrecedence(existing, incoming []map[string]any) []map[string]an
 				}
 				continue
 			}
-			if nativeSortKey(rr) >= nativeSortKey(resource) {
+			// Position before any stricter compatible user rule, even when its
+			// resource sorts first: resource order alone would let a narrower
+			// managed ask override a broader user deny under findLast.
+			if level(rule) > inLevel || nativeSortKey(rr) >= nativeSortKey(resource) {
 				idx = i
 				break
 			}

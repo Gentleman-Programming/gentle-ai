@@ -236,40 +236,33 @@ func openCodeNativeOverlay(raw []byte) ([]byte, bool, error) {
 // withoutNativeRulesLooserThanUserDefault drops managed rules looser than a
 // user's action-wide ("*") rule. Under the host's last-match semantics such a
 // rule would follow the user's rule and turn a global deny or ask into a grant.
-// A catch-all rule on action "*" raises the floor for every action.
+// A catch-all rule on action "*" raises the floor for every action. Floors
+// follow the last applicable rule in host precedence order, not the strictest
+// one ever seen: a user deny followed by an allow ends at allow.
 func withoutNativeRulesLooserThanUserDefault(existing, incoming []map[string]any) []map[string]any {
 	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
-	floors := map[string]int{}
-	globalFloor := 0
-	for _, rule := range existing {
-		if resource, _ := rule["resource"].(string); resource != "*" {
-			continue
-		}
-		effect, _ := rule["effect"].(string)
-		level, ok := strictness[effect]
-		if !ok {
-			continue
-		}
-		action, _ := rule["action"].(string)
-		if action == "*" {
-			if level > globalFloor {
-				globalFloor = level
+	floorFor := func(action string) int {
+		floor := 0
+		for _, rule := range existing {
+			if resource, _ := rule["resource"].(string); resource != "*" {
+				continue
 			}
-			continue
+			ra, _ := rule["action"].(string)
+			if ra != action && ra != "*" {
+				continue
+			}
+			effect, _ := rule["effect"].(string)
+			if level, ok := strictness[effect]; ok {
+				floor = level
+			}
 		}
-		if level > floors[action] {
-			floors[action] = level
-		}
+		return floor
 	}
 	kept := make([]map[string]any, 0, len(incoming))
 	for _, rule := range incoming {
 		action, _ := rule["action"].(string)
-		floor := floors[action]
-		if globalFloor > floor {
-			floor = globalFloor
-		}
 		effect, _ := rule["effect"].(string)
-		if strictness[effect] < floor {
+		if strictness[effect] < floorFor(action) {
 			continue
 		}
 		kept = append(kept, rule)
