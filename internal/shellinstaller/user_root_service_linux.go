@@ -33,6 +33,7 @@ func rootUnitEnvironment(ctx context.Context, env []string, unit, receipt string
 	// The desktop-host marker rides inside the `env -i` allowlist, or the
 	// supervised gentle-pi publishes no feed for the phone Stats cards (#6472).
 	env = append(env, userInteractiveHostEnvironment()...)
+	env = append(env, userTelemetryOptOutEnvironment(os.Getenv("HOME"))...)
 	// The unit's PATH is the fixed system one: the launcher step needs the
 	// caller terminal's decision, never its PATH.
 	env = append(env, userLauncherIntentEnvironment(os.Getenv("HOME"))...)
