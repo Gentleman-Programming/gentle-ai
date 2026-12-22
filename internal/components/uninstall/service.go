@@ -1651,11 +1651,16 @@ const (
 	codeGraphGuidanceClose = "<!-- /gentle-ai:codegraph-guidance -->"
 )
 
-var codeGraphGuidanceBlock = regexp.MustCompile(`(?ms)^` + codeGraphGuidanceOpen + `\r?\n.*^` + codeGraphGuidanceClose + `\r?$`)
+// codeGraphGuidanceBlock matches markers that enclose the text Gentle AI wrote:
+// every release starts and ends the guidance with these same lines.
+var codeGraphGuidanceBlock = regexp.MustCompile(`(?ms)^` + codeGraphGuidanceOpen + `\r?\n` +
+	`## CodeGraph\r?\n\r?\nWhen answering structural or codebase questions, use CodeGraph before broad filesystem searches\..*` +
+	`^Broad Read/Glob/Grep exploration before this CodeGraph check is explicitly discouraged for structural/codebase questions\.\r?\n` +
+	codeGraphGuidanceClose + `\r?$`)
 
-// removeCodeGraphGuidance removes the block only when its markers appear once,
-// on their own lines. Users also quote markers in their own text, and removing
-// from a quoted one would take the text up to the real block.
+// removeCodeGraphGuidance removes the block only when its markers appear once
+// and enclose the guidance itself. Users also quote markers in their own text,
+// and removing from a quoted one would take that text with it.
 func removeCodeGraphGuidance(path string) operation {
 	ambiguous := false
 	op := rewriteMarkdownFile(path, func(content string) (string, bool) {
@@ -1670,7 +1675,7 @@ func removeCodeGraphGuidance(path string) operation {
 		if !ambiguous {
 			return nil
 		}
-		return []string{fmt.Sprintf("Kept the CodeGraph guidance in %s: its markers do not delimit a single block, so your own text could be removed with it. Delete it by hand if you no longer want it.", path)}
+		return []string{fmt.Sprintf("Kept the CodeGraph guidance in %s: its markers do not enclose only the text Gentle AI writes, so your own text could be removed with it. Delete it by hand if you no longer want it.", path)}
 	}
 	return op
 }

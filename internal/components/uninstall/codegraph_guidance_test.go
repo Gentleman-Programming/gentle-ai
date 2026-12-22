@@ -208,14 +208,19 @@ func TestUninstallKeepsPromptWhenCodeGraphMarkersAreAmbiguous(t *testing.T) {
 	const (
 		open  = "<!-- gentle-ai:codegraph-guidance -->"
 		close = "<!-- /gentle-ai:codegraph-guidance -->"
-		block = open + "\nmanaged\n" + close + "\n"
 	)
+	guidance := communitytool.CodeGraphGuidanceMarkdown() + "\n"
+	block := open + "\n" + guidance + close + "\n"
 	for name, content := range map[string]string{
 		"opening marker quoted above the block": "Do not edit `" + open + "`.\n\nMy rules.\n\n" + block,
 		"closing marker quoted above the block": "It ends at `" + close + "`.\n\n" + block,
 		"both markers quoted, no block":         "Between `" + open + "` and `" + close + "` is generated.\n",
 		"two blocks":                            block + "My rules.\n" + block,
-		"block never closed":                    "My rules.\n" + open + "\nmanaged\n",
+		"block never closed":                    "My rules.\n" + open + "\n" + guidance,
+		"markers quoted on their own lines":     "Example:\n\n" + open + "\nMy rules.\n" + close + "\n",
+		"quoted example with the title":         "Example:\n\n" + open + "\n## CodeGraph\n\nMy rules.\n" + close + "\n",
+		"opening marker lost, quoted above":     open + "\nMy rules.\n\n" + guidance + close + "\n",
+		"closing marker lost, quoted below":     open + "\n" + guidance + "\nMy rules.\n" + close + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -228,6 +233,32 @@ func TestUninstallKeepsPromptWhenCodeGraphMarkersAreAmbiguous(t *testing.T) {
 			}
 			if notes := strings.Join(result.ManualActions, "\n"); !strings.Contains(notes, "CodeGraph guidance in "+prompt) {
 				t.Fatalf("manual actions do not name the kept guidance:\n%s", notes)
+			}
+		})
+	}
+}
+
+// The guidance text changes between releases, and editors may convert it to
+// CRLF; both are still the block Gentle AI wrote.
+func TestUninstallRemovesCodeGraphGuidanceVariants(t *testing.T) {
+	const (
+		open  = "<!-- gentle-ai:codegraph-guidance -->\n"
+		close = "<!-- /gentle-ai:codegraph-guidance -->\n"
+	)
+	lines := strings.Split(communitytool.CodeGraphGuidanceMarkdown(), "\n")
+	older := strings.Join([]string{lines[0], "", lines[2], "", "Steps of an earlier release.", "", lines[len(lines)-1]}, "\n") + "\n"
+	for name, content := range map[string]string{
+		"earlier release": "My rules.\n" + open + older + close,
+		"CRLF":            strings.ReplaceAll("My rules.\n"+open+communitytool.CodeGraphGuidanceMarkdown()+"\n"+close, "\n", "\r\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			prompt := filepath.Join(home, ".claude", "CLAUDE.md")
+			writePromptAndState(t, home, prompt, content, model.AgentClaudeCode)
+			uninstallAgent(t, home, model.AgentClaudeCode, nil)
+			if got := readTestFile(t, prompt); strings.TrimSpace(got) != "My rules." {
+				t.Fatalf("prompt after uninstall = %q, want only the user text", got)
 			}
 		})
 	}
