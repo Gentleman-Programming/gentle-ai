@@ -281,7 +281,7 @@ func (m Model) configureShellExperience(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.shellPlanRequest = request
 						m.shellPlanConfig = &config
 						m.shellPlan = append([]string(nil), shellInstallStepLabels...)
-						m.installTelemetry = cli.LoadInstallTelemetry()
+						m = m.offerInstallTelemetry()
 						m.shellExperience = nil
 						m.shellInstallModel, _ = m.shellInstallModel.Update(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 						return m, nil
@@ -413,7 +413,7 @@ func (m Model) shellInstallView() string {
 	state, ok := cli.ShellInstallPresentationOf(m.shellInstallModel)
 	if ok && state.Review {
 		return screens.RenderShellReady(state.Request, state.Preview, m.Width, m.shellReadyHeight(state), m.shellReadyOffset, m.shellReadyCursor) +
-			"\n" + strings.Join(state.Telemetry, "\n")
+			"\n" + strings.Join(state.Telemetry.Lines(), "\n")
 	}
 	if ok {
 		return screens.RenderUserInstallDestination(state.Request, state.Field, state.Error, m.Width, m.Height)
@@ -426,7 +426,7 @@ func (m Model) shellReadyHeight(state cli.ShellInstallPresentation) int {
 	if m.Height <= 0 {
 		return m.Height
 	}
-	return max(1, m.Height-len(state.Telemetry))
+	return max(1, m.Height-len(state.Telemetry.Lines()))
 }
 
 func (m Model) shellExperienceNavigation(key tea.KeyMsg) (Model, bool) {
@@ -439,7 +439,10 @@ func (m Model) shellExperienceNavigation(key tea.KeyMsg) (Model, bool) {
 		if state.Request.Experience != nil {
 			profile = *state.Request.Experience
 		}
-		m.shellInstallModel = cli.NewShellInstallModelWithRequest(nil, state.Request)
+		if state.Telemetry != nil {
+			m.installTelemetry = state.Telemetry
+		}
+		m.shellInstallModel = cli.EditShellInstallModel(m.shellInstallModel)
 		m.shellInstallModel, _ = m.shellInstallModel.Update(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 		m.shellInstallSelection = cli.ShellInstallSelection{}
 		m.shellReadyOffset, m.shellReadyCursor = 0, 0
