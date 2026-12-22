@@ -19,6 +19,7 @@ gentle-ai telemetry disable
 - **See it first:** `gentle-ai telemetry preview` prints the next install or heartbeat event without sending it.
 - **Where it goes:** `telemetry.gentlemanprogramming.com`, a collector run by the project. It never writes your IP address to its database or logs; it only holds it in memory for a short time to limit abuse.
 - **How long it is kept:** raw events are kept for 90 days, then deleted or aggregated.
+- **Separate Gentle Shell:** one installed with its own private home starts with your opt-out.
 
 [Telemetry](telemetry.md) documents every field and rule.
 

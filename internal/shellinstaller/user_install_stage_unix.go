@@ -4,9 +4,12 @@ package shellinstaller
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 )
 
 // userPrepareInstallStage is called after physical confirmation, before any
@@ -87,6 +90,9 @@ func userStagePreferences(ctx context.Context, root, mode string, profile *UserE
 			return err
 		}
 	}
+	if err := userStageTelemetryOptOut(ctx, root); err != nil {
+		return err
+	}
 	// Ordinary profiles retain the complete generic validator and native writer.
 	if profile != nil && profile.Context7 == "" && profile.StrictTDD == "" && profile.CodeGraph == "" && profile.SDKSource != "main-preview" {
 		return userStageExperience(ctx, root, profile)
@@ -104,4 +110,20 @@ func userStagePreferences(ctx context.Context, root, mode string, profile *UserE
 		return err
 	}
 	return nil
+}
+
+// userStageTelemetryOptOut keeps the installing user's telemetry opt-out in
+// the private home this installation runs with, before its first launch.
+func userStageTelemetryOptOut(ctx context.Context, root string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	optOut, err := telemetry.CarriedOptOut(home, os.Getenv)
+	if err != nil || optOut == nil {
+		return err
+	}
+	return userStageJSON(ctx, root, "home/.gentle-ai", "telemetry.json", func(fields map[string]json.RawMessage) error {
+		return json.Unmarshal(optOut, &fields)
+	})
 }
