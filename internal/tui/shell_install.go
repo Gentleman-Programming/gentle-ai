@@ -102,6 +102,15 @@ type shellRootRiskPrompt struct {
 	input    string
 }
 
+// offerInstallTelemetry shows the saved setting, or the choice the user already
+// made in this session: going back never loses a pending opt-out.
+func (m Model) offerInstallTelemetry() Model {
+	if m.installTelemetry == nil {
+		m.installTelemetry = cli.LoadInstallTelemetry()
+	}
+	return m
+}
+
 // requestShellInstall routes every host TUI launch through the root gate:
 // an unaccepted root operator sees the typed warning before any worker runs.
 func (m Model) requestShellInstall(request shellinstaller.UserInstallRequest, fallback bool) (tea.Model, tea.Cmd) {
@@ -1228,7 +1237,7 @@ func (m Model) updateShellInstall(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Reuse the existing physical-confirmation path, never a worker.
 			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}}
 		case 1:
-			m.shellInstallModel = cli.NewShellInstallModelWithRequest(nil, before.Request)
+			m.shellInstallModel = cli.EditShellInstallModel(m.shellInstallModel)
 			m.shellInstallModel, _ = m.shellInstallModel.Update(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 			m.shellInstallSelection = cli.ShellInstallSelection{}
 			m.shellReadyCursor, m.shellReadyOffset = 0, 0

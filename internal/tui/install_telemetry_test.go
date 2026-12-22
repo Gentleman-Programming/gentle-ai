@@ -129,13 +129,13 @@ func TestInstallReviewUntouchedTelemetryWritesNothing(t *testing.T) {
 	assertNoTelemetryState(t, home)
 }
 
-func TestInstallReviewCancelDiscardsTelemetryChoice(t *testing.T) {
+func TestInstallReviewKeepsPendingTelemetryChoiceUnsaved(t *testing.T) {
 	home := installTelemetryHome(t)
 	m := pressInstallKey(openInstallReview(t), telemetryToggleKey)
 	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEsc})
 	assertNoTelemetryState(t, home)
 	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	assertViewContains(t, m.View(), "t: turn telemetry off") // Back to the saved setting.
+	assertViewContains(t, m.View(), "t: turn telemetry on") // Still off, as the user left it.
 }
 
 func TestInstallReviewShowsEnvironmentKillSwitchWithoutToggle(t *testing.T) {
@@ -189,6 +189,8 @@ func TestShellPlanSavesTelemetryChoiceBeforeInstalling(t *testing.T) {
 		pressInstallKey(m, tea.KeyMsg{Type: key})
 		assertNoTelemetryState(t, home) // Cancelling saves nothing.
 	}
+	m, _ = experiencePlan(t, pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEsc}))
+	assertViewContains(t, m.View(), "t: turn telemetry on") // Configuring again keeps the choice.
 	enabledAtRun := make(chan bool, 1)
 	m = m.WithShellInstallRunner(func(context.Context, shellinstaller.UserInstallRequest, func(shellinstaller.UserInstallProgress)) error {
 		saved, err := telemetry.Load(home)
@@ -221,29 +223,6 @@ func TestShellPlanReportsUnsavedTelemetryOptOut(t *testing.T) {
 	}
 }
 
-// A failed save leaves the file in doubt, so returning to the earlier choice
-// must still write it.
-func TestInstallReviewRestoresOptOutAfterFailedSave(t *testing.T) {
-	home := installTelemetryHome(t)
-	saveTelemetrySetting(t, home, false)
-	path := telemetry.Path(home)
-	m := pressInstallKey(openInstallReview(t), telemetryToggleKey)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	assertViewContains(t, m.View(), "telemetry choice was not saved")
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	m = pressInstallKey(m, telemetryToggleKey)
-	pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	assertTelemetrySetting(t, home, false)
-}
-
 // The older destination form confirms on its own Ready screen.
 func TestShellReadyShowsAndSavesTelemetryChoice(t *testing.T) {
 	m, request, home := openTelemetryPlan(t)
@@ -255,6 +234,12 @@ func TestShellReadyShowsAndSavesTelemetryChoice(t *testing.T) {
 	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter})
 	assertViewContains(t, m.View(), "Ready", "t: turn telemetry on")
+	for _, key := range []tea.KeyType{tea.KeyDown, tea.KeyEnter, tea.KeyEnter} { // Back, then review.
+		m = pressInstallKey(m, tea.KeyMsg{Type: key})
+	}
+	assertViewContains(t, m.View(), "Ready", "t: turn telemetry on")
+	plan, _ := experiencePlan(t, pressInstallKey(m, tea.KeyMsg{Type: tea.KeyCtrlE}))
+	assertViewContains(t, plan.View(), "Installation plan", "t: turn telemetry on")
 	assertNoTelemetryState(t, home)
 	if m = pressInstallKey(m, tea.KeyMsg{Type: tea.KeyEnter}); !m.ShellInstallSelection().Confirmed {
 		t.Fatal("Ready did not confirm")

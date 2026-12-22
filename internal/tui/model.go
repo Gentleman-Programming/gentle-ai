@@ -2736,7 +2736,7 @@ func (m Model) confirmSelection() (tea.Model, tea.Cmd) {
 		m.InstallReviewModeChoiceSet = true
 		m.InstallReviewModeEnabled = m.Cursor == 0
 		m.InstallReviewModePersistErr = nil
-		m.installTelemetry = cli.LoadInstallTelemetry()
+		m = m.offerInstallTelemetry()
 		m.setScreen(ScreenReview)
 		return m, nil
 	case ScreenReview:
