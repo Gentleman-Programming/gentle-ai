@@ -98,7 +98,9 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = err
 		if err == nil {
 			m.req.Confirmation, m.review = token, true
-			m.telemetry = LoadInstallTelemetry()
+			if m.telemetry == nil { // Editing keeps a pending choice.
+				m.telemetry = LoadInstallTelemetry()
+			}
 		}
 	case "left", "right":
 		// Separate remains fixed; only the channel field toggles.

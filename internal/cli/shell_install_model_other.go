@@ -123,7 +123,9 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = err
 		if err == nil {
 			m.req.Confirmation, m.review, m.scroll = token, true, 0
-			m.telemetry = LoadInstallTelemetry()
+			if m.telemetry == nil { // Editing keeps a pending choice.
+				m.telemetry = LoadInstallTelemetry()
+			}
 		}
 	case "left", "right":
 		if m.field == 1 {
