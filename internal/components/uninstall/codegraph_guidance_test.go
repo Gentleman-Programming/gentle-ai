@@ -189,14 +189,46 @@ func writePromptAndState(t *testing.T, home, prompt, content string, installed .
 	}
 }
 
-func uninstallAgent(t *testing.T, home string, agent model.AgentID, components []model.ComponentID) {
+func uninstallAgent(t *testing.T, home string, agent model.AgentID, components []model.ComponentID) Result {
 	t.Helper()
 	svc, err := NewService(home, t.TempDir(), "dev")
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.snapshotter = &recordingSnapshotter{}
-	if _, err := svc.PartialUninstall([]model.AgentID{agent}, components); err != nil {
+	result, err := svc.PartialUninstall([]model.AgentID{agent}, components)
+	if err != nil {
 		t.Fatal(err)
+	}
+	return result
+}
+
+// Users may quote the markers in their own text, which must survive (#4138).
+func TestUninstallKeepsPromptWhenCodeGraphMarkersAreAmbiguous(t *testing.T) {
+	const (
+		open  = "<!-- gentle-ai:codegraph-guidance -->"
+		close = "<!-- /gentle-ai:codegraph-guidance -->"
+		block = open + "\nmanaged\n" + close + "\n"
+	)
+	for name, content := range map[string]string{
+		"opening marker quoted above the block": "Do not edit `" + open + "`.\n\nMy rules.\n\n" + block,
+		"closing marker quoted above the block": "It ends at `" + close + "`.\n\n" + block,
+		"both markers quoted, no block":         "Between `" + open + "` and `" + close + "` is generated.\n",
+		"two blocks":                            block + "My rules.\n" + block,
+		"block never closed":                    "My rules.\n" + open + "\nmanaged\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			prompt := filepath.Join(home, ".claude", "CLAUDE.md")
+			writePromptAndState(t, home, prompt, content, model.AgentClaudeCode)
+			result := uninstallAgent(t, home, model.AgentClaudeCode, nil)
+			if got := readTestFile(t, prompt); got != content {
+				t.Fatalf("prompt after uninstall = %q, want it unchanged", got)
+			}
+			if notes := strings.Join(result.ManualActions, "\n"); !strings.Contains(notes, "CodeGraph guidance in "+prompt) {
+				t.Fatalf("manual actions do not name the kept guidance:\n%s", notes)
+			}
+		})
 	}
 }

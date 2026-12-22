@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -592,9 +593,7 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 				continue
 			}
 			backupTargets[path] = struct{}{}
-			op := rewriteMarkdownFile(path, func(content string) (string, bool) {
-				return removeMarkdownSections(content, "codegraph-guidance")
-			})
+			op := removeCodeGraphGuidance(path)
 			op.agents = []model.AgentID{agentID}
 			key := operationKey(op)
 			if existing, ok := operationsByKey[key]; ok {
@@ -1645,6 +1644,35 @@ func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)
 			return true, false, nil
 		},
 	}
+}
+
+const (
+	codeGraphGuidanceOpen  = "<!-- gentle-ai:codegraph-guidance -->"
+	codeGraphGuidanceClose = "<!-- /gentle-ai:codegraph-guidance -->"
+)
+
+var codeGraphGuidanceBlock = regexp.MustCompile(`(?ms)^` + codeGraphGuidanceOpen + `\r?\n.*^` + codeGraphGuidanceClose + `\r?$`)
+
+// removeCodeGraphGuidance removes the block only when its markers appear once,
+// on their own lines. Users also quote markers in their own text, and removing
+// from a quoted one would take the text up to the real block.
+func removeCodeGraphGuidance(path string) operation {
+	ambiguous := false
+	op := rewriteMarkdownFile(path, func(content string) (string, bool) {
+		opens, closes := strings.Count(content, codeGraphGuidanceOpen), strings.Count(content, codeGraphGuidanceClose)
+		if opens == 1 && closes == 1 && codeGraphGuidanceBlock.MatchString(content) {
+			return removeMarkdownSections(content, "codegraph-guidance")
+		}
+		ambiguous = opens+closes > 0
+		return content, false
+	})
+	op.notes = func() []string {
+		if !ambiguous {
+			return nil
+		}
+		return []string{fmt.Sprintf("Kept the CodeGraph guidance in %s: its markers do not delimit a single block, so your own text could be removed with it. Delete it by hand if you no longer want it.", path)}
+	}
+	return op
 }
 
 func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
