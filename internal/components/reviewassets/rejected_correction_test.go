@@ -13,10 +13,10 @@ import (
 // a fresh review with fresh consent; bench journey j123 drives the native route.
 func TestReviewContractContinuesAfterARejectedCorrection(t *testing.T) {
 	for agent, freshStart := range map[model.AgentID]string{
-		model.AgentClaudeCode: "run selectorless STATUS and take its fresh START",
-		model.AgentCodex:      "run selectorless STATUS and take its fresh START",
-		model.AgentOpenCode:   "run selectorless STATUS and take its fresh START",
-		model.AgentPi:         "call facade `inspect` without the old `lineageId` and take its fresh START",
+		model.AgentClaudeCode: "run STATUS with the same target selectors and no `--lineage`, and take its fresh START",
+		model.AgentCodex:      "run STATUS with the same target selectors and no `--lineage`, and take its fresh START",
+		model.AgentOpenCode:   "run STATUS with the same target selectors and no `--lineage`, and take its fresh START",
+		model.AgentPi:         "call facade `inspect` with the same target selectors and without the old `lineageId`, and take its fresh START",
 	} {
 		contract, err := reviewassets.ReviewExecutionContractFor(agent)
 		if err != nil {
