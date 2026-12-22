@@ -221,6 +221,9 @@ func openCodeNativeOverlay(raw []byte) ([]byte, bool, error) {
 	if !opencode.NativeConfig(root) {
 		return nil, false, nil
 	}
+	if err := filemerge.RejectDuplicateJSONKeys(raw); err != nil {
+		return nil, false, err
+	}
 	legacy, err := filemerge.UnmarshalJSONObject(openCodeOverlayJSON)
 	if err != nil {
 		return nil, false, err

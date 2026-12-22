@@ -18,6 +18,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagentfiles"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/permissions"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/telemetryruntime"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
@@ -2106,6 +2107,37 @@ func TestInstallPrepareValidationScopesRefusalsToSelectedWriters(t *testing.T) {
 	}
 }
 
+// Native OpenCode documents write ordered rules under "permissions"; legacy
+// documents still use "permission". Both keys must be guarded by preflight.
+func TestOpenCodeSettingsWriterKeysCoverNativeAndLegacyPermissionKeys(t *testing.T) {
+	keys := openCodeSettingsWriterKeys([]model.ComponentID{model.ComponentPermission}, false, false)
+	for _, key := range []string{"permission", "permissions"} {
+		if !containsString(keys, key) {
+			t.Fatalf("openCodeSettingsWriterKeys(permission) = %v, missing %q", keys, key)
+		}
+	}
+
+	home := t.TempDir()
+	setOpenCodeTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("OPENCODE_CONFIG_DIR", "")
+	settingsPath := filepath.Join(home, "xdg", "opencode", "opencode.jsonc")
+	content := `{"\u0070ermissions": []}`
+	mustWriteFile(t, settingsPath, []byte(content))
+
+	selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}, Components: []model.ComponentID{model.ComponentPermission}}
+	gate := newTestInstallRuntime(t, home, selection).stagePlan().Prepare[0]
+	if gate.ID() != "prepare:opencode-settings-validation" {
+		t.Fatalf("first prepare step = %q, want the settings validation", gate.ID())
+	}
+	if err := gate.Run(); err == nil {
+		t.Fatal("escaped native permissions key accepted by settings validation")
+	}
+	if got := readTextFile(t, settingsPath); got != content {
+		t.Fatal("validation mutated the settings document")
+	}
+}
+
 // backupTargets is the monolithic install snapshot plan these tests assert:
 // installBackupTargets without the Claude module opt-in.
 func backupTargets(homeDir, workspaceDir string, scope InstallScope, selection model.Selection, resolved planner.ResolvedPlan) ([]string, error) {
@@ -2137,6 +2169,62 @@ func TestInstallBackupTargetsIncludeOpenCodeManagedAgentFiles(t *testing.T) {
 		if !containsPath(targets, path) {
 			t.Fatalf("install backup targets missing OpenCode agent path %s: %v", path, targets)
 		}
+	}
+}
+
+// Workspace installs still write wholesale-managed OpenCode agent files under
+// homeDir, so the workspace backup contract must cover those exact files.
+func TestInstallBackupTargetsWorkspaceIncludeOpenCodeManagedAgentFiles(t *testing.T) {
+	home, workspace := t.TempDir(), t.TempDir()
+	setOpenCodeTestHome(t, home)
+	selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}}
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	targets, err := backupTargets(home, workspace, ScopeWorkspace, selection, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := opencodeagent.NewAdapter().SubAgentsDir(home)
+	want := []string{filepath.Join(dir, opencodeagentfiles.OwnershipLedgerFilename)}
+	for _, name := range opencodeagentfiles.Manifest {
+		want = append(want, filepath.Join(dir, name+".md"))
+	}
+	for _, path := range want {
+		if !containsPath(targets, path) {
+			t.Fatalf("workspace install backup targets missing OpenCode agent path %s: %v", path, targets)
+		}
+	}
+}
+
+// Native permission injection records the triples it added in a sidecar next
+// to the settings document. Both install and sync snapshots must cover it so a
+// rollback cannot leave the sidecar orphaned.
+func TestBackupTargetsIncludeOpenCodeNativeRulesSidecar(t *testing.T) {
+	home, workspace := t.TempDir(), t.TempDir()
+	setOpenCodeTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("OPENCODE_CONFIG_DIR", "")
+	adapter := opencodeagent.NewAdapter()
+	projectSettings := filepath.Join(workspace, "opencode.jsonc")
+	mustWriteFile(t, projectSettings, []byte(`{"permissions": []}`))
+
+	selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}, Components: []model.ComponentID{model.ComponentPermission}}
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	installTargets, err := backupTargets(home, workspace, ScopeGlobal, selection, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installSidecar := permissions.NativeRulesLedgerPath(openCodeLoadedSettingsPath(home, workspace, adapter))
+	if !containsPath(installTargets, installSidecar) {
+		t.Fatalf("install backup targets missing native rules sidecar %s: %v", installSidecar, installTargets)
+	}
+
+	syncTargets, err := syncBackupTargetsScoped(home, "", ScopeGlobal, selection, resolveAdapters(selection.Agents))
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncSidecar := permissions.NativeRulesLedgerPath(syncOpenCodeSettingsPath(home, "", ScopeGlobal, adapter))
+	if !containsPath(syncTargets, syncSidecar) {
+		t.Fatalf("sync backup targets missing native rules sidecar %s: %v", syncSidecar, syncTargets)
 	}
 }
 

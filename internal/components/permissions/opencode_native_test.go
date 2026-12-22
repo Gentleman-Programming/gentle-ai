@@ -299,6 +299,32 @@ func TestOpenCodeNativeWriterPreservesSequenceAndIsIdempotent(t *testing.T) {
 	}
 }
 
+// Native OpenCode documents must refuse duplicate JSON keys before the ordered
+// permissions merge collapses them.
+func TestOpenCodeNativeOverlayRefusesDuplicateJSONKeys(t *testing.T) {
+	for _, tc := range []struct{ name, content string }{
+		{"duplicate top-level key", `{"permissions":[],"permissions":[{"action":"shell","resource":"*","effect":"deny"}]}`},
+		{"duplicate nested rule key", `{"permissions":[{"action":"shell","action":"read","resource":"*","effect":"deny"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "opencode.json")
+			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := InjectAtPath(path, opencodeadapter.NewAdapter()); err == nil {
+				t.Fatal("native document with duplicate JSON keys was accepted")
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.content {
+				t.Fatalf("refused native document was rewritten:\n got: %s\nwant: %s", got, tc.content)
+			}
+		})
+	}
+}
+
 // TestOpenCodeNativeOverlayKeepsBroadUserDenyAgainstManagedAsk pins P1 with the
 // real managed defaults: a broader user deny must win over a narrower managed
 // ask, while unrelated managed rules keep their own decisions.

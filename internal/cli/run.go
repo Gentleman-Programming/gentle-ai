@@ -3180,7 +3180,7 @@ func openCodeSettingsWriterKeys(components []model.ComponentID, routing, modelAs
 		keys = append(keys, "mcp")
 	}
 	if slices.Contains(components, model.ComponentPermission) {
-		keys = append(keys, "permission")
+		keys = append(keys, "permission", "permissions")
 	}
 	if slices.Contains(components, model.ComponentTheme) {
 		keys = append(keys, "theme")
@@ -4162,17 +4162,28 @@ func selectedSkillIDs(selection model.Selection) []model.SkillID {
 	return skills.SkillsForPreset(selection.Preset)
 }
 
-// openCodeManagedAgentBackupPaths lists the agent files and ownership ledger
-// written by opencodeagentfiles.Install. The reviewassets native-agent manifest
-// has no OpenCode entry, so callers must add these paths explicitly whenever
-// the OpenCode routing step can recreate managed agent files.
-func openCodeManagedAgentBackupPaths(dir string, agent model.AgentID) []string {
+// openCodeManagedAgentBackupPaths lists the agent files, ownership ledger, and
+// native permission-rule sidecar written for OpenCode. dir is the subagents
+// directory Install writes to (always homeDir-based for OpenCode); callers may
+// pass the effective settingsPath so its sidecar is covered even when settings
+// live in the workspace.
+func openCodeManagedAgentBackupPaths(dir string, agent model.AgentID, settingsPath ...string) []string {
 	if agent != model.AgentOpenCode || dir == "" {
 		return nil
 	}
 	paths := []string{filepath.Join(dir, opencodeagentfiles.OwnershipLedgerFilename)}
 	for _, name := range opencodeagentfiles.Manifest {
 		paths = append(paths, filepath.Join(dir, name+".md"))
+	}
+	candidates := settingsPath
+	if len(candidates) == 0 {
+		configDir := filepath.Dir(dir)
+		candidates = []string{filepath.Join(configDir, "opencode.jsonc"), filepath.Join(configDir, "opencode.json")}
+	}
+	for _, path := range candidates {
+		if path != "" {
+			paths = append(paths, permissions.NativeRulesLedgerPath(path))
+		}
 	}
 	return paths
 }
@@ -4293,9 +4304,14 @@ func installBackupTargets(homeDir, workspaceDir string, scope InstallScope, sele
 				paths[filepath.Join(dir, name)] = struct{}{}
 			}
 		}
-		// OpenCode's wholesale-managed agent files and ledger are written by
-		// the routing step, outside the reviewassets native-agent manifest.
-		for _, path := range openCodeManagedAgentBackupPaths(dir, adapter.Agent()) {
+		// opencodeagentfiles.Install always writes wholesale-managed agent
+		// files under homeDir, even for a workspace-scoped install.
+		if adapter.Agent() == model.AgentOpenCode {
+			dir = adapter.SubAgentsDir(homeDir)
+		}
+		// OpenCode's wholesale-managed agent files, ledger and native-rules
+		// sidecar are written outside the reviewassets native-agent manifest.
+		for _, path := range openCodeManagedAgentBackupPaths(dir, adapter.Agent(), openCodeLoadedSettingsPath(homeDir, workspaceDir, adapter)) {
 			paths[path] = struct{}{}
 		}
 		// The managed plugin step writes and retires plugins in the global
