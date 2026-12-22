@@ -34,6 +34,8 @@ type ShellInstallPresentation struct {
 	Review  bool
 	Preview string
 	Error   error
+	// Telemetry is the rendered choice of the review; empty before it.
+	Telemetry []string
 }
 
 func ShellInstallPresentationOf(model tea.Model) (ShellInstallPresentation, bool) {
@@ -41,7 +43,7 @@ func ShellInstallPresentationOf(model tea.Model) (ShellInstallPresentation, bool
 	if !ok {
 		return ShellInstallPresentation{}, false
 	}
-	return ShellInstallPresentation{Request: shellInstallRequestSnapshot(selection.req), Field: selection.field, Review: selection.review, Preview: selection.preview, Error: selection.err}, true
+	return ShellInstallPresentation{Request: shellInstallRequestSnapshot(selection.req), Field: selection.field, Review: selection.review, Preview: selection.preview, Error: selection.err, Telemetry: selection.telemetry.Lines()}, true
 }
 
 func shellInstallRequestSnapshot(req shellinstaller.UserInstallRequest) shellinstaller.UserInstallRequest {

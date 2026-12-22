@@ -54,6 +54,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/planner"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/verify"
 )
 
@@ -265,6 +266,11 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 
 	if input.DryRun {
 		return result, nil
+	}
+	if flags.NoTelemetry {
+		if err := telemetry.SetEnabled(homeDir, false); err != nil {
+			return result, fmt.Errorf("save telemetry opt-out: %w", err)
+		}
 	}
 	if err := validateCallerEngramRuns(resolved.OrderedComponents); err != nil {
 		return result, err

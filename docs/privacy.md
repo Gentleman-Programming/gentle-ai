@@ -14,9 +14,10 @@ gentle-ai telemetry disable
 | Runtime usage from Pi, OpenCode, Claude Code, and Codex | Model, effort, agent class, token counts, timing, and error category. No install ID |
 
 - **Before anything is sent:** the first `install`, `update`, or `sync` that completes, or an explicit `gentle-ai telemetry trigger`, prints a notice and sends no install or heartbeat event. Those can be sent from the next run on, and runtime usage from your next agent activity, unless you opt out first.
+- **During installation:** run `gentle-ai install --no-telemetry` to turn telemetry off before anything is installed.
 - **Other ways to opt out:** set `DO_NOT_TRACK=1` or `GENTLE_AI_TELEMETRY=0`. Telemetry is also off when `CI` or `GITHUB_ACTIONS` is set to anything other than empty, `0`, or `false`.
 - **See it first:** `gentle-ai telemetry preview` prints the next install or heartbeat event without sending it.
-- **Where it goes:** `telemetry.gentlemanprogramming.com`, a collector run by the project. It does not store IP addresses.
+- **Where it goes:** `telemetry.gentlemanprogramming.com`, a collector run by the project. It never writes your IP address to its database or logs; it only holds it in memory for a short time to limit abuse.
 - **How long it is kept:** raw events are kept for 90 days, then deleted or aggregated.
 
 [Telemetry](telemetry.md) documents every field and rule.

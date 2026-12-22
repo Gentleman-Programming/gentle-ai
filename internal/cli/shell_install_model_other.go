@@ -34,6 +34,7 @@ type shellInstallModel struct {
 	err           error
 	rootRisk      bool
 	rootRiskInput string
+	telemetry     *InstallTelemetry
 }
 
 func newShellInstallSelectionModel(cancel context.CancelFunc) shellInstallModel {
@@ -74,8 +75,7 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.err = nil
-			m.confirmed = true
-			return m, tea.Quit
+			return m.confirm()
 		case "backspace":
 			if input := []rune(m.rootRiskInput); len(input) > 0 {
 				m.rootRiskInput = string(input[:len(input)-1])
@@ -91,6 +91,10 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.scrollReview(key.String()) {
 			return m, nil
 		}
+		if key.String() == "t" {
+			m.telemetry = m.telemetry.Toggle()
+			return m, nil
+		}
 		if key.String() != "y" {
 			m.review, m.scroll = false, 0
 			return m, nil
@@ -101,8 +105,7 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rootRisk, m.rootRiskInput, m.err = true, "", nil
 			return m, nil
 		}
-		m.confirmed = true
-		return m, tea.Quit
+		return m.confirm()
 	}
 	switch key.String() {
 	case "tab":
@@ -120,6 +123,7 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = err
 		if err == nil {
 			m.req.Confirmation, m.review, m.scroll = token, true, 0
+			m.telemetry = LoadInstallTelemetry()
 		}
 	case "left", "right":
 		if m.field == 1 {
@@ -143,6 +147,18 @@ func (m shellInstallModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// confirm releases the terminal to the installer once the telemetry choice is
+// saved; an unsaved choice returns to the review.
+func (m shellInstallModel) confirm() (tea.Model, tea.Cmd) {
+	saved, ok := m.telemetry.Save()
+	m.telemetry, m.confirmed = saved, ok
+	if !ok {
+		m.rootRisk = false
+		return m, nil
+	}
+	return m, tea.Quit
+}
+
 func (m shellInstallModel) content() string {
 	rows := []string{shellInstallTitle, "Target: " + m.req.Destination, "Mode: " + m.req.Mode, "Shared prefix: " + m.req.SharedPrefix, "Shared agent: " + m.req.SharedAgent,
 		"Commands: " + m.req.Destination + "/bin/gentle-shell and " + m.req.Destination + "/bin/pi", "Tab selects field; arrows change mode; Enter reviews; Escape cancels."}
@@ -160,6 +176,7 @@ func (m shellInstallModel) content() string {
 		if m.preview != "" {
 			rows = append(rows, m.preview)
 		}
+		rows = append(rows, m.telemetry.Lines()...)
 		prompt := "Confirm this physical selection and both command bindings? y installs; non-scroll keys edit."
 		if os.Getuid() == 0 {
 			prompt = "Root detected: confirming asks for the typed risk acceptance. y continues; non-scroll keys edit."
