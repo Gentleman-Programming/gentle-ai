@@ -84,14 +84,13 @@ func TestUninstallChangesOnlyManagedPromptBytes(t *testing.T) {
 			if got != content {
 				t.Fatalf("prompt after uninstall = %q, want it unchanged", got)
 			}
-			if !strings.Contains(notes, "CodeGraph guidance in ") {
+			if !strings.Contains(notes, "CodeGraph guidance in <prompt>:") {
 				t.Fatalf("manual actions do not name the kept guidance:\n%s", notes)
 			}
 		})
 	}
 
 	personaOnly := []model.ComponentID{model.ComponentPersona}
-	// An empty want means the prompt file is deleted.
 	for name, tt := range map[string]struct {
 		prompt, want string
 		components   []model.ComponentID
@@ -112,7 +111,7 @@ func TestUninstallChangesOnlyManagedPromptBytes(t *testing.T) {
 		},
 		// Each section leaves its separating blank line behind, so a prompt
 		// Gentle AI wrote alone must not survive as a file of blank lines.
-		"only managed sections": {prompt: persona + "\n" + block},
+		"only managed sections": {prompt: persona + "\n" + block, want: "<deleted>"},
 	} {
 		t.Run("removes/"+name, func(t *testing.T) {
 			if got, _ := uninstallClaudePrompt(t, tt.prompt, tt.components); got != tt.want {
@@ -122,8 +121,8 @@ func TestUninstallChangesOnlyManagedPromptBytes(t *testing.T) {
 	}
 }
 
-// uninstallClaudePrompt returns the prompt an uninstall leaves, empty when it
-// deleted the file, and its manual actions.
+// uninstallClaudePrompt returns the prompt an uninstall leaves, "<deleted>" when
+// the file is gone, and its manual actions with the prompt path as "<prompt>".
 func uninstallClaudePrompt(t *testing.T, content string, components []model.ComponentID) (string, string) {
 	t.Helper()
 	home := t.TempDir()
@@ -132,10 +131,12 @@ func uninstallClaudePrompt(t *testing.T, content string, components []model.Comp
 	writePromptAndState(t, home, prompt, content, model.AgentClaudeCode)
 	result, _ := uninstallAgent(t, home, model.AgentClaudeCode, components)
 	got, err := os.ReadFile(prompt)
-	if err != nil && !os.IsNotExist(err) {
+	if os.IsNotExist(err) {
+		got = []byte("<deleted>")
+	} else if err != nil {
 		t.Fatal(err)
 	}
-	return string(got), strings.Join(result.ManualActions, "\n")
+	return string(got), strings.ReplaceAll(strings.Join(result.ManualActions, "\n"), prompt, "<prompt>")
 }
 
 // CODEX_HOME can point Codex at the directory of another agent, directly or
@@ -220,9 +221,10 @@ func uninstallAgent(t *testing.T, home string, agent model.AgentID, components [
 	}
 	snapshots := &recordingSnapshotter{}
 	svc.snapshotter = snapshots
+	_, stateErr := state.Read(home)
 	result, err := svc.PartialUninstall([]model.AgentID{agent}, components)
-	// A run may report the install state a test made unreadable.
-	if _, stateErr := state.Read(home); err != nil && stateErr == nil {
+	// The run may report an install state the test made unreadable.
+	if err != nil && stateErr == nil {
 		t.Fatal(err)
 	}
 	return result, snapshots
