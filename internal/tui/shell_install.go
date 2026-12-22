@@ -146,6 +146,10 @@ func (m Model) updateShellRootRisk(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) launchShellInstall(request shellinstaller.UserInstallRequest, fallback bool) (tea.Model, tea.Cmd) {
+	saved, ok := m.installTelemetry.Save()
+	if m.installTelemetry = saved; !ok {
+		return m, nil // The plan stays open and shows why.
+	}
 	if fallback {
 		_ = os.Setenv("GENTLE_AI_MAIN_FALLBACK", "1")
 	} else {
@@ -371,6 +375,7 @@ func (m Model) beginShellUpdateInstall(install shellinstaller.UserShellInstall, 
 	m.shellPlanRequest = request
 	m.shellPlanConfig = nil
 	m.shellPlan = shellUpdatePlanSteps(scope)
+	m.installTelemetry = nil // An update offers no telemetry choice.
 	m.shellInstallModel = cli.NewShellInstallModelWithExperience(nil, profile)
 	m.shellUpdate = nil
 	return m, nil
@@ -1176,6 +1181,10 @@ func (m Model) updateShellInstall(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.shellPlan != nil {
 		key, ok := msg.(tea.KeyMsg)
 		if !ok {
+			return m, nil
+		}
+		if key.String() == "t" {
+			m.installTelemetry = m.installTelemetry.Toggle()
 			return m, nil
 		}
 		switch key.Type {
