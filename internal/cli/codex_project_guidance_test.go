@@ -137,18 +137,38 @@ func TestPublishCodexProjectGuidanceEdges(t *testing.T) {
 	staged := filepath.Join(workspace, ".codex", "AGENTS.md")
 	config := filepath.Join(workspace, ".codex", "config.toml")
 
-	mustWriteFile(t, staged, []byte("# Written by the user\n"))
-	if files, err := publishCodexProjectGuidance(workspace); err != nil || files != nil {
-		t.Fatalf("unmanaged file published: %v, %v", files, err)
+	// Marker lines inside the user's own string are not the managed block.
+	const mine = "notes = '''\n" + codexGuidanceBegin + "\nkeep\n" + codexGuidanceEnd + "\n'''\n"
+	mustWriteFile(t, config, []byte(mine))
+	for _, body := range []string{"x = '''y''' \\ \"z\"", "\x1b[31mred\x1b[0m", codexGuidanceEnd} {
+		text := "<!-- gentle-ai:persona -->\n" + body + "\n<!-- /gentle-ai:persona -->\n"
+		mustWriteFile(t, staged, []byte(text))
+		if _, err := publishCodexProjectGuidance(workspace); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := developerInstructions(t, config); got != text {
+			t.Fatalf("developer_instructions = %q, want %q", got, text)
+		}
 	}
 
-	const text = "<!-- gentle-ai:persona -->\nx = '''y''' \\ \"z\"\n<!-- /gentle-ai:persona -->\n"
-	mustWriteFile(t, staged, []byte(text))
+	// Without managed guidance the block is retired and the user's bytes stay.
+	mustWriteFile(t, staged, []byte("# Written by the user\n"))
 	if _, err := publishCodexProjectGuidance(workspace); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := developerInstructions(t, config); got != text {
-		t.Fatalf("developer_instructions = %q, want %q", got, text)
+	if got := readTextFile(t, config); got != mine {
+		t.Fatalf("config.toml = %q, want %q", got, mine)
+	}
+}
+
+func TestPublishCodexProjectGuidanceRefusesLinkedDirectory(t *testing.T) {
+	workspace, outside := t.TempDir(), t.TempDir()
+	mustWriteFile(t, filepath.Join(outside, "AGENTS.md"), []byte("<!-- gentle-ai:persona -->\n"))
+	if err := os.Symlink(outside, filepath.Join(workspace, ".codex")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := publishCodexProjectGuidance(workspace); err == nil {
+		t.Fatal("published through a linked .codex")
 	}
 }
 

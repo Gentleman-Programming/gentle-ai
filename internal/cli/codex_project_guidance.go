@@ -47,28 +47,31 @@ func codexProjectGuidancePaths(workspaceDir string, scope InstallScope, agentIDs
 	return []string{filepath.Join(workspaceDir, ".codex", "config.toml")}
 }
 
+// publishCodexProjectGuidance writes the staged guidance as the managed block,
+// or retires that block when nothing managed is staged any more.
 func publishCodexProjectGuidance(workspaceDir string) ([]string, error) {
-	staged, err := os.ReadFile(filepath.Join(workspaceDir, ".codex", "AGENTS.md"))
+	dir := filepath.Join(workspaceDir, ".codex")
+	path := filepath.Join(dir, "config.toml")
+	staged, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read staged Codex guidance: %w", err)
 	}
-	if !bytes.Contains(staged, []byte("<!-- gentle-ai:")) {
-		return nil, nil
-	}
-
-	path := filepath.Join(workspaceDir, ".codex", "config.toml")
 	current, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read Codex project config: %w", err)
 	}
-	rest := string(current)
-	if begin := strings.Index(rest, codexGuidanceBegin); begin >= 0 {
-		length := strings.Index(rest[begin:], codexGuidanceEnd)
-		if length < 0 {
-			// refusal:by-design world-action: the user cut the managed block by hand; guessing where it ends could drop their settings
-			return nil, fmt.Errorf("%q has %q without its end marker; remove the partial block, then retry", path, codexGuidanceBegin)
-		}
-		rest = rest[:begin] + strings.TrimPrefix(rest[begin+length+len(codexGuidanceEnd):], "\n")
+	rest, managed, err := cutCodexGuidance(path, string(current))
+	if err != nil {
+		return nil, err
+	}
+	publish := bytes.Contains(staged, []byte("<!-- gentle-ai:"))
+	if !publish && !managed {
+		return nil, nil
+	}
+	// A linked .codex can lead out of the repository, even to the global config.
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		// refusal:by-design world-action: a workspace run must not write outside the workspace; only the user can replace the link
+		return nil, fmt.Errorf("%q is a symbolic link, so %q may be outside the workspace; replace it with a directory, then retry", dir, path)
 	}
 
 	// The user's own configuration must parse and must not set the key already:
@@ -77,18 +80,20 @@ func publishCodexProjectGuidance(workspaceDir string) ([]string, error) {
 	if _, err := toml.Decode(rest, &user); err != nil {
 		return nil, fmt.Errorf("parse %q: %w; fix the TOML, then retry", path, err)
 	}
-	if _, set := user["developer_instructions"]; set {
-		// refusal:by-design world-action: the key holds one text and the user owns the current one; only an edit can move it
-		return nil, fmt.Errorf("%q already sets developer_instructions; move that text to the repository's AGENTS.md, then retry", path)
+	next := rest
+	if publish {
+		if _, set := user["developer_instructions"]; set {
+			// refusal:by-design world-action: the key holds one text and the user owns the current one; only an edit can move it
+			return nil, fmt.Errorf("%q already sets developer_instructions; move that text to the repository's AGENTS.md, then retry", path)
+		}
+		value, err := tomlGuidanceString(strings.ToValidUTF8(string(staged), "\uFFFD"))
+		if err != nil {
+			return nil, err
+		}
+		// Top-level keys must precede every table, so the managed block goes first.
+		next = codexGuidanceBegin + "\ndeveloper_instructions = " + value + "\n" + codexGuidanceEnd + "\n" + rest
 	}
-
-	value, err := tomlGuidanceString(string(staged))
-	if err != nil {
-		return nil, err
-	}
-	// Top-level keys must precede every table, so the managed block goes first.
-	block := codexGuidanceBegin + "\ndeveloper_instructions = " + value + "\n" + codexGuidanceEnd + "\n"
-	result, err := filemerge.WriteFileAtomic(path, []byte(block+rest), 0o644)
+	result, err := filemerge.WriteFileAtomic(path, []byte(next), 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("write Codex project config: %w", err)
 	}
@@ -98,11 +103,34 @@ func publishCodexProjectGuidance(workspaceDir string) ([]string, error) {
 	return []string{path}, nil
 }
 
-// tomlGuidanceString keeps the guidance readable as a multiline literal, which
-// cannot hold three single quotes; that rare text falls back to an escaped string.
+// cutCodexGuidance returns config without the managed block. A marker counts
+// only where the TOML before it parses: inside a user's string it does not.
+func cutCodexGuidance(path, config string) (rest string, found bool, err error) {
+	for from := 0; ; {
+		at := strings.Index(config[from:], codexGuidanceBegin)
+		if at < 0 {
+			return config, false, nil
+		}
+		begin := from + at
+		from = begin + len(codexGuidanceBegin)
+		if _, err := toml.Decode(config[:begin], &map[string]any{}); err != nil {
+			continue
+		}
+		_, after, closed := strings.Cut(config[from:], "\n"+codexGuidanceEnd)
+		if !closed {
+			// refusal:by-design world-action: the user cut the managed block by hand; guessing where it ends could drop their settings
+			return "", false, fmt.Errorf("%q has %q without its end marker; remove the partial block, then retry", path, codexGuidanceBegin)
+		}
+		return config[:begin] + strings.TrimPrefix(after, "\n"), true, nil
+	}
+}
+
+// tomlGuidanceString prefers a readable multiline literal and escapes the text
+// when a literal cannot hold it or it contains the end marker.
 func tomlGuidanceString(text string) (string, error) {
-	if !strings.Contains(text, "'''") {
-		return "'''\n" + text + "'''", nil
+	literal := "'''\n" + text + "'''"
+	if _, err := toml.Decode("v = "+literal, &map[string]any{}); err == nil && !strings.Contains(text, codexGuidanceEnd) {
+		return literal, nil
 	}
 	encoded, err := toml.Marshal(map[string]string{"v": text})
 	if err != nil {
