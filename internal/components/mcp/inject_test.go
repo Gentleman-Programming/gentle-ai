@@ -492,7 +492,7 @@ func TestInjectRefusesUnparsableUserFile(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.existing), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Inject(home, home, tt.adapter); err == nil || !strings.Contains(err.Error(), path) {
+			if _, err := Inject(home, home, tt.adapter); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", path)) {
 				t.Fatalf("Inject() error = %v, want a refusal naming %q", err, path)
 			}
 			assertContext7FileUnchanged(t, path, tt.existing)

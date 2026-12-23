@@ -2365,7 +2365,7 @@ func TestInjectRefusesMalformedSettings(t *testing.T) {
 			if err := os.WriteFile(settingsPath, []byte(malformed), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Inject(home, tc.adapter, tc.persona); err == nil || !strings.Contains(err.Error(), settingsPath) {
+			if _, err := Inject(home, tc.adapter, tc.persona); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", settingsPath)) {
 				t.Fatalf("Inject() error = %v, want a refusal naming %q", err, settingsPath)
 			}
 			if content, err := os.ReadFile(settingsPath); err != nil || string(content) != malformed {

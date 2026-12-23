@@ -1686,7 +1686,7 @@ func TestInjectRefusesMalformedUserFile(t *testing.T) {
 				t.Fatalf("WriteFile(malformed file) error = %v", err)
 			}
 
-			if _, err := Inject(home, tc.adapter); err == nil || !strings.Contains(err.Error(), tc.path) {
+			if _, err := Inject(home, tc.adapter); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", tc.path)) {
 				t.Fatalf("Inject() error = %v, want a refusal naming %q", err, tc.path)
 			}
 			if content, err := os.ReadFile(tc.path); err != nil || string(content) != "allow: all" {
