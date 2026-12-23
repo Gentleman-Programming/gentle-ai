@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -949,7 +949,7 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 		CodexModelAssignments:       installStateCodexEfforts(s.CodexModelAssignments),
 		CodexOrchestratorAssignment: installStateCodexOrchestrator(s.CodexOrchestratorAssignment),
 		CodexCarrilModelAssignments: installStateCodexCarrils(s.CodexCarrilModelAssignments),
-		CodexPhaseModelAssignments:  maps.Clone(s.CodexPhaseModelAssignments),
+		CodexPhaseModelAssignments:  installStateCodexModels(s.CodexPhaseModelAssignments),
 		// The persisted tier is both the pre-selection and what Gentle manages.
 		CodexServiceTier:        validCodexServiceTier(s.CodexServiceTier),
 		CodexManagedServiceTier: validCodexServiceTier(s.CodexServiceTier),
@@ -1004,11 +1004,29 @@ func installStateCodexEfforts(assignments map[string]string) map[string]model.Co
 	return out
 }
 
-func installStateCodexCarrils(assignments map[string]string) map[string]string {
+// installStateCodexModels drops saved model ids that are empty or would break
+// the table of the Codex instructions they are rendered into.
+func installStateCodexModels(assignments map[string]string) map[string]string {
 	if len(assignments) == 0 {
 		return nil
 	}
-	return model.MigrateLegacyCodexCarrilDefaults(assignments)
+	out := make(map[string]string, len(assignments))
+	for role, id := range assignments {
+		if id != "" && !strings.ContainsFunc(id, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || r == '`' || r == '|'
+		}) {
+			out[role] = id
+		}
+	}
+	return out
+}
+
+func installStateCodexCarrils(assignments map[string]string) map[string]string {
+	models := installStateCodexModels(assignments)
+	if len(models) == 0 {
+		return nil
+	}
+	return model.MigrateLegacyCodexCarrilDefaults(models)
 }
 
 // installStateCodexOrchestrator drops an assignment that is not a usable model
