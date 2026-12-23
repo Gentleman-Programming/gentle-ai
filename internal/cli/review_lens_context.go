@@ -458,9 +458,9 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 	if outcome != reviewLensContextOverBudget {
 		return nil
 	}
-	action := reviewLensContextStartBudgetAction
+	reason, action := reviewLensContextStartBudgetReason, reviewLensContextStartBudgetAction
 	if errors.Is(cause, errReviewLensContextRenamesUnpaired) {
-		action = reviewLensContextStartUnpairedAction
+		reason, action = reviewLensContextStartUnpairedReason, reviewLensContextStartUnpairedAction
 	}
 	// A frozen request is charged against the same budget, so the remedy
 	// depends on whether the candidate alone fits: probing it without the
@@ -469,11 +469,12 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 		alone := state
 		alone.FrozenRequestContext = nil
 		if aloneOutcome, _ := reviewLensContextBudgetProbe(ctx, reviewLensContextDependencies(), repo, alone, revision, model.AgentID(state.RuntimeAgent)); aloneOutcome == reviewLensContextRepresentable {
-			return reviewPreflightRefusal(reviewLensContextStartRequestBudgetReason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: reviewLensContextStartRequestBudgetAction})
+			reason, action = reviewLensContextStartRequestBudgetReason, reviewLensContextStartRequestBudgetAction
+		} else {
+			action += reviewLensContextStartRequestShareAction
 		}
-		action += reviewLensContextStartRequestShareAction
 	}
-	return reviewPreflightRefusal(reviewLensContextStartBudgetReason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: action})
+	return reviewPreflightRefusal(reason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: action})
 }
 
 // reviewLensContextStartBudgetReason classifies START's budget refusal. The
@@ -490,6 +491,14 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 var reviewLensContextStartBudgetReason = reviewPreflightReason{
 	Code:       "lens_context_budget_exceeded",
 	Message:    "The candidate's complete reviewer evidence exceeds the native context budget, so no review authority was created; review this change as smaller candidates that each fit under it.",
+	NextAction: "stop",
+}
+
+// reviewLensContextStartUnpairedReason is START's budget refusal when Git
+// failed to pair renames: one retry comes before the split.
+var reviewLensContextStartUnpairedReason = reviewPreflightReason{
+	Code:       "lens_context_budget_exceeded",
+	Message:    "The reviewer evidence exceeds the native context budget, but Git could not pair renamed files, so moved files may count twice. No review authority was created; run the same gentle-ai review start once more before splitting this change.",
 	NextAction: "stop",
 }
 

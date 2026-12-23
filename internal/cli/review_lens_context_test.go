@@ -373,9 +373,9 @@ func TestMovedPathKeepsItsPatchWhenTheNewPathOmitsContent(t *testing.T) {
 }
 
 // TestNegotiatedStartNamesAFailedRenamePairing: when Git cannot pair renames, a
-// candidate over the budget keeps the split remedy and adds that failure with
-// one bounded retry, because pairing may keep failing or explain nothing. A
-// candidate that fits alone keeps the request remedy untouched.
+// candidate over the budget is told so and asked for one retry before the
+// split, because pairing may keep failing or explain nothing. A candidate that
+// fits alone keeps the request remedy untouched.
 func TestNegotiatedStartNamesAFailedRenamePairing(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("PATH shim requires a POSIX shell")
@@ -389,11 +389,11 @@ func TestNegotiatedStartNamesAFailedRenamePairing(t *testing.T) {
 	}{
 		{"moved files", func(t *testing.T, repo string) []string {
 			return []string{"--base-ref", commitMoveDominatedCandidate(t, repo)}
-		}, reviewLensContextStartBudgetReason, "split it into a chained sequence", true},
+		}, reviewLensContextStartUnpairedReason, "split it into a chained sequence", true},
 		{"no renames", func(t *testing.T, repo string) []string {
 			writeReviewStartCandidate(t, repo, "tracked.txt", strings.Repeat("authored line\n", reviewLensContextByteBudget/14+1), 0o644)
 			return nil
-		}, reviewLensContextStartBudgetReason, "split it into a chained sequence", true},
+		}, reviewLensContextStartUnpairedReason, "split it into a chained sequence", true},
 		{"oversized request", func(t *testing.T, repo string) []string {
 			writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
 			return []string{"--request-context", writeRequestContextFile(t, strings.Repeat("S1 requirement line\n", reviewLensContextByteBudget/20+1))}
