@@ -69,10 +69,11 @@ func mergeJSONObjects(baseJSON []byte, overlayJSON []byte) ([]byte, error) {
 // is the OpenCode merge (see MergeOpenCodeJSONCObjects); every .json path keeps
 // the shared merge behavior for all agents.
 func MergeJSONObjectsForPath(path string, baseJSON []byte, overlayJSON []byte) ([]byte, error) {
+	merge := MergeJSONObjects
 	if strings.HasSuffix(path, ".jsonc") {
-		return MergeOpenCodeJSONCObjects(baseJSON, overlayJSON)
+		merge = MergeOpenCodeJSONCObjects
 	}
-	merged, err := MergeJSONObjects(baseJSON, overlayJSON)
+	merged, err := merge(baseJSON, overlayJSON)
 	if err != nil {
 		return nil, fmt.Errorf("merge %q: %w", path, err)
 	}

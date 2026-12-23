@@ -71,6 +71,7 @@ func TestRunSyncRefusesUnparsableSettings(t *testing.T) {
 			}
 			before := userFiles(t, home)
 
+			t.Setenv(scopeEnvVar, "")
 			_, err := RunSync([]string{"--agents", tc.agents})
 			if err == nil || !strings.Contains(err.Error(), strconv.Quote(settingsPath)) {
 				t.Errorf("RunSync() error = %v, want a refusal naming %q", err, settingsPath)

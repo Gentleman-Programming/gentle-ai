@@ -465,8 +465,10 @@ func TestMergeJSONObjectsRefusesUnparsableBase(t *testing.T) {
 			if !strings.Contains(err.Error(), "move the file away") {
 				t.Fatalf("refusal does not say what to do: %v", err)
 			}
-			if _, err := MergeJSONObjectsForPath("/home/me/mcp.json", []byte(tt.base), overlay); err == nil || !strings.Contains(err.Error(), "/home/me/mcp.json") {
-				t.Fatalf("MergeJSONObjectsForPath() error = %v, want it to name the file", err)
+			for _, path := range []string{"/home/me/mcp.json", "/home/me/opencode.jsonc"} {
+				if merged, err := MergeJSONObjectsForPath(path, []byte(tt.base), overlay); err == nil || merged != nil || !strings.Contains(err.Error(), path) {
+					t.Fatalf("MergeJSONObjectsForPath(%q) = %q, %v; want a refusal naming the file", path, merged, err)
+				}
 			}
 		})
 	}
