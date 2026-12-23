@@ -151,6 +151,29 @@ func loadForDecision(homeDir string) (State, error) {
 	}
 }
 
+// CarriedOptOut returns the state file content that opts a separate private
+// home out as well, or nil when homeDir's user has telemetry on. CI is not a
+// user's choice, so it is never carried. An unreadable state already disables
+// telemetry and is carried as an opt-out.
+func CarriedOptOut(homeDir string, getenv Getenv) ([]byte, error) {
+	persisted, err := loadForDecision(homeDir)
+	choice := func(key string) string {
+		if key == "CI" || key == "GITHUB_ACTIONS" {
+			return ""
+		}
+		return getenv(key)
+	}
+	if err == nil && Decide(choice, persisted).Enabled {
+		return nil, nil
+	}
+	optOut, err := NewState()
+	if err != nil {
+		return nil, err
+	}
+	optOut.Enabled = false
+	return json.MarshalIndent(optOut, "", "  ")
+}
+
 // EnsureState loads the persisted state, or creates and durably persists a
 // fresh one (atomically: a temp file synced then renamed into place, via
 // filemerge.WriteFileAtomic) when none exists yet, or when an existing file

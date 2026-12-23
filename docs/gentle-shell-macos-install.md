@@ -31,6 +31,12 @@ In Manage, a component change (CodeGraph, or any change on an **On my existing P
 
 Stable installs gentle-pi at the newest release of the reviewed supplier list and detects new reviewed releases at every update check without a gentle-ai rebuild; see [the Stable trust boundary](gentle-shell-stable-trust-boundary.md) for which authority admits supplier code and what an attacker would need.
 
+### Updating while Gentle Shell is open
+
+Run `gentle-ai` from a terminal outside Gentle Shell and its installation folder. If the update pauses, save your work and exit the listed sessions normally. Press **Enter** to recheck or **Esc** to cancel.
+
+If Gentle Shell was running, a successful update offers **r** to open one fresh session in this terminal or **Enter** to finish without reopening. The installer exits when that session ends. If reopening fails, the update still stands. Press **Enter**, then run `TARGET/bin/gentle-shell` from an interactive terminal, using the updated installation path for `TARGET`.
+
 ### Switching Stable and Main preview
 
 On an installed Separate target, **Manage → SDK source → Apply preferences** records the channel in `config/update-channel.json` (`{"channel":"main"}` or `{"channel":"stable"}`), then **Update now** applies it with the in-place channel overlay, as on Linux amd64. The overlay changes only the SDK declaration and `installation.json` `main_sdk`. Node, `fd`, `rg`, CodeGraph, preferences, the agent home and the supervisor stay untouched. Going back to Stable removes `runtime/main`, `runtime/main-source`, `runtime/main-sdk` and `runtime/node_modules`. If any step fails, every overlay path is removed again, the previous `settings.json` and `installation.json` bytes come back, and the next attempt starts clean.
@@ -44,7 +50,7 @@ On an installed Separate target, **Manage → SDK source → Apply preferences**
 | Target parent | Owned by you, mode `0700`, on one filesystem. Absolute paths using only ASCII letters, digits, `/`, `_`, `.` and `-`. |
 | Path spelling | `/tmp`, `/var` and `/etc` are resolved once to their `/private/...` spelling. Any other symbolic link in the path refuses. |
 | Extended metadata | Every checked entry refuses BSD flags (other than nodump, hidden, tracked and APFS compression) and ACLs with any allow entry. Deny-only ACLs and `com.apple.provenance` are accepted. `com.apple.quarantine` refuses on entries the installer creates; your Shared prefix and agent, their saved preimages and the running `gentle-ai` are yours, so a quarantine left by an approved download is accepted there. |
-| Supervisor binary | The running `gentle-ai`, after resolving links such as a Homebrew symlink, and every ancestor directory must be owned by you or root and not group/other writable. Only the root-owned sticky `/private/tmp` is excepted. A Homebrew install refuses when it copies the supervisor, because `/opt/homebrew/Cellar` (or `/usr/local/Cellar`) is admin-group writable; the refusal names the fix and you should not change Homebrew permissions. Instead run `go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.0.0` into your own `GOBIN`, or copy the `gentle-ai` binary into a user-owned `0755` directory such as `~/.local/bin` and run it from there. |
+| Supervisor binary | The running `gentle-ai`, after resolving links such as a Homebrew symlink, and every ancestor directory must be owned by you or root and not group/other writable. Only the root-owned sticky `/private/tmp` is excepted. A Homebrew install refuses when it copies the supervisor, because `/opt/homebrew/Cellar` (or `/usr/local/Cellar`) is admin-group writable; the refusal names the fix and you should not change Homebrew permissions. Instead run `go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@latest` into your own `GOBIN`, or copy the `gentle-ai` binary into a user-owned `0755` directory such as `~/.local/bin` and run it from there. |
 | Durability | The installer's own Go writes and directory entries flush with `F_FULLFSYNC`; a filesystem without it (some network or FUSE mounts) refuses installation instead of risking unflushed data. The Node provisioning helper (prefix, settings and recovery copies) uses Node's `fsync`, which tries `F_FULLFSYNC` and falls back to a weaker barrier or plain `fsync` where the filesystem lacks it. |
 
 ## Modes on macOS

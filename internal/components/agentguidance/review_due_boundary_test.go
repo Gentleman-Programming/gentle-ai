@@ -23,6 +23,7 @@ func TestRoutingKeepsReviewDueAuthoritative(t *testing.T) {
 				"Medium/high relays the existing candidate consent only when `review_due` is true or the user explicitly asks",
 				"native review runs only on grant; a decline continues under ordinary policy",
 				"Never skip an existing delivery gate",
+				"The returned STATUS already carries the escalation; never append it again to STATUS or START.",
 			} {
 				if !strings.Contains(body, clause) {
 					t.Errorf("missing provider-owned review entry clause %q", clause)

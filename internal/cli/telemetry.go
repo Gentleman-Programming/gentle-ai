@@ -158,14 +158,9 @@ func runTelemetryStateCommand(operation string, args []string, stdout io.Writer)
 		return fmt.Errorf("load telemetry state: %w", err)
 	}
 	switch operation {
-	case "enable":
-		persisted.Enabled = true
-		if err := telemetry.Save(homeDir, persisted); err != nil {
-			return fmt.Errorf("persist telemetry state: %w", err)
-		}
-	case "disable":
-		persisted.Enabled = false
-		if err := telemetry.Save(homeDir, persisted); err != nil {
+	case "enable", "disable":
+		persisted.Enabled = operation == "enable"
+		if err := telemetry.SetEnabled(homeDir, persisted.Enabled); err != nil {
 			return fmt.Errorf("persist telemetry state: %w", err)
 		}
 	}
