@@ -400,7 +400,10 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 		}
 		restored = *owned.Before
 	}
-	restored = stripReleasedPiGuidance(restored)
+	// The before-image can be a child that does take guidance; keep it whole.
+	if tools, parseable, malformed := piChildTools(restored); !malformed && !piChildTakesGuidance(tools, parseable) {
+		restored = stripReleasedPiGuidance(restored)
+	}
 	if restored == string(body) {
 		return nil
 	}

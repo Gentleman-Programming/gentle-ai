@@ -252,9 +252,19 @@ func TestPiCodeGraphUninstallRestoresTheUserFileAnOverlayReplaced(t *testing.T) 
 // Retiring an overlay can put back a user file that takes the guidance itself.
 // From then on that user file is the content uninstall has to restore.
 func TestPiCodeGraphUninstallRestoresTheUserFileARetiredOverlayPutBack(t *testing.T) {
+	configured, err := renderPiChild("---\ntools: bash, mcp\n---\nmine\n", []string{"bash", "mcp"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guided, err := renderPiChild("---\nname: explore\n---\nmine\n", nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, user := range map[string]string{
-		"with a shell":         "---\ntools: bash\n---\nmine\n",
-		"without a tools line": "---\nname: explore\n---\nmine\n",
+		"with a shell":                         "---\ntools: bash\n---\nmine\n",
+		"without a tools line":                 "---\nname: explore\n---\nmine\n",
+		"with a shell, already set up":         configured,
+		"without a tools line, already guided": guided,
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
