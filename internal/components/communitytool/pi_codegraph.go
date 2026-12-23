@@ -395,7 +395,7 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 				return err
 			}
 			changed[path] = struct{}{}
-			journal.removed[path] = struct{}{}
+			journal.released[path] = nil
 			return os.Remove(path)
 		}
 		restored = *owned.Before
@@ -405,6 +405,7 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 		return nil
 	}
 	changed[path] = struct{}{}
+	journal.released[path] = &restored
 	return journal.write(path, []byte(restored))
 }
 
@@ -1089,14 +1090,15 @@ type piJournalFile struct {
 }
 type piJournal struct {
 	before map[string]*piJournalFile
-	// removed holds the retired overlays this run deleted. A file written there
-	// afterwards is new, although rollback still needs the old bytes.
-	removed map[string]struct{}
-	roots   []string
+	// released holds what this run left at each path it stopped owning, nil when
+	// it deleted the file. If the path is owned again, that is the content to
+	// restore on uninstall. Rollback still uses before.
+	released map[string]*string
+	roots    []string
 }
 
 func newPiJournal(roots ...string) *piJournal {
-	return &piJournal{before: map[string]*piJournalFile{}, removed: map[string]struct{}{}, roots: roots}
+	return &piJournal{before: map[string]*piJournalFile{}, released: map[string]*string{}, roots: roots}
 }
 func (j *piJournal) write(path string, data []byte) error {
 	if err := j.validate(path); err != nil {
@@ -1147,8 +1149,8 @@ func (j *piJournal) capture(path string) error {
 }
 func (j *piJournal) ownedFile(path, after string, overlay, adopted bool) piCodeGraphOwnedFile {
 	before := j.before[path]
-	var snapshot *string
-	if _, removed := j.removed[path]; before != nil && !removed {
+	snapshot, released := j.released[path]
+	if before != nil && !released {
 		value := string(*before.data)
 		snapshot = &value
 	}

@@ -249,6 +249,54 @@ func TestPiCodeGraphUninstallRestoresTheUserFileAnOverlayReplaced(t *testing.T) 
 	}
 }
 
+// Retiring an overlay can put back a user file that takes the guidance itself.
+// From then on that user file is the content uninstall has to restore.
+func TestPiCodeGraphUninstallRestoresTheUserFileARetiredOverlayPutBack(t *testing.T) {
+	for name, user := range map[string]string{
+		"with a shell":         "---\ntools: bash\n---\nmine\n",
+		"without a tools line": "---\nname: explore\n---\nmine\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			target := filepath.Join(home, ".pi", "agent", "subagents", "explore.md")
+			options := PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piProbeForTest}
+			writePiFile(t, target, user)
+			if _, err := ReconcilePiCodeGraph(options); err != nil {
+				t.Fatal(err)
+			}
+			// Turn it into the overlay an earlier release wrote over the user file
+			// for a package child without a shell.
+			old := "---\ntools: read\n---\npackaged\n\n" + piCodeGraphGuidanceMarker + "\n" + CodeGraphGuidanceMarkdown() + "\n" + piCodeGraphEndMarker + "\n"
+			writePiFile(t, target, old)
+			manifest := readPiManifestForTest(t, home)
+			manifest.Children[target] = (piCodeGraphOwnedFile{Before: &user, Overlay: true}).withAfter(old)
+			encoded, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(piagent.CodeGraphPaths(home).Manifest, encoded, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := ReconcilePiCodeGraph(options); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(mustReadPiFile(t, target)); !strings.Contains(got, "mine") || !strings.Contains(got, piCodeGraphGuidanceMarker) {
+				t.Fatalf("user file was not set up again:\n%.120s", got)
+			}
+			if result, err := ReconcilePiCodeGraph(options); err != nil || result.Changed {
+				t.Fatalf("second sync = %#v, %v, want no change", result.Files, err)
+			}
+			if _, err := UninstallPiCodeGraph(home); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != user {
+				t.Fatalf("user file = %.120q, %v, want it restored", got, err)
+			}
+		})
+	}
+}
+
 func TestPiCodeGraphRejectsParentMarkerAndRestoresOnConflict(t *testing.T) {
 	home := t.TempDir()
 	settings := filepath.Join(home, ".pi", "agent", "mcp.json")
