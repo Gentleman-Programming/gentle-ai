@@ -426,7 +426,12 @@ func TestNegotiatedStartNamesAFailedRenamePairing(t *testing.T) {
 			if !strings.Contains(failure.Failure.Cause, test.remedy) {
 				t.Errorf("refusal cause omits %q: %q", test.remedy, failure.Failure.Cause)
 			}
-			for _, note := range []string{"could not pair renamed files", "once more", "if it is refused again"} {
+			if test.unpaired {
+				if strings.Contains(failure.Failure.Cause, "cannot succeed") || !strings.Contains(failure.Failure.Cause, "`"+reviewLensContextStartBudgetRefreshCommand+"`") {
+					t.Errorf("refusal cause rules out the retry it asks for or omits the refresh command: %q", failure.Failure.Cause)
+				}
+			}
+			for _, note := range []string{"could not pair renamed files", "once more", "if this candidate is refused again, split it"} {
 				if strings.Contains(failure.Failure.Cause, note) != test.unpaired {
 					t.Errorf("refusal cause contains %q = %t, want %t: %q", note, !test.unpaired, test.unpaired, failure.Failure.Cause)
 				}

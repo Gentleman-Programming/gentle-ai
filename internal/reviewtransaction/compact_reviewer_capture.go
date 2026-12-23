@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -714,15 +713,6 @@ func (store CompactStore) mergeAdmittedNonLensRoleResult(
 		}
 	}
 	next := cloneCompactStateInitialAtomicStart(state)
-	if role == CompactRoleRefuter {
-		// A record holds one refuter answer. One admitted for a request that no
-		// longer matches, as after an update that renders the evidence
-		// differently, was never consumed: the current answer replaces it.
-		next.AdmittedRoleResults = slices.DeleteFunc(next.AdmittedRoleResults, func(existing CompactAdmittedRoleResult) bool {
-			return existing.Role == role && existing.CapturePhaseRevision == expectedPhase && existing.TargetIdentity == targetIdentity &&
-				compactAdmittedRoleResultCanSatisfyActiveCapture(state, existing)
-		})
-	}
 	next.AdmittedRoleResults = append(next.AdmittedRoleResults, entry)
 	sort.Slice(next.AdmittedRoleResults, func(left, right int) bool {
 		leftEntry, rightEntry := next.AdmittedRoleResults[left], next.AdmittedRoleResults[right]

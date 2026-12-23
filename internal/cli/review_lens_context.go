@@ -125,7 +125,14 @@ const (
 		reviewNextTransitionRefreshCommandV21 + " and execute the returned transition for the reduced scope"
 	reviewLensContextStartBudgetRefreshCommand = "gentle-ai review status --contract " + ReviewIntegrationContractV2 + " --next-transition --base-ref HEAD~1 --committed-only"
 	reviewLensContextStartBudgetAction         = "no review authority was created, so nothing has to be abandoned or repaired; " +
-		"immutable candidate evidence is never truncated and retrying this exact candidate cannot succeed, so split it into a chained sequence of smaller reviewable commits, each under the budget; " +
+		"immutable candidate evidence is never truncated and retrying this exact candidate cannot succeed, so " + reviewLensContextStartSplitAction
+	// reviewLensContextStartUnpairedAction is START's remedy when Git failed to
+	// pair renames: that failure can be the whole oversize, so one retry comes
+	// before the split.
+	reviewLensContextStartUnpairedAction = "no review authority was created, so nothing has to be abandoned or repaired; " +
+		"Git could not pair renamed files this time, so any moved file may have been counted twice: run this same review start once more, " +
+		"and if this candidate is refused again, " + reviewLensContextStartSplitAction
+	reviewLensContextStartSplitAction = "split it into a chained sequence of smaller reviewable commits, each under the budget; " +
 		"from the repository with a smaller commit checked out, refresh the exact native next transition by running `" + reviewLensContextStartBudgetRefreshCommand +
 		"` and execute the returned transition for the reduced scope"
 	// reviewLensContextStartRequestBudgetAction replaces the split remedy when
@@ -136,11 +143,7 @@ const (
 	// reviewLensContextStartRequestShareAction is appended to the split remedy
 	// when the request is part of an oversize the candidate also exceeds.
 	reviewLensContextStartRequestShareAction = "; the --request-context file counts against the same budget, so also shorten it or omit the flag"
-	// reviewLensContextStartPairingAction is appended to the split remedy when
-	// Git failed to pair renames, because that failure can be the whole oversize.
-	reviewLensContextStartPairingAction = "; however, Git could not pair renamed files this time, so any moved file may have been counted twice: " +
-		"run this same review start once more before splitting, and split the candidate if it is refused again"
-	reviewLensContextEmptyPatchAction = "one content-changing path produced no patch bytes at all, which no legitimate candidate does; " +
+	reviewLensContextEmptyPatchAction        = "one content-changing path produced no patch bytes at all, which no legitimate candidate does; " +
 		"refresh the exact native next transition by running " + reviewNextTransitionRefreshCommandV21 +
 		" and run this operation again, and if the same path keeps producing no patch treat it as a native inspection defect and stop retrying"
 	reviewLensContextDeadlineAction = "refresh the exact native next transition by running " + reviewNextTransitionRefreshCommandV21 +
@@ -456,6 +459,9 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 		return nil
 	}
 	action := reviewLensContextStartBudgetAction
+	if errors.Is(cause, errReviewLensContextRenamesUnpaired) {
+		action = reviewLensContextStartUnpairedAction
+	}
 	// A frozen request is charged against the same budget, so the remedy
 	// depends on whether the candidate alone fits: probing it without the
 	// request tells a request that must shrink from a candidate that must split.
@@ -466,9 +472,6 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 			return reviewPreflightRefusal(reviewLensContextStartRequestBudgetReason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: reviewLensContextStartRequestBudgetAction})
 		}
 		action += reviewLensContextStartRequestShareAction
-	}
-	if errors.Is(cause, errReviewLensContextRenamesUnpaired) {
-		action += reviewLensContextStartPairingAction
 	}
 	return reviewPreflightRefusal(reviewLensContextStartBudgetReason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: action})
 }
@@ -678,15 +681,16 @@ func reviewLensContextOmitsContent(entry reviewtransaction.ChangedPathManifestEn
 	return entry.Generated && !reviewtransaction.IsDependencyLockCandidatePath(entry.Path)
 }
 
-// reviewLensContextPatchEvidence reads the patch of one changed path for a lens
-// or another provider role. A rename patch covers both paths of a moved file,
-// so it is delivered once, under the new path, and the old path names it
-// (issue #6331). A new path that omits its content cannot carry it.
-func reviewLensContextPatchEvidence(ctx context.Context, deps reviewLensContextDeps, inspector reviewLensCandidateInspector, frozen reviewtransaction.FrozenCandidateContext, index int) ([]byte, error) {
-	if moved, ok := frozen.RenamedTo(frozen.ChangedPathManifest[index]); ok && !reviewLensContextOmitsContent(moved) {
-		return []byte("Moved to " + moved.Path + "; the patch under that path is the complete change of both.\n"), nil
+// reviewLensContextMoveNote replaces the patch of a moved file's old path in
+// what a lens or another provider role is given. A rename patch covers both
+// paths, so it is delivered once, under the new path (issue #6331). A new path
+// that omits its content cannot carry it, so the old one keeps the patch.
+func reviewLensContextMoveNote(frozen reviewtransaction.FrozenCandidateContext, entry reviewtransaction.ChangedPathManifestEntry) (string, bool) {
+	moved, ok := frozen.RenamedTo(entry)
+	if !ok || reviewLensContextOmitsContent(moved) {
+		return "", false
 	}
-	return deps.inspect(ctx, inspector, "patch", index, "")
+	return "Moved to " + moved.Path + "; the patch under that path is the complete change of both.\n", true
 }
 
 func reviewLensContextGeneratedSummaryFor(index int, entry reviewtransaction.ChangedPathManifestEntry, frozen reviewtransaction.FrozenCandidateContext, stats map[string]reviewLensContextNumstatEntry) ([]byte, error) {
@@ -809,7 +813,7 @@ func reviewLensContextBlock(
 			}
 			continue
 		}
-		payload, err := reviewLensContextPatchEvidence(ctx, deps, inspector, frozen, index)
+		payload, err := deps.inspect(ctx, inspector, "patch", index, "")
 		if err != nil {
 			// A patch that cannot be read within the Git output limit is over
 			// the lens context budget by definition (both bounds are the same
@@ -828,6 +832,9 @@ func reviewLensContextBlock(
 		// a no-partial-evidence rule exist to prevent.
 		if len(bytes.TrimSpace(payload)) == 0 && !entry.ModeOnly && !entry.Deleted {
 			return nil, reviewLensContextRefusal("lens_context_empty_patch", reviewLensContextEmptyPatchAction)
+		}
+		if note, moved := reviewLensContextMoveNote(frozen, entry); moved {
+			payload = []byte(note)
 		}
 		if err := consume(fmt.Sprintf("%s %d %s", reviewLensContextPatch, index, entry.Path), reviewLensContextPatch+"_END", payload); err != nil {
 			return nil, err
