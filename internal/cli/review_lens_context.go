@@ -136,11 +136,10 @@ const (
 	// reviewLensContextStartRequestShareAction is appended to the split remedy
 	// when the request is part of an oversize the candidate also exceeds.
 	reviewLensContextStartRequestShareAction = "; the --request-context file counts against the same budget, so also shorten it or omit the flag"
-	// reviewLensContextStartPairingAction replaces the split remedy when Git
-	// failed to pair renames, because that failure can be the whole oversize.
-	reviewLensContextStartPairingAction = "no review authority was created, so nothing has to be abandoned or repaired; " +
-		"Git could not pair the renamed files of this candidate, so every moved file was measured as a full delete plus a full insert; " +
-		"run this same review start again, and split the candidate only if it is refused without this cause"
+	// reviewLensContextStartPairingAction is appended to the split remedy when
+	// Git failed to pair renames, because that failure can be the whole oversize.
+	reviewLensContextStartPairingAction = "; however, Git could not pair renamed files this time, so any moved file may have been counted twice: " +
+		"run this same review start once more before splitting, and split the candidate if it is refused again"
 	reviewLensContextEmptyPatchAction = "one content-changing path produced no patch bytes at all, which no legitimate candidate does; " +
 		"refresh the exact native next transition by running " + reviewNextTransitionRefreshCommandV21 +
 		" and run this operation again, and if the same path keeps producing no patch treat it as a native inspection defect and stop retrying"
@@ -285,6 +284,10 @@ const (
 	reviewLensContextUnproven                                           // never decided: the candidate may fit perfectly well
 )
 
+// errReviewLensContextRenamesUnpaired marks an over-budget verdict that Git's
+// failure to pair renames may explain.
+var errReviewLensContextRenamesUnpaired = errors.New("git could not pair the renamed files of the candidate") // refusal:by-design operator-knowledge: START consumes this sentinel and adds the bounded retry to its own refusal; it is never shown
+
 // reviewLensContextBudgetProbe assembles the complete immutable evidence for
 // every lens a review selected, proves the non-lens role envelopes still fit
 // around that same evidence, and classifies the candidate. It derives the
@@ -320,7 +323,7 @@ func reviewLensContextBudgetProbe(
 	// explain it (issue #6331).
 	var overBudgetCause error
 	if frozen.RenamePairingDegraded {
-		overBudgetCause = &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: reviewLensContextStartPairingAction}
+		overBudgetCause = errReviewLensContextRenamesUnpaired
 	}
 	// Measure with the handle the lens block will really carry: the runtime
 	// driving this call -- by the same rule STATUS emission follows -- decides
@@ -452,10 +455,7 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 	if outcome != reviewLensContextOverBudget {
 		return nil
 	}
-	if cause != nil {
-		return reviewPreflightRefusal(reviewLensContextStartPairingReason, cause)
-	}
-	reason, action := reviewLensContextStartBudgetReason, reviewLensContextStartBudgetAction
+	action := reviewLensContextStartBudgetAction
 	// A frozen request is charged against the same budget, so the remedy
 	// depends on whether the candidate alone fits: probing it without the
 	// request tells a request that must shrink from a candidate that must split.
@@ -463,12 +463,14 @@ func reviewLensContextCompactAtomicStartBudgetRefusal(
 		alone := state
 		alone.FrozenRequestContext = nil
 		if aloneOutcome, _ := reviewLensContextBudgetProbe(ctx, reviewLensContextDependencies(), repo, alone, revision, model.AgentID(state.RuntimeAgent)); aloneOutcome == reviewLensContextRepresentable {
-			reason, action = reviewLensContextStartRequestBudgetReason, reviewLensContextStartRequestBudgetAction
-		} else {
-			action += reviewLensContextStartRequestShareAction
+			return reviewPreflightRefusal(reviewLensContextStartRequestBudgetReason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: reviewLensContextStartRequestBudgetAction})
 		}
+		action += reviewLensContextStartRequestShareAction
 	}
-	return reviewPreflightRefusal(reason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: action})
+	if errors.Is(cause, errReviewLensContextRenamesUnpaired) {
+		action += reviewLensContextStartPairingAction
+	}
+	return reviewPreflightRefusal(reviewLensContextStartBudgetReason, &reviewLensContextError{Code: "lens_context_budget_exceeded", Action: action})
 }
 
 // reviewLensContextStartBudgetReason classifies START's budget refusal. The
@@ -495,14 +497,6 @@ var reviewLensContextStartRequestBudgetReason = reviewPreflightReason{
 	Code: "lens_context_budget_exceeded",
 	// refusal:by-design operator-knowledge: only the caller can shorten the request file it supplied
 	Message:    "The candidate fits the native context budget, but with the --request-context file it does not, so no review authority was created; shorten the request file or omit --request-context.",
-	NextAction: "stop",
-}
-
-// reviewLensContextStartPairingReason is START's budget refusal when Git
-// failed to pair the candidate's renames: the measured size is not reliable.
-var reviewLensContextStartPairingReason = reviewPreflightReason{
-	Code:       "lens_context_budget_exceeded",
-	Message:    "Git could not pair the candidate's renamed files, so its reviewer evidence was measured without renames and exceeds the native context budget. No review authority was created; run this same review start again.",
 	NextAction: "stop",
 }
 

@@ -190,6 +190,84 @@ func TestReviewCaptureRefuterInputSubmitsHostRunResultAndClosesTheSlot(t *testin
 	}
 }
 
+// TestReviewCaptureRefuterReplacesAnAnswerToASupersededRequest: the request
+// hash covers the rendered evidence, so a gentle-ai update that renders it
+// differently changes the hash of an open review. An answer to the old request,
+// pending or already admitted, must leave the refuter slot collectable: keeping
+// it beside the current one made the authority invalid.
+func TestReviewCaptureRefuterReplacesAnAnswerToASupersededRequest(t *testing.T) {
+	reviewEnabledHome(t)
+	t.Setenv(reviewPiHostRelayContractEnvironment, reviewPiHostRelayContract)
+	repo, store, record, handle := piRefuterReview(t)
+	submit := func(raw []byte) error {
+		input := filepath.Join(t.TempDir(), "refuter-result.json")
+		if err := os.WriteFile(input, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return RunReview(append(append([]string{"capture-refuter"}, piRefuterBinding(repo, record, handle)...), "--agent", string(model.AgentPi), "--input", input), io.Discard)
+	}
+	requireOffered := func() {
+		t.Helper()
+		var output bytes.Buffer
+		if err := RunReview([]string{
+			"status", "--cwd", repo, "--lineage", record.State.LineageID, "--contract", ReviewIntegrationContractV2,
+			"--agent", string(model.AgentPi), "--next-transition",
+		}, &output); err != nil {
+			t.Fatal(err)
+		}
+		var status ReviewTargetStatusResult
+		decodeStrictReviewJSON(t, output.Bytes(), &status)
+		if status.NextTransition == nil || status.NextTransition.ReasonCode != "provider_refuter_required" {
+			t.Fatalf("STATUS does not offer the refuter: %#v", status.NextTransition)
+		}
+	}
+	current := piRefuterRawResult(t, repo, store, record)
+	var answer facadeRefuterResult
+	if err := json.Unmarshal(current, &answer); err != nil {
+		t.Fatal(err)
+	}
+	currentHash := answer.RequestHash
+	answer.RequestHash = facadePayloadHash([]byte("request rendered by an older gentle-ai"))
+	pending, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := submit(pending); err == nil || !strings.Contains(err.Error(), "does not bind the requested batch") {
+		t.Fatalf("pending answer to a superseded request = %v", err)
+	}
+	requireOffered()
+
+	payload, err := canonicalProviderRoleResult(compactProviderRefuterResult{Results: answer.native()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CaptureAdmittedRefuterResult(t.Context(), reviewtransaction.CompactAdmittedRefuterResultRequest{
+		ExpectedRevision: record.State.CapturePhaseRevision, TargetIdentity: record.State.InitialSnapshot.Identity,
+		RequestHash: answer.RequestHash, Payload: payload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requireOffered()
+
+	if err := submit(current); err != nil {
+		t.Fatalf("current refuter answer after a superseded one = %v", err)
+	}
+	final, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refuters []string
+	for _, entry := range final.State.AdmittedRoleResults {
+		if entry.Role == reviewtransaction.CompactRoleRefuter {
+			refuters = append(refuters, entry.RequestHash)
+		}
+	}
+	if final.State.State != reviewtransaction.StateCorrectionRequired || !slices.Equal(refuters, []string{currentHash}) {
+		t.Fatalf("closed review = %s with refuters %v, want %s with only %s", final.State.State, refuters, reviewtransaction.StateCorrectionRequired, currentHash)
+	}
+}
+
 // TestReviewCaptureRefuterInputDashReadsStdin is the stdin form of the same
 // submission (#4611): a host that piped its reviewer's stdout straight through
 // submits with `--input -` instead of a file path.
