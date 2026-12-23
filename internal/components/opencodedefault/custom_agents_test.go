@@ -13,6 +13,7 @@ func TestDiscoverCustomAgents(t *testing.T) {
 		want         []string
 	}{
 		{"JSON and reserved identities", `{"agent":{"z-user":{},"a-user":{},"build":{},"plan":{},"general":{},"explore":{},"gentle-reviewer":{},"gentle-worker":{},"gentle-orchestrator":{},"sdd-orchestrator":{},"sdd-apply":{},"jd-judge-a":{},"review-risk":{}}}`, []string{"a-user", "z-user"}},
+		{"name present in both maps", `{"agent":{"personal":{},"z-user":{}},"agents":{"personal":{},"a-user":{}}}`, []string{"a-user", "personal", "z-user"}},
 		{"JSONC", `{"agent":{"personal":{}}, // comment
  "default_agent":"personal",}`, []string{"personal"}},
 		{"malformed JSON", `{"agent":{`, nil},

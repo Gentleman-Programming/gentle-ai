@@ -12,6 +12,10 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
+// SettingsAuthorityMarker is the root-level key that keeps a native settings
+// document authoritative after managed agent entries migrate into agent files.
+const SettingsAuthorityMarker = "__gentle_ai_settings_authority"
+
 // ConfigSnapshot is the file-backed OpenCode configuration view shared by UI,
 // install, and sync flows.
 type ConfigSnapshot struct {
@@ -384,6 +388,12 @@ func looksLikeManagedOpenCodeAgent(name string, def map[string]any) bool {
 	if !ok || (!hidden && !strings.HasPrefix(name, "gentle-ai-")) {
 		return false
 	}
+	// Native V2 entries carry the prompt in `system` and rules in the ordered
+	// `permissions` list; legacy entries use `prompt` + `permission`.
+	if system, ok := def["system"].(string); ok && system != "" {
+		_, hasRules := def["permissions"].([]any)
+		return hasRules
+	}
 	if _, ok := def["prompt"].(string); !ok {
 		return false
 	}
@@ -402,16 +412,24 @@ func managedConfigPriority(path string) int {
 	if err != nil {
 		return 0
 	}
+	if root[SettingsAuthorityMarker] == true {
+		return 2
+	}
 	agents, _ := root["agent"].(map[string]any)
-	for _, raw := range agents {
-		def, _ := raw.(map[string]any)
-		if def["__managed_by"] == "gentle-ai/sdd" {
-			return 2
+	nativeAgents, _ := root["agents"].(map[string]any)
+	for _, scope := range []map[string]any{agents, nativeAgents} {
+		for _, raw := range scope {
+			def, _ := raw.(map[string]any)
+			if def["__managed_by"] == "gentle-ai/sdd" {
+				return 2
+			}
 		}
 	}
 	for _, key := range managedOpenCodeAgentKeys() {
-		def, _ := agents[key].(map[string]any)
-		if looksLikeManagedOpenCodeAgent(key, def) {
+		if def, _ := agents[key].(map[string]any); looksLikeManagedOpenCodeAgent(key, def) {
+			return 1
+		}
+		if def, _ := nativeAgents[key].(map[string]any); looksLikeManagedOpenCodeAgent(key, def) {
 			return 1
 		}
 	}

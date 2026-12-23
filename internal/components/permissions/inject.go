@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
 )
 
 type InjectionResult struct {
@@ -32,11 +36,13 @@ func TargetPath(homeDir string, adapter agents.Adapter) string {
 var claudeCodeOverlayJSON = []byte(`{
   "permissions": {
     "defaultMode": "bypassPermissions",
-    "deny": [
+    "ask": [
       "Bash(rm -rf /)",
       "Bash(sudo rm -rf /)",
       "Bash(rm -rf ~)",
-      "Bash(sudo rm -rf ~)",
+      "Bash(sudo rm -rf ~)"
+    ],
+    "deny": [
       "Read(.env)",
       "Read(.env.*)",
       "Edit(.env)",
@@ -145,6 +151,38 @@ func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult,
 		}
 	}
 
+	// Native V2 documents take the ordered `permissions` rule list: convert
+	// the safety overlay to rules and merge them beside the user's rules.
+	// Everything stays legacy for legacy documents and other adapters.
+	if adapter.Agent() == model.AgentOpenCode {
+		raw, readErr := os.ReadFile(settingsPath)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return InjectionResult{}, readErr
+		}
+		if readErr == nil {
+			nativeOverlay, native, err := openCodeNativeOverlay(raw)
+			if err != nil {
+				return InjectionResult{}, err
+			}
+			if native {
+				added, err := addedNativeRuleTriples(raw, nativeOverlay)
+				if err != nil {
+					return InjectionResult{}, err
+				}
+				writeResult, err := mergeJSONFile(settingsPath, nativeOverlay, filemerge.MergeJSONObjectsForPath)
+				if err != nil {
+					return InjectionResult{}, err
+				}
+				if len(added) > 0 {
+					if err := recordAddedNativeRules(settingsPath, added); err != nil {
+						return InjectionResult{}, err
+					}
+				}
+				return InjectionResult{Changed: writeResult.Changed, Files: []string{settingsPath}}, nil
+			}
+		}
+	}
+
 	merge := filemerge.MergeJSONObjectsForPath
 	switch adapter.Agent() {
 	case model.AgentClaudeCode:
@@ -169,6 +207,217 @@ func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult,
 	return InjectionResult{Changed: writeResult.Changed, Files: []string{settingsPath}}, nil
 }
 
+// openCodeNativeOverlay converts the OpenCode safety overlay into the native
+// ordered `permissions` rule list for documents that already are native V2.
+// Existing user rules keep their order; missing overlay rules are inserted at
+// their precedence position, and any rule looser than the user's action-wide
+// default is dropped. The second return reports whether the document is
+// native; a false value falls back to the legacy object merge.
+func openCodeNativeOverlay(raw []byte) ([]byte, bool, error) {
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	if !opencode.NativeConfig(root) {
+		return nil, false, nil
+	}
+	if err := filemerge.RejectDuplicateJSONKeys(raw); err != nil {
+		return nil, false, err
+	}
+	legacy, err := filemerge.UnmarshalJSONObject(openCodeOverlayJSON)
+	if err != nil {
+		return nil, false, err
+	}
+	permission, _ := legacy["permission"].(map[string]any)
+	rules := opencodeagents.NativeRules(permission)
+	existing, _ := root["permissions"].([]any)
+	current := make([]map[string]any, 0, len(existing))
+	for _, item := range existing {
+		rule, _ := item.(map[string]any)
+		if rule == nil {
+			continue
+		}
+		current = append(current, rule)
+	}
+	rules = withoutNativeRulesLooserThanUserDefault(current, rules)
+	overlay, err := json.Marshal(map[string]any{"permissions": opencodeagents.MergeRulesByPrecedence(current, rules)})
+	if err != nil {
+		return nil, false, err
+	}
+	return overlay, true, nil
+}
+
+const nativeRulesLedgerVersion = 1
+
+type nativeRulesLedger struct {
+	Version int      `json:"version"`
+	Added   []string `json:"added"`
+}
+
+// NativeRulesLedgerPath is the sidecar recording the ordered native permission
+// rules that injection actually added to settingsPath. A user-authored rule
+// identical to a managed triple is deduplicated by the merge and never recorded.
+func NativeRulesLedgerPath(settingsPath string) string {
+	return filepath.Join(filepath.Dir(settingsPath), ".gentle-ai-native-rules-"+filepath.Base(settingsPath)+".json")
+}
+
+func addedNativeRuleTriples(beforeRaw, afterRaw []byte) (map[string]struct{}, error) {
+	before, err := nativeRuleTripleCounts(beforeRaw)
+	if err != nil {
+		return nil, err
+	}
+	after, err := nativeRuleTripleCounts(afterRaw)
+	if err != nil {
+		return nil, err
+	}
+	added := make(map[string]struct{})
+	for triple, count := range after {
+		if count > before[triple] {
+			added[triple] = struct{}{}
+		}
+	}
+	return added, nil
+}
+
+func nativeRuleTripleCounts(raw []byte) (map[string]int, error) {
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode native permission document: %w", err)
+	}
+	rules, _ := root["permissions"].([]any)
+	counts := make(map[string]int, len(rules))
+	for _, item := range rules {
+		rule, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		action, _ := rule["action"].(string)
+		resource, _ := rule["resource"].(string)
+		effect, _ := rule["effect"].(string)
+		counts[action+"\x00"+resource+"\x00"+effect]++
+	}
+	return counts, nil
+}
+
+func recordAddedNativeRules(settingsPath string, added map[string]struct{}) error {
+	ledgerPath := NativeRulesLedgerPath(settingsPath)
+	recorded := make(map[string]struct{}, len(added))
+	if raw, err := os.ReadFile(ledgerPath); err == nil {
+		var existing nativeRulesLedger
+		if err := json.Unmarshal(raw, &existing); err == nil && existing.Version == nativeRulesLedgerVersion {
+			for _, triple := range existing.Added {
+				recorded[triple] = struct{}{}
+			}
+		}
+	}
+	for triple := range added {
+		recorded[triple] = struct{}{}
+	}
+	triples := make([]string, 0, len(recorded))
+	for triple := range recorded {
+		triples = append(triples, triple)
+	}
+	slices.Sort(triples)
+	encoded, err := json.Marshal(nativeRulesLedger{Version: nativeRulesLedgerVersion, Added: triples})
+	if err != nil {
+		return fmt.Errorf("encode native permission rules ledger: %w", err)
+	}
+	if _, err := filemerge.WriteFileAtomic(ledgerPath, encoded, 0o600); err != nil {
+		return fmt.Errorf("write native permission rules ledger: %w", err)
+	}
+	return nil
+}
+
+// ManagedNativeRuleTriples returns the ordered native permission triples that
+// may be removed for settingsPath. When injection recorded its additions in
+// the sidecar ledger, only those triples are returned; otherwise the legacy
+// content-based derivation is used for documents written before the ledger.
+func ManagedNativeRuleTriples(raw []byte, adapter agents.Adapter, settingsPath string) (map[string]struct{}, error) {
+	if adapter.Agent() != model.AgentOpenCode {
+		return nil, nil
+	}
+	if settingsPath != "" {
+		if ledgerRaw, err := os.ReadFile(NativeRulesLedgerPath(settingsPath)); err == nil {
+			var ledger nativeRulesLedger
+			if err := json.Unmarshal(ledgerRaw, &ledger); err != nil {
+				return nil, fmt.Errorf("decode native permission rules ledger: %w", err)
+			}
+			if ledger.Version != nativeRulesLedgerVersion {
+				return nil, fmt.Errorf("unsupported native permission rules ledger version %d", ledger.Version)
+			}
+			triples := make(map[string]struct{}, len(ledger.Added))
+			for _, triple := range ledger.Added {
+				triples[triple] = struct{}{}
+			}
+			return triples, nil
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("read native permission rules ledger: %w", err)
+		}
+	}
+	dir, err := os.MkdirTemp("", "gentle-ai-perm-rules-")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir for permission rule derivation: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "opencode.json")
+	if err := os.WriteFile(path, []byte("{\"permissions\":[]}\n"), 0o600); err != nil {
+		return nil, fmt.Errorf("seed native permission document: %w", err)
+	}
+	if _, err := InjectAtPath(path, adapter); err != nil {
+		return nil, fmt.Errorf("inject managed permission rules: %w", err)
+	}
+	injected, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read injected permission rules: %w", err)
+	}
+	counts, err := nativeRuleTripleCounts(injected)
+	if err != nil {
+		return nil, err
+	}
+	triples := make(map[string]struct{}, len(counts))
+	for triple := range counts {
+		triples[triple] = struct{}{}
+	}
+	return triples, nil
+}
+
+// withoutNativeRulesLooserThanUserDefault drops managed rules looser than a
+// user's action-wide ("*") rule. Under the host's last-match semantics such a
+// rule would follow the user's rule and turn a global deny or ask into a grant.
+// A catch-all rule on action "*" raises the floor for every action. Floors
+// follow the last applicable rule in host precedence order, not the strictest
+// one ever seen: a user deny followed by an allow ends at allow.
+func withoutNativeRulesLooserThanUserDefault(existing, incoming []map[string]any) []map[string]any {
+	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
+	floorFor := func(action string) int {
+		floor := 0
+		for _, rule := range existing {
+			if resource, _ := rule["resource"].(string); resource != "*" {
+				continue
+			}
+			ra, _ := rule["action"].(string)
+			if ra != action && ra != "*" {
+				continue
+			}
+			effect, _ := rule["effect"].(string)
+			if level, ok := strictness[effect]; ok {
+				floor = level
+			}
+		}
+		return floor
+	}
+	kept := make([]map[string]any, 0, len(incoming))
+	for _, rule := range incoming {
+		action, _ := rule["action"].(string)
+		effect, _ := rule["effect"].(string)
+		if strictness[effect] < floorFor(action) {
+			continue
+		}
+		kept = append(kept, rule)
+	}
+	return kept
+}
+
 // staleClaudeCodeDenyRules maps the cwd-relative home rules earlier releases
 // wrote to their home-anchored replacements (#5280).
 var staleClaudeCodeDenyRules = map[string]string{
@@ -187,24 +436,43 @@ var staleClaudeCodeDenyRules = map[string]string{
 // mergeClaudeCodePermissionsForPath seeds deny only when absent. Existing lists,
 // including an explicit empty list, belong to the user; reinjection must neither
 // replace them nor append defaults that undo a deliberately narrowed policy. It
-// only anchors stale package rules in place, dropping any duplicate.
+// anchors stale package deny rules in place and appends managed ask rules after
+// the user's ones, dropping duplicates on reinjection.
 func mergeClaudeCodePermissionsForPath(path string, base, overlay []byte) ([]byte, error) {
 	existing, err := filemerge.UnmarshalJSONObject(base)
 	if err != nil {
 		return filemerge.MergeJSONObjectsForPath(path, base, overlay)
 	}
 	permissions, _ := existing["permissions"].(map[string]any)
-	if _, exists := permissions["deny"]; !exists {
-		return filemerge.MergeJSONObjectsForPath(path, base, overlay)
-	}
 	defaults, err := filemerge.UnmarshalJSONObject(overlay)
 	if err != nil {
 		return nil, err
 	}
 	if defaultPermissions, ok := defaults["permissions"].(map[string]any); ok {
-		delete(defaultPermissions, "deny")
-		if deny, ok := permissions["deny"].([]any); ok {
-			defaultPermissions["deny"] = anchorStaleClaudeCodeDenyRules(deny)
+		if _, exists := permissions["deny"]; exists {
+			delete(defaultPermissions, "deny")
+			if deny, ok := permissions["deny"].([]any); ok {
+				defaultPermissions["deny"] = anchorStaleClaudeCodeDenyRules(deny)
+			}
+		}
+		if managedAsk, ok := defaultPermissions["ask"].([]any); ok {
+			if userAsk, ok := permissions["ask"].([]any); ok {
+				seen := make(map[string]bool, len(userAsk)+len(managedAsk))
+				combined := make([]any, 0, len(userAsk)+len(managedAsk))
+				for _, rules := range [][]any{userAsk, managedAsk} {
+					for _, rule := range rules {
+						name, _ := rule.(string)
+						if name != "" && seen[name] {
+							continue
+						}
+						if name != "" {
+							seen[name] = true
+						}
+						combined = append(combined, rule)
+					}
+				}
+				defaultPermissions["ask"] = combined
+			}
 		}
 	}
 	overlay, err = json.Marshal(defaults)

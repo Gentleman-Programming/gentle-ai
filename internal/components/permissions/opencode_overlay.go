@@ -7,8 +7,9 @@ import (
 )
 
 // openCodeOverlayJSON mirrors the Gentle Pi safety model for OpenCode (and
-// Kilocode): everything is allowed by design; recognized destructive commands
-// are confirmed (Pi confirm) or denied outright (Pi hard deny); remote shell
+// Kilocode): everything is allowed by design; recursive rm is always confirmed
+// (Pi confirm), other recognized destructive commands are confirmed or denied
+// outright (Pi hard deny); remote shell
 // utilities are denied outright across their escape forms (#4324); and
 // secret-bearing paths cannot be read or modified ("edit" covers the edit,
 // write, and patch tools).
@@ -82,8 +83,8 @@ var (
 		"/", "~", "~/*", "?HOME", "?HOME/*", "?{HOME}", "??HOME?",
 		".", "./", "..", "../",
 	}
-	// openCodeTrailingRMTargets are also denied as the last of several rm
-	// operands (for example `rm -rf build /`).
+	// openCodeTrailingRMTargets are also confirmed even as the last of several
+	// rm operands (for example `rm -rf build /`).
 	openCodeTrailingRMTargets = []string{"/", "~", "?HOME"}
 	// openCodeGitPrefixes cover git invoked directly or with -C <dir>.
 	openCodeGitPrefixes = []string{"git ", "git -C * "}
@@ -136,10 +137,10 @@ func buildOpenCodeOverlayJSON() []byte {
 		for _, flag := range flags {
 			ask(prefix + "rm " + flag + " *")
 			for _, target := range openCodeProtectedRMTargets {
-				deny(prefix + "rm " + flag + " " + target)
+				ask(prefix + "rm " + flag + " " + target)
 			}
 			for _, target := range openCodeTrailingRMTargets {
-				deny(prefix + "rm " + flag + " * " + target)
+				ask(prefix + "rm " + flag + " * " + target)
 			}
 		}
 	}

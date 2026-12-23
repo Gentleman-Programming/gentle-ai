@@ -616,6 +616,21 @@ func (r *syncRuntime) stagePlan() pipeline.StagePlan {
 	// Before routing guidance, which rewrites the same settings documents.
 	apply = append(apply, retiredOpenCodeSDDSettingsSteps("sync:agent:retire-sdd-settings:", r.homeDir, r.workspaceDir, r.scope, r.agentIDs, &r.changedFiles, r.state)...)
 
+	// Model assignments belong to the retained OpenCode sync route, not the
+	// retired SDD component. They must precede guidance because the OpenCode
+	// guidance step publishes managed agent files and reads their pins from
+	// settings before retiring the assigned entries.
+	if len(r.selection.ModelAssignments) > 0 {
+		for _, adapter := range adapters {
+			if adapter.Agent() == model.AgentOpenCode {
+				apply = append(apply, openCodeModelAssignmentSyncStep{
+					path:        syncOpenCodeSettingsPath(r.homeDir, r.workspaceDir, r.scope, adapter),
+					assignments: r.selection.ModelAssignments, changedFiles: &r.changedFiles,
+				})
+			}
+		}
+	}
+
 	// Routing guidance is refreshed per agent and outside the component loop, for
 	// the same reason install schedules it there: a persisted selection without
 	// any optional component must still leave every agent able to choose an
@@ -647,20 +662,6 @@ func (r *syncRuntime) stagePlan() pipeline.StagePlan {
 			scope:            r.scope,
 			changedFiles:     &r.changedFiles,
 		})
-	}
-
-	// Model assignments belong to the retained OpenCode sync route, not the
-	// retired SDD component. Run after guidance so both updates to opencode.json
-	// are included in the same sync transaction.
-	if len(r.selection.ModelAssignments) > 0 {
-		for _, adapter := range adapters {
-			if adapter.Agent() == model.AgentOpenCode {
-				apply = append(apply, openCodeModelAssignmentSyncStep{
-					path:        syncOpenCodeSettingsPath(r.homeDir, r.workspaceDir, r.scope, adapter),
-					assignments: r.selection.ModelAssignments, changedFiles: &r.changedFiles,
-				})
-			}
-		}
 	}
 
 	// Retire remaining markers only after routing has consumed them as ownership
@@ -844,12 +845,34 @@ func syncBackupTargetsScoped(homeDir, workspaceDir string, scope InstallScope, s
 		}
 	}
 	for _, adapter := range adapters {
+		dir := adapter.SubAgentsDir(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))
 		if names := reviewassets.NativeAgentFileNames(adapter.Agent()); len(names) > 0 {
-			dir := adapter.SubAgentsDir(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))
 			paths[filepath.Join(dir, reviewassets.OwnershipLedgerFilename)] = struct{}{}
 			for _, name := range names {
 				paths[filepath.Join(dir, name)] = struct{}{}
 			}
+		}
+		// OpenCode's wholesale-managed agent files and ledger are written by
+		// the routing step, outside the reviewassets native-agent manifest.
+		// Pass the effective settings candidates so the native rules sidecar
+		// next to project settings is snapshotted too.
+		var settingsCandidates []string
+		if adapter.Agent() == model.AgentOpenCode && workspaceDir != "" {
+			if scope == ScopeWorkspace {
+				settingsCandidates = []string{
+					filepath.Join(workspaceDir, "opencode.json"),
+					filepath.Join(workspaceDir, "opencode.jsonc"),
+				}
+			} else {
+				settingsCandidates = []string{openCodeLoadedSettingsPath(homeDir, workspaceDir, adapter)}
+			}
+			configDir := filepath.Dir(dir)
+			settingsCandidates = append(settingsCandidates,
+				filepath.Join(configDir, "opencode.jsonc"),
+				filepath.Join(configDir, "opencode.json"))
+		}
+		for _, path := range openCodeManagedAgentBackupPaths(dir, adapter.Agent(), settingsCandidates...) {
+			paths[path] = struct{}{}
 		}
 		if adapter.Agent() == model.AgentPi {
 			paths[adapter.SystemPromptFile(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))] = struct{}{}
@@ -1212,32 +1235,52 @@ func (s openCodeModelAssignmentSyncStep) Run() error {
 	for _, name := range custom {
 		allowed[name] = true
 	}
+	original, err := os.ReadFile(s.path)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read OpenCode settings: %w", err)
+	}
+	var root map[string]any
+	if len(original) > 0 {
+		root, err = filemerge.UnmarshalJSONObject(original)
+		if err != nil {
+			return fmt.Errorf("refuse to change malformed OpenCode settings: %w", err)
+		}
+	}
+	// Native V2 documents define agents under the plural map; discovered
+	// custom agents there must receive their model assignment in that same
+	// map. Legacy documents keep the singular key.
+	native := opencodeactivation.NativeConfig(root)
+	agentsKey := "agent"
+	if native {
+		agentsKey = "agents"
+	}
+	existingAgents, _ := root[agentsKey].(map[string]any)
 	agents := make(map[string]any)
 	for name, assignment := range s.assignments {
 		if !allowed[name] || assignment.ProviderID == "" || assignment.ModelID == "" {
 			continue
 		}
+		effort := assignment.Effort
+		if effort == "" {
+			if existing, ok := existingAgents[name].(map[string]any); ok {
+				effort = existingAssignmentEffort(existing)
+			}
+		}
 		entry := map[string]any{"model": assignment.FullID()}
-		// Omitting variant on an effortless custom assignment preserves the
-		// user's own value; an explicit picker effort may replace it (#3262).
-		if assignment.Effort != "" {
-			entry["variant"] = assignment.Effort
+		// Native selectors carry effort as a `#variant` suffix so the
+		// host-facing config reader observes it; legacy documents keep the
+		// separate variant field.
+		if native && effort != "" {
+			entry["model"] = assignment.FullID() + "#" + effort
+		} else if !native && effort != "" && assignment.Effort != "" {
+			entry["variant"] = effort
 		}
 		agents[name] = entry
 	}
 	if len(agents) == 0 {
 		return nil
 	}
-	original, err := os.ReadFile(s.path)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read OpenCode settings: %w", err)
-	}
-	if len(original) > 0 {
-		if _, err := filemerge.UnmarshalJSONObject(original); err != nil {
-			return fmt.Errorf("refuse to change malformed OpenCode settings: %w", err)
-		}
-	}
-	overlay, err := json.Marshal(map[string]any{"agent": agents})
+	overlay, err := json.Marshal(map[string]any{agentsKey: agents})
 	if err != nil {
 		return fmt.Errorf("marshal OpenCode model assignments: %w", err)
 	}
@@ -1262,6 +1305,14 @@ func (s openCodeModelAssignmentSyncStep) Run() error {
 		return fmt.Errorf("write OpenCode model assignments: %w", err)
 	}
 	return nil
+}
+
+func existingAssignmentEffort(entry map[string]any) string {
+	if parsed, ok := model.ParseModelReference(entry["model"]); ok && parsed.Effort != "" {
+		return parsed.Effort
+	}
+	effort, _ := entry["variant"].(string)
+	return effort
 }
 
 type componentSyncStep struct {

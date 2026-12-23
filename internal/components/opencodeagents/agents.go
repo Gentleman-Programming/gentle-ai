@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
@@ -100,15 +101,25 @@ func Entry(spec Spec) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read embedded prompt for %q: %w", spec.Name, err)
 	}
-	if spec.Name == "gentle-ai-verify" {
-		// Inline carriers must work even when no skills component is selected.
-		method, err := assets.Read("skills/_shared/verify-method.md")
-		if err != nil {
-			return nil, fmt.Errorf("read shared verification method: %w", err)
-		}
-		prompt = strings.ReplaceAll(prompt, "{{GENTLE_AI_VERIFY_METHOD}}", method)
+	prompt, err = inlineVerifyMethod(spec.Name, prompt)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"mode": "subagent", "hidden": !strings.HasPrefix(spec.Name, "gentle-ai-"), "description": spec.Description, "prompt": prompt, "permission": spec.Permission}, nil
+}
+
+// inlineVerifyMethod resolves the shared-method carrier for the verifier in both entry shapes. The
+// inlined carriers must work even when no skills component is selected, and the native V2 entry must
+// carry the same method as the legacy one because OpenCode V2 runs the emitted agent file.
+func inlineVerifyMethod(name, prompt string) (string, error) {
+	if name != "gentle-ai-verify" {
+		return prompt, nil
+	}
+	method, err := assets.Read("skills/_shared/verify-method.md")
+	if err != nil {
+		return "", fmt.Errorf("read shared verification method: %w", err)
+	}
+	return strings.ReplaceAll(prompt, "{{GENTLE_AI_VERIFY_METHOD}}", method), nil
 }
 
 // The worker's v5.0.0 and v4.5.0 prompts had different handoffs after the
@@ -192,6 +203,207 @@ func Refuter() map[string]any {
 }
 func Validator() map[string]any {
 	return map[string]any{"mode": "subagent", "hidden": true, "description": "Targeted read-only validator for provider-issued review checks", "prompt": "Execute only the Go-issued targeted validation. Do not edit files or delegate. Inspect only the frozen candidate using the provided gentle-ai review inspect-candidate command, not the live worktree. Return exactly the requested JSON.", "permission": map[string]any{"write": "deny", "edit": "deny", "task": "deny", "bash": map[string]any{"gentle-ai review inspect-candidate --purpose targeted-validation *": "allow", "*": "deny"}}}
+}
+
+// nativeActions maps V1 permission actions to their native OpenCode V2 names.
+// Unknown actions pass through unchanged.
+var nativeActions = map[string]string{"bash": "shell", "task": "subagent", "write": "edit", "patch": "edit"}
+
+// nativeSortKey places the catch-all before every specific resource. The host
+// evaluates rules in order with the last match winning, and quoted commands
+// sort before "*" in plain byte order; without this a trailing "*" allow would
+// override the specific denies it is meant to sit behind.
+func nativeSortKey(resource string) string {
+	if resource == "*" {
+		return ""
+	}
+	return resource
+}
+
+// NativeRules converts a V1 permission object into the ordered native
+// `permissions` rule list. OpenCode evaluates rule lists in order and the last
+// matching rule wins, so the catch-all is emitted first and the remaining
+// rules follow byte order, preserving the V1 object's precedence.
+func NativeRules(permission map[string]any) []map[string]any {
+	type rule struct{ action, resource, effect string }
+	var rules []rule
+	add := func(action, resource, effect string) {
+		if mapped, ok := nativeActions[action]; ok {
+			action = mapped
+		}
+		rules = append(rules, rule{action, resource, effect})
+	}
+	for action, value := range permission {
+		switch typed := value.(type) {
+		case string:
+			add(action, "*", typed)
+		case bool:
+			if typed {
+				add(action, "*", "allow")
+			} else {
+				add(action, "*", "deny")
+			}
+		case map[string]any:
+			for resource, effect := range typed {
+				switch e := effect.(type) {
+				case string:
+					add(action, resource, e)
+				case bool:
+					if e {
+						add(action, resource, "allow")
+					} else {
+						add(action, resource, "deny")
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(rules, func(i, j int) bool {
+		if rules[i].action != rules[j].action {
+			return rules[i].action < rules[j].action
+		}
+		return nativeSortKey(rules[i].resource) < nativeSortKey(rules[j].resource)
+	})
+	// V1 maps can carry two actions that map to the same native action (for
+	// example write and edit); drop the resulting duplicate rules.
+	seen := make(map[string]bool, len(rules))
+	unique := rules[:0]
+	for _, r := range rules {
+		key := r.action + "\x00" + r.resource + "\x00" + r.effect
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		unique = append(unique, r)
+	}
+	out := make([]map[string]any, 0, len(unique))
+	for _, r := range unique {
+		out = append(out, map[string]any{"action": r.action, "resource": r.resource, "effect": r.effect})
+	}
+	return out
+}
+
+// NativeEntry renders spec as a native OpenCode V2 agent entry: the embedded
+// prompt moves to `system` and the V1 permission object becomes an ordered
+// native `permissions` rule list.
+func NativeEntry(spec Spec) (map[string]any, error) {
+	prompt, err := assets.Read("opencode/agents/" + spec.Name + ".md")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded prompt for %q: %w", spec.Name, err)
+	}
+	prompt, err = inlineVerifyMethod(spec.Name, prompt)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"mode": "subagent", "hidden": true, "description": spec.Description, "system": prompt, "permissions": NativeRules(spec.Permission)}, nil
+}
+
+// NativeRefuter renders the review refuter as a native OpenCode V2 entry.
+func NativeRefuter() map[string]any {
+	refuter := Refuter()
+	rules, _ := refuter["permission"].(map[string]any)
+	return map[string]any{"mode": "subagent", "hidden": true, "description": refuter["description"], "system": refuter["prompt"], "permissions": NativeRules(rules)}
+}
+
+// NativeValidator renders the review validator as a native OpenCode V2 entry.
+func NativeValidator() map[string]any {
+	validator := Validator()
+	rules, _ := validator["permission"].(map[string]any)
+	return map[string]any{"mode": "subagent", "hidden": true, "description": validator["description"], "system": validator["prompt"], "permissions": NativeRules(rules)}
+}
+
+// NativeEntryByName renders the native settings-entry shape for one managed
+// subagent by name.
+func NativeEntryByName(agent model.AgentID, name string) (map[string]any, error) {
+	for _, spec := range Parity(agent) {
+		if spec.Name == name {
+			return NativeEntry(spec)
+		}
+	}
+	if model.SupportsReceiptDrivenDevelopment(agent) && name == "review-refuter" {
+		return NativeRefuter(), nil
+	}
+	if agent == model.AgentOpenCode && name == "review-validator" {
+		return NativeValidator(), nil
+	}
+	return nil, fmt.Errorf("unknown managed subagent %q for %q", name, agent)
+}
+
+// MergeRulesByPrecedence inserts incoming rules into existing rules so the
+// effective decision of every existing rule is preserved under the
+// last-matching-rule semantics: each incoming rule is placed before the first
+// compatible existing rule that is stricter than it or whose resource sorts
+// equal or after it, with the catch-all sorting first so a trailing allow
+// cannot defeat specific denies; an existing action-"*" rule is compatible
+// with every action.
+// Existing rules are never reordered, merged, or dropped —
+// collapsing a duplicate triple can flip the effective decision (an
+// allow → deny → allow sequence for one resource would lose its final
+// allow). An incoming rule whose exact triple already exists is skipped,
+// making repeated merges idempotent.
+func MergeRulesByPrecedence(existing, incoming []map[string]any) []map[string]any {
+	merged := make([]map[string]any, 0, len(existing)+len(incoming))
+	for _, rule := range existing {
+		if rule != nil {
+			merged = append(merged, rule)
+		}
+	}
+	triple := func(r map[string]any) string {
+		action, _ := r["action"].(string)
+		resource, _ := r["resource"].(string)
+		effect, _ := r["effect"].(string)
+		return action + "\x00" + resource + "\x00" + effect
+	}
+	// Seed with the existing triples: an incoming rule whose exact triple is
+	// already in the list is skipped, so repeated merges are idempotent.
+	seen := make(map[string]bool, len(merged)+len(incoming))
+	for _, rule := range merged {
+		seen[triple(rule)] = true
+	}
+	actionResource := func(r map[string]any) (string, string) {
+		action, _ := r["action"].(string)
+		resource, _ := r["resource"].(string)
+		return action, resource
+	}
+	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
+	level := func(r map[string]any) int {
+		effect, _ := r["effect"].(string)
+		return strictness[effect]
+	}
+	for _, in := range incoming {
+		if in == nil {
+			continue
+		}
+		key := triple(in)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		action, resource := actionResource(in)
+		inLevel := level(in)
+		idx := len(merged)
+		for i, rule := range merged {
+			ra, rr := actionResource(rule)
+			// The host matches action "*" against every action, so such an
+			// existing rule is compatible with all incoming actions.
+			if ra != action && ra != "*" && action != "*" {
+				if ra > action {
+					idx = i
+					break
+				}
+				continue
+			}
+			// Position before any stricter compatible user rule, even when its
+			// resource sorts first: resource order alone would let a narrower
+			// managed ask override a broader user deny under findLast.
+			if level(rule) > inLevel || nativeSortKey(rr) >= nativeSortKey(resource) {
+				idx = i
+				break
+			}
+		}
+		merged = append(merged[:idx], append([]map[string]any{in}, merged[idx:]...)...)
+	}
+	return merged
 }
 
 // GentlemanShape recognizes the persona overlay for this runtime, without
@@ -311,4 +523,41 @@ func Shape(name string, entry map[string]any) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// NativeShape reports whether entry matches the shipped native template for
+// name, ignoring model and variant pins. Unlike Shape it compares against the
+// native V2 template (NativeEntry) and has no released-prompt fallback: the
+// native writers and this comparison ship together, so no earlier release
+// could have written a native entry that differs from the current template.
+func NativeShape(name string, entry map[string]any) (bool, error) {
+	var want map[string]any
+	for _, spec := range parity {
+		if spec.Name == name {
+			var err error
+			want, err = NativeEntry(spec)
+			if err != nil {
+				return false, err
+			}
+			break
+		}
+	}
+	if want == nil {
+		return false, nil
+	}
+	comparable := make(map[string]any, len(entry))
+	for k, v := range entry {
+		if k != "model" && k != "variant" {
+			comparable[k] = v
+		}
+	}
+	got, err := json.Marshal(comparable)
+	if err != nil {
+		return false, err
+	}
+	expected, err := json.Marshal(want)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(got, expected), nil
 }
