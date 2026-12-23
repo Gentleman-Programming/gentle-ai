@@ -266,6 +266,30 @@ func TestReviewAssessCommittedOnlyBaseDiffMatchesStart(t *testing.T) {
 	}
 }
 
+// TestReviewAssessCountsAMoveAsItsAuthoredLines is issue #6331's advisory
+// number: a moved file was reported as a full delete plus a full insert.
+func TestReviewAssessCountsAMoveAsItsAuthoredLines(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	content := strings.Repeat("moved line\n", 100)
+	writeReviewStartCandidate(t, repo, "old.txt", content, 0o644)
+	runReviewCLIGit(t, repo, "commit", "-qm", "add file")
+	runReviewCLIGit(t, repo, "mv", "old.txt", "new.txt")
+	writeReviewStartCandidate(t, repo, "new.txt", content+"added line\n", 0o644)
+
+	var output bytes.Buffer
+	if err := RunReview([]string{"assess", "--cwd", repo, "--json"}, &output); err != nil {
+		t.Fatalf("review assess: %v\n%s", err, output.String())
+	}
+	var assessed ReviewAssessmentResult
+	if err := json.Unmarshal(output.Bytes(), &assessed); err != nil {
+		t.Fatal(err)
+	}
+	if assessed.ChangedLines != 1 || assessed.ChangedPaths != 2 {
+		t.Fatalf("review assess = %d lines in %d paths, want 1 line in 2 paths", assessed.ChangedLines, assessed.ChangedPaths)
+	}
+}
+
 // TestReviewAssessUnbuildableCandidateNamesResolution proves an unbuildable
 // candidate (an unresolvable --base-ref) fails closed with a message naming a
 // literal `gentle-ai review assess ...` resolution, per the refusal ratchet

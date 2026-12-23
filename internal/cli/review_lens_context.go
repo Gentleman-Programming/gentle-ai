@@ -662,6 +662,18 @@ func reviewLensContextOmitsContent(entry reviewtransaction.ChangedPathManifestEn
 	return entry.Generated && !reviewtransaction.IsDependencyLockCandidatePath(entry.Path)
 }
 
+// reviewLensContextMoveNote replaces the patch of a moved file's old path in
+// what a lens or another provider role is given. A rename patch covers both
+// paths, so it is delivered once, under the new path (issue #6331). A new path
+// that omits its content cannot carry it, so the old one keeps the patch.
+func reviewLensContextMoveNote(frozen reviewtransaction.FrozenCandidateContext, entry reviewtransaction.ChangedPathManifestEntry) (string, bool) {
+	moved, ok := frozen.RenamedTo(entry)
+	if !ok || reviewLensContextOmitsContent(moved) {
+		return "", false
+	}
+	return "Moved to " + moved.Path + "; its patch covers both paths.\n", true
+}
+
 func reviewLensContextGeneratedSummaryFor(index int, entry reviewtransaction.ChangedPathManifestEntry, frozen reviewtransaction.FrozenCandidateContext, stats map[string]reviewLensContextNumstatEntry) ([]byte, error) {
 	oldObjectID, newObjectID, ok := frozen.CandidatePathObjectIDs(index)
 	if !ok {
@@ -801,6 +813,9 @@ func reviewLensContextBlock(
 		// a no-partial-evidence rule exist to prevent.
 		if len(bytes.TrimSpace(payload)) == 0 && !entry.ModeOnly && !entry.Deleted {
 			return nil, reviewLensContextRefusal("lens_context_empty_patch", reviewLensContextEmptyPatchAction)
+		}
+		if note, moved := reviewLensContextMoveNote(frozen, entry); moved {
+			payload = []byte(note)
 		}
 		if err := consume(fmt.Sprintf("%s %d %s", reviewLensContextPatch, index, entry.Path), reviewLensContextPatch+"_END", payload); err != nil {
 			return nil, err
