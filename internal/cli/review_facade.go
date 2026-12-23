@@ -499,26 +499,19 @@ type facadeRefuterOutcome struct {
 	ProofRefs []string                          `json:"proof_refs"`
 }
 
-var reviewFacadeOperationTimeout = 25 * time.Second
-
-// reviewFacadeStartOperationTimeout is the deadline for review.start only.
-// START performs full candidate construction (snapshot, hashing, frozen
-// context) over the real workspace, which can exceed the shared 25s facade
-// deadline for a valid large candidate. It is a fixed constant, not a
-// configurable timeout framework: every other operation keeps using
-// reviewFacadeOperationTimeout unchanged, including the two existing tests
-// that mutate that var directly.
-const reviewFacadeStartOperationTimeout = 120 * time.Second
-
-// reviewFacadeOperationDeadline selects the operation-scoped deadline.
-// review.start uses its own larger constant; every other operation keeps the
-// shared reviewFacadeOperationTimeout var byte-identical.
-func reviewFacadeOperationDeadline(operation string, _ []string) time.Duration {
-	if operation == "review.start" {
-		return reviewFacadeStartOperationTimeout
-	}
-	return reviewFacadeOperationTimeout
-}
+// reviewFacadeOperationTimeout is the single operation-scoped deadline every
+// negotiated review operation shares.
+//
+// It is deliberately not per-operation. A bound STATUS performs the same
+// repository work as START (identity resolution, snapshot construction,
+// base-range derivation, predecessor ancestry), so a smaller STATUS budget
+// aborts legitimate candidates on slow hosts -- Windows process spawn and ACL
+// cost, large repositories, accumulated review stores -- while START proceeds.
+// That asymmetry is the reported class in #4655, #5464, #5595, #6304, #6336,
+// #6355 and #6391, whose envelopes all read `phase: pre_native` with
+// `cause: context deadline exceeded`. One generous budget keeps the hang guard
+// without reserving headroom for a single verb.
+var reviewFacadeOperationTimeout = 120 * time.Second
 
 var reviewFacadeCommandRunner = runReviewCommandContext
 
@@ -623,10 +616,14 @@ func RunReview(args []string, stdout io.Writer) error {
 		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), reviewFacadeOperationDeadline(operation, args[1:]))
+	ctx, cancel := context.WithTimeout(context.Background(), reviewFacadeOperationTimeout)
 	defer cancel()
+	// The collector is attached for every status evaluation, not only when the
+	// operator opts into the diagnostic: a deadline failure must name the phase
+	// it died in, and the reports that reach the tracker otherwise carry only
+	// `cause: context deadline exceeded`. Emission to stderr stays opt-in.
 	var statusTimings *reviewtransaction.StatusPhaseTimings
-	if operation == "review.status" && reviewStatusPhaseTimingsEnabled(args[1:]) {
+	if operation == "review.status" {
 		statusTimings = reviewtransaction.NewStatusPhaseTimings()
 		ctx = reviewtransaction.WithStatusPhaseTimings(ctx, statusTimings)
 	}
@@ -651,14 +648,18 @@ func RunReview(args []string, stdout io.Writer) error {
 			runErr = ctx.Err()
 		}
 	}
-	if statusTimings != nil {
+	if statusTimings != nil && reviewStatusPhaseTimingsEnabled(args[1:]) {
 		emitReviewStatusPhaseTimings(statusTimings)
 	}
 	if runErr == nil {
 		_, err := io.Copy(stdout, &output)
 		return err
 	}
-	if statusTimings != nil {
+	// The summary rides the cause when the operator asked for it, and always when
+	// the operation died on its deadline: that is the only failure shape where it
+	// explains the outcome. Other failures keep the plain error so the contracted
+	// and uncontracted existence checks stay byte-identical.
+	if statusTimings != nil && (reviewStatusPhaseTimingsEnabled(args[1:]) || errors.Is(runErr, context.DeadlineExceeded)) {
 		runErr = fmt.Errorf("%w (%s)", runErr, statusTimings.Snapshot().FormatSummary())
 	}
 	failure := newReviewIntegrationFailure(operation, args[1:], runErr)

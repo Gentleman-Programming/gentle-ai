@@ -9,7 +9,8 @@ import (
 
 // RenderShellPlan lists the installation steps the host worker will complete in
 // order after the terminal is restored. It grants no installation authority.
-func RenderShellPlan(steps []string, width, height int) string {
+// A short terminal drops steps before the telemetry choice and the controls.
+func RenderShellPlan(steps []string, width, height int, telemetry ...string) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
@@ -17,9 +18,12 @@ func RenderShellPlan(steps []string, width, height int) string {
 	for index, step := range steps {
 		lines = append(lines, fmt.Sprintf("  %d. %s", index+1, step))
 	}
-	lines = append(lines, "", styles.HelpStyle.Render("Enter: install • Esc: back"))
-	if len(lines) > height {
-		lines = lines[:height]
+	var footer []string
+	if len(telemetry) > 0 {
+		footer = append([]string{""}, telemetry...)
 	}
-	return strings.Join(lines, "\n")
+	footer = append(footer, "", styles.HelpStyle.Render("Enter: install • Esc: back"))
+	footer = footer[max(0, len(footer)-height):]
+	lines = lines[:min(len(lines), height-len(footer))]
+	return strings.Join(append(lines, footer...), "\n")
 }

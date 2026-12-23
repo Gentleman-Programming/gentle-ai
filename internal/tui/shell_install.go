@@ -44,13 +44,20 @@ type shellInstallRun struct {
 	cancelled     bool
 	publishing    bool
 	notice        string
+	recheck       chan struct{}
+	wasActive     bool
+	reopening     bool
 }
 
 const shellPublicationNotice = "Publication has started and cannot be cancelled: interrupting it could leave a partial installation. Wait for it to finish."
 
 type shellInstallTick struct{}
 
+type shellReopenResult struct{ err error }
+
 type shellInstallEvent struct {
+	recheck  chan struct{}
+	active   bool
 	progress shellinstaller.UserInstallProgress
 	done     bool
 	err      error
@@ -93,6 +100,15 @@ type shellRootRiskPrompt struct {
 	request  shellinstaller.UserInstallRequest
 	fallback bool
 	input    string
+}
+
+// offerInstallTelemetry shows the saved setting, or the choice the user already
+// made in this session: going back never loses a pending opt-out.
+func (m Model) offerInstallTelemetry() Model {
+	if m.installTelemetry == nil {
+		m.installTelemetry = cli.LoadInstallTelemetry()
+	}
+	return m
 }
 
 // requestShellInstall routes every host TUI launch through the root gate:
@@ -139,6 +155,10 @@ func (m Model) updateShellRootRisk(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) launchShellInstall(request shellinstaller.UserInstallRequest, fallback bool) (tea.Model, tea.Cmd) {
+	saved, ok := m.installTelemetry.Save()
+	if m.installTelemetry = saved; !ok {
+		return m, nil // The plan stays open and shows why.
+	}
 	if fallback {
 		_ = os.Setenv("GENTLE_AI_MAIN_FALLBACK", "1")
 	} else {
@@ -152,7 +172,9 @@ func (m Model) launchShellInstall(request shellinstaller.UserInstallRequest, fal
 	steps[0].State = "running"
 	events := make(chan shellInstallEvent, 32)
 	ctx, cancel := context.WithCancel(context.Background())
-	m.shellInstallRun = &shellInstallRun{steps: steps, cancel: cancel}
+	// Retrying the same Main request is still part of this update.
+	wasActive := fallback && m.shellInstallRun != nil && m.shellInstallRun.wasActive
+	m.shellInstallRun = &shellInstallRun{steps: steps, cancel: cancel, wasActive: wasActive}
 	m.shellInstallEvents = events
 	m.shellPlan, m.shellPlanRequest = nil, shellinstaller.UserInstallRequest{}
 	runner := m.shellInstallRunner
@@ -167,11 +189,31 @@ func (m Model) launchShellInstall(request shellinstaller.UserInstallRequest, fal
 		// Its context is cancelled only by a confirmed cancel the TUI accepted
 		// before it saw the publish step.
 		defer cancel()
+		defer close(events)
+		if request.Destination != "" && request.Destination == os.Getenv("GENTLE_AI_RECONFIGURE_TARGET") {
+			for {
+				active, err := shellinstaller.UserUpdatePreflight(request.Destination)
+				if ctx.Err() != nil {
+					events <- shellInstallEvent{done: true, err: ctx.Err()}
+					return
+				}
+				if err == nil {
+					break
+				}
+				recheck := make(chan struct{})
+				events <- shellInstallEvent{recheck: recheck, active: active, err: err}
+				select {
+				case <-recheck:
+				case <-ctx.Done():
+					events <- shellInstallEvent{done: true, err: ctx.Err()}
+					return
+				}
+			}
+		}
 		err := runner(ctx, request, func(progress shellinstaller.UserInstallProgress) {
 			events <- shellInstallEvent{progress: progress}
 		})
 		events <- shellInstallEvent{done: true, err: err}
-		close(events)
 	}()
 	return m, waitShellInstallEvent(events)
 }
@@ -342,6 +384,7 @@ func (m Model) beginShellUpdateInstall(install shellinstaller.UserShellInstall, 
 	m.shellPlanRequest = request
 	m.shellPlanConfig = nil
 	m.shellPlan = shellUpdatePlanSteps(scope)
+	m.installTelemetry = nil // An update offers no telemetry choice.
 	m.shellInstallModel = cli.NewShellInstallModelWithExperience(nil, profile)
 	m.shellUpdate = nil
 	return m, nil
@@ -927,6 +970,12 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if run == nil {
 			return m, nil
 		}
+		if event.recheck != nil && !run.cancelled {
+			run.recheck, run.notice = event.recheck, event.err.Error()
+			run.wasActive = run.wasActive || event.active
+			run.confirmCancel = false
+			return m, nil
+		}
 		if event.done {
 			run.done, run.err = true, event.err
 			run.confirmCancel, run.notice = false, ""
@@ -985,13 +1034,30 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, waitShellInstallEvent(m.shellInstallEvents)
 	}
-	key, ok := msg.(tea.KeyMsg)
-	if !ok {
-		return m, nil
-	}
 	run := m.shellInstallRun
 	if run == nil {
 		return m, nil
+	}
+	if result, ok := msg.(shellReopenResult); ok && run.reopening {
+		run.reopening = false
+		return m.finishShellReopen(result.err)
+	}
+	key, ok := msg.(tea.KeyMsg)
+	if !ok || run.reopening {
+		return m, nil
+	}
+	if run.recheck != nil {
+		switch key.Type {
+		case tea.KeyEnter:
+			close(run.recheck)
+		case tea.KeyEsc, tea.KeyCtrlC:
+			run.cancelled = true
+			run.cancel()
+		default:
+			return m, nil
+		}
+		run.recheck, run.notice = nil, ""
+		return m, waitShellInstallEvent(m.shellInstallEvents)
 	}
 	if !run.done {
 		// The worker owns the operation; no key can claim completion, and a
@@ -1018,6 +1084,13 @@ func (m Model) updateShellInstallRun(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shellInstallSelection = cli.ShellInstallSelection{}
 		m.setScreen(ScreenWelcome)
 		return m, nil
+	}
+	if run.wasActive && !run.cancelled && key.String() == "r" {
+		run.wasActive, run.reopening = false, true
+		run.notice = "Reopening Gentle Shell…"
+		clearShellRunEnvironment()
+		target := m.shellInstallSelection.Request.Destination
+		return m, reopenShell(target)
 	}
 	if key.Type != tea.KeyEnter {
 		return m, nil
@@ -1062,10 +1135,21 @@ func (run *shellInstallRun) runNotice() string {
 	return run.notice
 }
 
-// shellInstallScreenView renders a running install with its cancel notice;
-// every other state keeps the shared shell installer view.
+// shellInstallScreenView keeps the update actions visible above the shared
+// completion screen, including while the rose is opening.
 func (m Model) shellInstallScreenView() string {
 	run := m.shellInstallRun
+	if run != nil && run.recheck != nil {
+		return screens.RenderShellUpdateBusy(run.notice, m.Width, m.Height)
+	}
+	if run != nil && run.done && run.err == nil && !run.cancelled && (run.wasActive || run.notice != "") {
+		notice := run.notice
+		if run.wasActive {
+			notice = shellReopenOffer
+		}
+		m.Height-- // Reserve a line on this copy of the model.
+		return screens.RenderShellUpdateNotice(notice, m.Width) + "\n" + m.shellInstallView()
+	}
 	if run == nil || run.done || len(m.shellDetected) > 0 || m.shellUpdate != nil || m.shellManage != nil {
 		return m.shellInstallView()
 	}
@@ -1106,6 +1190,10 @@ func (m Model) updateShellInstall(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.shellPlan != nil {
 		key, ok := msg.(tea.KeyMsg)
 		if !ok {
+			return m, nil
+		}
+		if key.String() == "t" {
+			m.installTelemetry = m.installTelemetry.Toggle()
 			return m, nil
 		}
 		switch key.Type {
@@ -1149,7 +1237,7 @@ func (m Model) updateShellInstall(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Reuse the existing physical-confirmation path, never a worker.
 			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}}
 		case 1:
-			m.shellInstallModel = cli.NewShellInstallModelWithRequest(nil, before.Request)
+			m.shellInstallModel = cli.EditShellInstallModel(m.shellInstallModel)
 			m.shellInstallModel, _ = m.shellInstallModel.Update(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 			m.shellInstallSelection = cli.ShellInstallSelection{}
 			m.shellReadyCursor, m.shellReadyOffset = 0, 0

@@ -517,7 +517,7 @@ installation, gentle-ai does exactly one thing: it prints this line to
 stderr, synchronously, in that same command —
 
 ```text
-Gentle AI sends anonymous usage metrics (version, OS, agents, counters) and may send anonymous runtime usage from supported Pi/OpenCode/Codex integrations (public model, effort, agent class, available token usage, timing, error categories); runtime usage is never stored locally; run gentle-ai telemetry disable to opt out.
+Gentle AI sends anonymous usage metrics (version, OS, agents, counters) and may send anonymous runtime usage from supported Pi/OpenCode/Codex integrations (public model, effort, agent class, available token usage, timing, error categories); runtime usage is never stored locally; run gentle-ai telemetry disable to opt out. Privacy policy: https://github.com/Gentleman-Programming/gentle-ai/blob/main/docs/privacy.md
 ```
 
 — and stores a locally generated `install_id`. **Nothing is sent on that
@@ -555,7 +555,7 @@ Telemetry respects, in this order:
 3. `CI` or `GITHUB_ACTIONS` set to anything but empty, `0`, or `false` (most CI providers export one of them)
 
 Legacy install/heartbeat builds without a release identity (`gentle-ai --version` reporting `dev` or `0.0.0-dev`, which is what a plain `go build` or a test harness produces) never send those events or write their telemetry state; the legacy collector refuses such versions too. Pseudo-versions from `go install ...@main` carry a commit stamp and count as real installs. Runtime observations carry no version and use the existing enrolled policy checks above.
-4. `gentle-ai telemetry disable`
+4. `gentle-ai telemetry disable`, `gentle-ai install --no-telemetry`, or turning telemetry off where the interactive installer asks you to confirm. All three save the same local opt-out
 
 Any one of these disables sending; nothing else needs to change. Re-enable a
 local opt-out with `gentle-ai telemetry enable`.

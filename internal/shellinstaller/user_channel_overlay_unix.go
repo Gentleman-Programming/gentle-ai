@@ -27,15 +27,25 @@ var (
 	userUnixOverlayVerify = func(ctx context.Context, root string, manifest userManifest) error {
 		return userVerifyInstalledGlobal(ctx, root, manifest)
 	}
-	userUnixOverlayAcquire = func(ctx context.Context, root string) (userSnapshotArtifact, error) {
+	userUnixOverlayDownload = func(ctx context.Context) (userSnapshotArtifact, []byte, error) {
 		artifact, data, err := userMainSnapshot(ctx)
 		if err != nil {
-			return userSnapshotArtifact{}, err
+			return userSnapshotArtifact{}, nil, err
 		}
 		// The Main snapshot is validated exactly like the fresh-install path
 		// before anything is staged into the published tree.
 		if _, err := userMainSourceFiles(ctx, data, artifact); err != nil {
-			return userSnapshotArtifact{}, errors.Join(err, errors.New("fresh Main snapshot validation refused"))
+			return userSnapshotArtifact{}, nil, errors.Join(err, errors.New("fresh Main snapshot validation refused"))
+		}
+		return artifact, data, nil
+	}
+	userUnixOverlayAcquire = func(ctx context.Context, root string) (userSnapshotArtifact, error) {
+		artifact, data, err := userUnixOverlayDownload(ctx)
+		if err != nil {
+			return userSnapshotArtifact{}, err
+		}
+		if err := userCheckShellProcesses(root); err != nil {
+			return userSnapshotArtifact{}, err
 		}
 		if err := userStageMainArchive(ctx, root, artifact, data); err != nil {
 			return userSnapshotArtifact{}, err
@@ -136,6 +146,9 @@ func userUnixChannelOverlay(ctx context.Context, req UserInstallRequest) (result
 	if err := userUnixOverlayVerify(ctx, root, manifest); err != nil {
 		return UserInstallResult{}, true, fmt.Errorf("Unix channel overlay refused: installed tree verification failed: %w", err)
 	}
+	if err := userCheckShellProcesses(root); err != nil {
+		return UserInstallResult{}, true, err
+	}
 	rollback := &userUnixOverlayRollback{}
 	rebound := manifest
 	committed := false
@@ -202,6 +215,9 @@ func userUnixOverlayStableToMain(ctx context.Context, root string, manifest user
 		return manifest, err
 	}
 	if err := userUnixOverlayCompose(ctx, root, manifest, artifact); err != nil {
+		return manifest, err
+	}
+	if err := userCheckShellProcesses(root); err != nil {
 		return manifest, err
 	}
 	if err := userUnixOverlaySelectSDK(root, manifest, true, rollback); err != nil {

@@ -43,10 +43,13 @@ const (
 // targetedValidatorPromptInstruction is the targeted validator's complete
 // briefing. Unlike a reviewing lens, this role may hold live tools on some
 // runtimes, so the briefing must say which immutable-inspection command exists
-// and where each of its arguments comes from. Withholding that recipe while
-// inviting an "I could not inspect it" answer is what produced #3380: one
-// runtime spent the lineage's single correction attempt on a non-observation
-// and another stranded its lineage with no verdict at all.
+// and where each of its arguments comes from. That runtime-conditional command
+// paragraph is supplied by TargetedValidatorInspectionInstruction, so a
+// runtime without tools is never offered a command it cannot run (issue
+// #6404). Withholding that recipe while inviting an "I could not inspect it"
+// answer is what produced #3380: one runtime spent the lineage's single
+// correction attempt on a non-observation and another stranded its lineage
+// with no verdict at all.
 //
 // It also tells the validator to report an unreachable candidate through the
 // typed check.inspection field, never through evidence wording (issue #4266):
@@ -73,23 +76,9 @@ const targetedValidatorPromptInstruction = "You are the read-only targeted fix v
 	"path carries its complete patch: authoritative corrected-candidate content read from the immutable trees, not " +
 	"a summary of them, so a verdict reached from it is a verified verdict. A non-lock generated path instead carries an " +
 	"immutable metadata summary marked `\"generated\": true` and `\"content_omitted\": true`. Its content hunks are " +
-	"not in this input, so the summary alone never verifies a claim about what those hunks say. " +
-	"When you can run commands, read those same immutable trees yourself with " +
-	"`gentle-ai review inspect-candidate --purpose targeted-validation " +
-	"--lineage <validation_request.lineage_id> " +
-	"--expected-revision <validation_request.expected_revision> " +
-	"--target <validation_request.correction_target_identity> " +
-	"--request-hash <validation_request.request_hash> " +
-	"--repository-context <repository_context> " +
-	"--operation <name-status|numstat|stat|patch|object>`. " +
-	"Every value comes from this input and nowhere else. " +
-	"Use it whenever a check turns on a generated path's omitted content, because that content reaches you no other way. " +
-	"`stat` and `patch` also take `--path-index <n>`, the zero-based index into `validation_request.correction_paths`; " +
-	"`object` takes that same `--path-index` plus `--side base|candidate`. Never pass `--lens` or `--order`. " +
-	"That command is the only sanctioned route to the frozen trees: never read the live worktree, index, or HEAD, " +
-	"and never reach the repository through any other command.\n\n" +
+	"not in this input, so the summary alone never verifies a claim about what those hunks say.\n\n" +
 	"Reporting that the candidate could not be inspected is a last resort, never a first response. " +
-	"It is admissible only after the supplied evidence, and that command where you can run it, have both failed to " +
+	"It is admissible only after the supplied evidence, and the inspection command where this runtime offers one, have both failed to " +
 	"answer. Never record an inconclusive inspection as a failed check: a failed check spends the correction budget " +
 	"on something you did not observe. When a check turns on a generated path's omitted content and you cannot run " +
 	"that command, that check carries no verdict: mark it unavailable rather than reading one out of the summary.\n\n" +
@@ -154,6 +143,34 @@ func RefuterProbeInstruction(agent model.AgentID) string {
 	}
 	return "Probe unavailable. This runtime cannot isolate a reproducing command, so run no command and decide every claim from the supplied evidence. " +
 		"Go records \"" + RefuterProbeUnavailableNote(agent) + "\" in the proof_refs of every result."
+}
+
+// TargetedValidatorInspectionInstruction is the runtime-conditional inspection
+// paragraph appended to the targeted-validator prompt. It names the
+// inspect-candidate recipe only on a runtime that can run it. Every other
+// runtime, including an unknown identity, is told no command exists, so the
+// briefing never offers a command the runtime cannot execute (issue #6404).
+func TargetedValidatorInspectionInstruction(agent model.AgentID) string {
+	switch agent {
+	case model.AgentCodex, model.AgentOpenCode:
+		return "Inspection command. This runtime can run commands, so read those same immutable trees yourself with " +
+			"`gentle-ai review inspect-candidate --purpose targeted-validation " +
+			"--lineage <validation_request.lineage_id> " +
+			"--expected-revision <validation_request.expected_revision> " +
+			"--target <validation_request.correction_target_identity> " +
+			"--request-hash <validation_request.request_hash> " +
+			"--repository-context <repository_context> " +
+			"--operation <name-status|numstat|stat|patch|object>`. " +
+			"Every value comes from this input and nowhere else. " +
+			"Use it whenever a check turns on a generated path's omitted content, because that content reaches you no other way. " +
+			"`stat` and `patch` also take `--path-index <n>`, the zero-based index into `validation_request.correction_paths`; " +
+			"`object` takes that same `--path-index` plus `--side base|candidate`. Never pass `--lens` or `--order`. " +
+			"That command is the only sanctioned route to the frozen trees: never read the live worktree, index, or HEAD, " +
+			"and never reach the repository through any other command."
+	}
+	return "Inspection command unavailable. This runtime holds no tools, so no inspection command exists for you and you must run none. " +
+		"The supplied `evidence` is the only sanctioned route to the frozen trees: never read the live worktree, index, or HEAD, " +
+		"and never reach the repository through any other command."
 }
 
 // Contract is the sole role authority for schema serving, capability reporting,

@@ -2,6 +2,7 @@ package shellinstaller
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -105,6 +106,21 @@ func userServicePropertyBase(unit string, interactive bool, cwd string, env []st
 // (Gentleman-Programming/gentle-shell#3419).
 func userProgramIdentityEnv() []string {
 	return []string{"PI_PROGRAM_STATUS_APP=gentle-shell"}
+}
+
+// userInteractiveHostEnvironment forwards, verbatim, the desktop-host marker the
+// Gentle Shell server sets when it starts a supervised runtime. Every launch path
+// rebuilds the environment from scratch: the delegated unit's `env -i`
+// allowlist, the owned launch command and the PNPM Shell launch. A path that
+// omits it strips the marker before gentle-pi, which then publishes no desktop
+// feed, and every subscription card that reads one hangs on "Reading its
+// subscriptions..." (#6472). An unset marker forwards nothing, so a plain
+// terminal launch keeps its current environment.
+func userInteractiveHostEnvironment() []string {
+	if host := os.Getenv("GENTLE_SHELL_INTERACTIVE_HOST"); host != "" {
+		return []string{"GENTLE_SHELL_INTERACTIVE_HOST=" + host}
+	}
+	return nil
 }
 
 func userServiceArgs(unit string, interactive bool, self, cwd string, args, env []string) []string {

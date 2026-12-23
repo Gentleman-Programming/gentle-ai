@@ -638,6 +638,23 @@ func TestTUIExecuteWithBackgroundPublishesChoiceAndPreservesState(t *testing.T) 
 	}
 }
 
+func TestTUIExecutePiBackgroundChoiceRecordsDefaultOnMarker(t *testing.T) {
+	home := t.TempDir()
+	setupMockHome(t, home)
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{"claude-code"}, PiBackgroundIntent: model.PiBackgroundOff}); err != nil {
+		t.Fatal(err)
+	}
+	selection := model.Selection{Agents: []model.AgentID{model.AgentOpenCode}, Components: []model.ComponentID{}, Preset: model.PresetCustom}
+	result := tuiExecuteWithBackground(selection, planner.ResolvedPlan{}, system.DetectionResult{}, model.OpenCodeBackgroundOff, "", model.PiBackgroundOff, model.PiBackgroundOff, nil)
+	if result.Err != nil {
+		t.Fatalf("tuiExecuteWithBackground() error = %v", result.Err)
+	}
+	got, err := state.Read(home)
+	if err != nil || got.PiBackgroundIntent != model.PiBackgroundOff || !got.PiBackgroundDefaultOnApplied {
+		t.Fatalf("persisted pi background = %q/%v, error = %v, want off with the applied flag", got.PiBackgroundIntent, got.PiBackgroundDefaultOnApplied, err)
+	}
+}
+
 func TestTUIExecuteWithBackgroundPreservesConcurrentCLIStateMutation(t *testing.T) {
 	home := t.TempDir()
 	candidate := buildAppCandidateBinary(t)

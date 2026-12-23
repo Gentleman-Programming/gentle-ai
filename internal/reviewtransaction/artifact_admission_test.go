@@ -1,8 +1,11 @@
 package reviewtransaction
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -675,6 +678,57 @@ func TestAdmitArtifactNamesOutOfScopeCitationToken(t *testing.T) {
 	})
 }
 
+// TestAdmitArtifactChecksLineRangeProofCitations is the RED-first proof for
+// #6450: a proof_refs citation with a line range (path:N-M) was not recognized
+// as a citation, so it was admitted as prose even when the path was not
+// frozen. A range now names a path through the same grammar as
+// finding.location, and the path alone is still what admission checks: a line
+// past the end of a frozen file is admitted exactly as before.
+func TestAdmitArtifactChecksLineRangeProofCitations(t *testing.T) {
+	// internal/a.go holds three lines in both frozen trees.
+	for _, tt := range []struct {
+		name    string
+		proof   string
+		refused bool
+		// location is the citation the refusal names; a token the location
+		// grammar cannot parse is scrubbed from the diagnostic, as before.
+		location string
+	}{
+		{name: "unknown path with a line range", proof: "see missing.go:12-20", refused: true, location: "missing.go:12-20"},
+		{name: "unknown nested path with a line range", proof: "see internal/missing.go:448-452", refused: true, location: "internal/missing.go:448-452"},
+		{name: "frozen path with a line range", proof: "see internal/a.go:1-3"},
+		{name: "frozen path with a range past the file end", proof: "see internal/a.go:2-9"},
+		{name: "frozen path with a single line", proof: "see internal/a.go:1"},
+		{name: "frozen path with a line past the file end", proof: "see internal/a.go:7"},
+		{name: "unknown path with a single line", proof: "see missing.go:12", refused: true, location: "missing.go:12"},
+		{name: "unknown path with a line past int range", proof: "see missing.go:99999999999999999999", refused: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, request := admittedArtifactFixture(t)
+			request.Result.Findings[0].ProofRefs = []string{tt.proof}
+			canonical, admission, err := AdmitArtifact(t.Context(), request)
+			if !tt.refused {
+				if err != nil || admission.Decision != ArtifactAdmissionCompleted {
+					t.Fatalf("AdmitArtifact(%q) = %q, %v; want completed", tt.proof, admission.Decision, err)
+				}
+				if !slices.Equal(canonical.Findings[0].ProofRefs, []string{tt.proof}) {
+					t.Fatalf("admitted proof %q was not preserved: %#v", tt.proof, canonical.Findings[0].ProofRefs)
+				}
+				return
+			}
+			var admissionErr *ArtifactAdmissionError
+			if err == nil || admission.Decision != ArtifactAdmissionOutOfScope ||
+				!errors.As(err, &admissionErr) || admissionErr.Diagnostic == nil ||
+				admissionErr.Diagnostic.Code != "proof_path_out_of_scope" ||
+				admissionErr.Diagnostic.Location != tt.location ||
+				admissionErr.Diagnostic.Reason != "unknown_or_malformed_repository_path" {
+				t.Fatalf("AdmitArtifact(%q) = %q, %#v, %v; want proof_path_out_of_scope naming %q",
+					tt.proof, admission.Decision, admissionErr, err, tt.location)
+			}
+		})
+	}
+}
+
 // TestAdmitArtifactAdmitsFreeFormEvidenceSocketAddresses is the RED-first proof
 // for issue #5624: a reviewer's evidence prose may quote the host:port literal
 // it is reviewing ("bind = 127.0.0.1:8000"). Admission path-adjudicated that
@@ -775,12 +829,96 @@ func TestReferenceOutsideRepositoryRecognizesOnlyCanonicalRepositoryPaths(t *tes
 			// No basename resolution in this unit: it pins the literal token
 			// grammar on its own, so a citation that misses stays outside.
 			noBasename := func(string) (string, bool, error) { return "", false, nil }
-			got, _, err := referenceOutsideRepository(tt.value, lookup, noBasename)
+			got, _, err := referenceOutsideRepository(tt.value, lookup, noBasename, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got != tt.outside {
 				t.Fatalf("referenceOutsideRepository(%q) = %v, want %v", tt.value, got, tt.outside)
+			}
+		})
+	}
+}
+
+func TestAmbiguousCitationRefusalCause(t *testing.T) {
+	for token, want := range map[string]string{
+		"tip.md:1": `reviewer citation "tip.md:1" is ambiguous without quotes`,
+		"":         "reviewer citation is ambiguous without quotes",
+	} {
+		if got := outOfScopeCitationCause(token, artifactAmbiguousCitationReason).Error(); got != want {
+			t.Errorf("cause for token %q = %q, want %q", token, got, want)
+		}
+	}
+}
+
+func TestReferenceOutsideRepositoryOrdinaryCitationNeedsNoInventory(t *testing.T) {
+	_, frozen, _ := admittedArtifactFixture(t)
+	repository, cleanup, err := newFrozenRepositoryPathLookup(t.Context(), frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	original := gitCommandContext
+	t.Cleanup(func() { gitCommandContext = original })
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if slices.Contains(args, "ls-tree") && slices.Contains(args, "-r") {
+			t.Fatalf("ordinary citation requested a recursive tree inventory: %q", args)
+		}
+		return original(ctx, name, args...)
+	}
+	outside, offender, err := referenceOutsideRepository("see internal/a.go:1", repository.contains,
+		candidateBasenameResolver(frozen.ChangedPathManifest), repository.containsSpaced)
+	if outside || offender != "" || err != nil {
+		t.Fatalf("ordinary frozen citation: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+}
+
+func TestReferenceOutsideRepositoryBoundsSpacedLookup(t *testing.T) {
+	repository := frozenRepositoryPathLookup{cache: map[string]bool{"a.go": true}}
+	noBasename := func(string) (string, bool, error) { return "", false, nil }
+	prose := strings.Repeat("word ", artifactSpacedReferenceMaxStarts+1)
+	outside, offender, err := referenceOutsideRepository(prose+"a.go:1", repository.contains, noBasename, repository.containsSpaced)
+	// Exhausting the bounded starts is not ambiguity: the exact citation the
+	// baseline admitted must still resolve, with no lookup past the bound.
+	if outside || offender != "" || err != nil || len(repository.cache) != artifactSpacedReferenceMaxStarts+1 {
+		t.Fatalf("exact citation past lookup limit: outside=%v, offender=%q, lookups=%d, err=%v", outside, offender, len(repository.cache)-1, err)
+	}
+	outside, offender, err = referenceOutsideRepository(prose+"missing.go:1", repository.contains, noBasename, repository.containsSpaced)
+	if !outside || offender != "missing.go:1" || err != nil {
+		t.Fatalf("unknown citation past lookup limit: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+	outside, offender, err = referenceOutsideRepository(prose+"`a.go:1`", repository.contains, noBasename, repository.containsSpaced)
+	if outside || offender != "" || err != nil {
+		t.Fatalf("quoted citation: outside=%v, offender=%q, err=%v", outside, offender, err)
+	}
+}
+
+func TestReferenceOutsideRepositoryRecognizesWholeSpacedPath(t *testing.T) {
+	for _, tt := range []struct{ name, whole, frozenTail string }{
+		{"extensionless nested file", "plans/Build Notes", ""},
+		{"tail also names a frozen file", "plans/release tip.md", "tip.md"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The only possible spaced match is the whole frozen path. A
+			// successful tail lookup is not evidence that it was recognized.
+			repository := frozenRepositoryPathLookup{
+				cache: map[string]bool{tt.whole: true},
+			}
+			var literalLookups []string
+			lookup := func(path string) (bool, error) {
+				literalLookups = append(literalLookups, path)
+				return path == tt.frozenTail, nil
+			}
+			noBasename := func(string) (string, bool, error) { return "", false, nil }
+			matchedWhole := false
+			lookupSpaced := func(value string, preceding []artifactReferenceToken, token artifactReferenceToken) (bool, bool, error) {
+				known, ambiguous, err := repository.containsSpaced(value, preceding, token)
+				matchedWhole = known
+				return known, ambiguous, err
+			}
+			outside, offender, err := referenceOutsideRepository("see "+tt.whole+":1", lookup, noBasename, lookupSpaced)
+			if err != nil || outside || offender != "" || !matchedWhole || len(literalLookups) != 0 {
+				t.Fatalf("proof %q: whole match=%v, literal lookups=%q, outside=%v, offender=%q, err=%v", tt.whole, matchedWhole, literalLookups, outside, offender, err)
 			}
 		})
 	}
@@ -960,4 +1098,11 @@ func TestEvidenceReportsUnavailableInspectionPhrases(t *testing.T) {
 			t.Fatalf("evidenceReportsUnavailableInspection(%q) = %v, want %v", test.evidence, got, test.want)
 		}
 	}
+}
+
+// referenceOutsideRepository keeps the boolean shape the grammar tests read.
+func referenceOutsideRepository(value string, lookup func(string) (bool, error), resolveBasename func(string) (string, bool, error),
+	lookupSpaced func(string, []artifactReferenceToken, artifactReferenceToken) (bool, bool, error)) (outside bool, offender string, err error) {
+	reason, offender, err := referenceRefusal(value, lookup, resolveBasename, lookupSpaced)
+	return reason != "", offender, err
 }

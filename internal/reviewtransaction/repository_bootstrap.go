@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // PrepareReviewRepositoryRoot is the review lifecycle entry boundary for a
@@ -42,10 +43,28 @@ func PrepareReviewRepositoryRoot(ctx context.Context, workspace string) (string,
 	if _, probeErr := runGitIsolated(ctx, workspace, nil, nil, "rev-parse", "--is-inside-work-tree"); !reviewIsolatedProbeReportsNoRepository(probeErr) {
 		return "", resolveErr
 	}
-	if _, initErr := runGitIsolated(ctx, workspace, nil, nil, "init", "--quiet"); initErr != nil {
+	initArgs := []string{"init", "--quiet"}
+	if branch := reviewConfiguredDefaultBranch(ctx, workspace); branch != "" {
+		initArgs = append(initArgs, "--initial-branch="+branch)
+	}
+	if _, initErr := runGitIsolated(ctx, workspace, nil, nil, initArgs...); initErr != nil {
 		return "", initErr
 	}
 	return (SnapshotBuilder{Repo: workspace}).ResolveRepositoryRoot(ctx)
+}
+
+// reviewConfiguredDefaultBranch reads init.defaultBranch from the user's own
+// Git configuration. The isolated environment used for the bootstrap below
+// strips HOME and the global config paths, so the configured value has to be
+// resolved here and handed to `git init` explicitly rather than by relaxing
+// that hardened environment. An unset value returns "" and leaves the branch
+// name to Git's own default.
+func reviewConfiguredDefaultBranch(ctx context.Context, workspace string) string {
+	output, err := runGit(ctx, workspace, nil, nil, "config", "--get", "init.defaultBranch")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(output))
 }
 
 // ReviewRootResolutionReportsNoRepository reports the bounded Git discovery

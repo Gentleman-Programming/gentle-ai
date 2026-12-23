@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
 
 // gentle-shell#1494: the agent that made a change may raise its assess risk to
@@ -21,6 +23,84 @@ func runEscalatedAssess(t *testing.T, repo string, extra ...string) (ReviewAsses
 		t.Fatalf("decode review assess envelope: %v\n%s", decodeErr, output.String())
 	}
 	return result, output.String(), err
+}
+
+// #6401: replay the provider's STATUS and START, never reconstruct the
+// escalation at either hop. A successful low-risk approval is a failure here.
+func TestReviewAssessEscalationSurvivesPreflight(t *testing.T) {
+	const reason = "Changes deployment and migration instructions"
+	for _, tc := range []struct {
+		name       string
+		withLenses bool
+		committed  bool
+	}{
+		{name: "README"},
+		{name: "README with lenses", withLenses: true},
+		{name: "medium committed range", committed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reviewEnabledHome(t)
+			repo := initReviewCLIRepo(t)
+			var base string
+			args := []string{"--agent", "codex"}
+			if tc.committed {
+				base = strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
+				writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
+				runReviewCLIGit(t, repo, "commit", "-qam", "change tracked text")
+				args = append(args, "--base-ref", base, "--committed-only")
+			} else {
+				writeReviewStartCandidate(t, repo, "README.md", "# Setup\n", 0o644)
+				runReviewCLIGit(t, repo, "commit", "-qm", "setup")
+				writeReviewStartCandidate(t, repo, "README.md", "# Setup\nBefore deployment, back up the database and run the migration.\n", 0o644)
+			}
+			plain, raw, err := runEscalatedAssess(t, repo, args...)
+			want := "passive"
+			if tc.committed {
+				want = "medium"
+			}
+			if err != nil || plain.Risk != want || plain.ReviewDue || plain.NextTransition != nil {
+				t.Fatalf("plain ASSESS, want %s without review: %v\n%s", want, err, raw)
+			}
+			assessed, raw, err := runEscalatedAssess(t, repo, append(args, "--escalate-item", "5", "--escalate-reason", reason)...)
+			if err != nil || assessed.Risk != "high" || !assessed.ReviewDue || assessed.NextTransition == nil {
+				t.Fatalf("escalated ASSESS: %v\n%s", err, raw)
+			}
+			statusArgs := []string{"status"}
+			for _, arg := range assessed.NextTransition.Arguments {
+				statusArgs = append(statusArgs, arg.Token)
+			}
+			if tc.withLenses {
+				statusArgs = append(statusArgs, "--lenses", "risk,readability", "--lenses-reason", "Migration steps and operator instructions")
+			}
+			var output bytes.Buffer
+			if err := RunReview(statusArgs, &output); err != nil {
+				t.Fatalf("STATUS: %v\n%s", err, output.String())
+			}
+			var status ReviewTargetStatusResult
+			decodeStrictReviewJSON(t, output.Bytes(), &status)
+			startPreflightTransitionNames(t, status)
+			response := runConsentRelayStart(t, startPreflightTokens(status))
+			var question ReviewIntegrationConsentResult
+			if err := json.Unmarshal(response.Bytes(), &question); err != nil || question.Action != "consent_required" || question.RiskLevel != "high" {
+				t.Fatalf("START, want high consent_required: %v\n%s", err, response.String())
+			}
+			assertReviewAssessNextTransition(t, assessed.NextTransition, repo, "codex", base,
+				ReviewTransitionArgument{Name: "escalate-item", Value: "5"},
+				ReviewTransitionArgument{Name: "escalate-reason", Value: reason})
+			if tc.committed {
+				if len(question.Choices) == 0 || question.Choices[0].Answer != "granted" {
+					t.Fatalf("missing test grant: %s", response.String())
+				}
+				granted := runConsentRelayStart(t, invocationArgs(t, question.Choices[0].Invocation))
+				started := decodeNegotiatedReviewStart(t, granted.Bytes())
+				state := loadRequestContextRecord(t, repo, started.LineageID).State
+				want := reviewtransaction.CompactAgentEscalation{Item: 5, Reason: reason}
+				if started.RiskLevel != "high" || state.AgentEscalation == nil || *state.AgentEscalation != want {
+					t.Fatalf("granted START risk = %s, frozen escalation = %#v", started.RiskLevel, state.AgentEscalation)
+				}
+			}
+		})
+	}
 }
 
 func TestReviewAssessAgentEscalationRaisesMediumToHigh(t *testing.T) {
