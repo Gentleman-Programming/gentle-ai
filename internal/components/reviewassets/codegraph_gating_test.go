@@ -16,15 +16,14 @@ import (
 // cannot run (#6427).
 const shellMandatingGuidance = "Immediately run `gentle-ai codegraph init --cwd <project-root>` once, then `codegraph sync -q <project-root>` before CLI intelligence reads."
 
-// TestCodeGraphGuidanceFollowsTheAgentTools pins the three guidance variants
-// against the real installed agents of every runtime that installs Markdown
+// TestCodeGraphGuidanceFollowsTheAgentTools pins the guidance against the real installed agents of every runtime that installs Markdown
 // agents. The agent's `tools:` line decides both the CodeGraph MCP grant and
 // the guidance:
 //   - a shell tool (or no `tools:` line at all) keeps the full guidance;
-//   - no shell tool but the CodeGraph MCP grant receives only the MCP part:
-//     the ordering rule and the codegraph_explore preference, with no shell
-//     command steps;
-//   - neither receives no guidance and no grant.
+//   - no tools at all receives no guidance and no grant.
+//
+// No installed agent has the MCP grant without a shell;
+// TestInjectCodeGraphWithoutShellGivesOnlyTheMCPPart covers that variant.
 func TestCodeGraphGuidanceFollowsTheAgentTools(t *testing.T) {
 	const (
 		sectionMarker = "<!-- gentle-ai:codegraph-guidance -->"
@@ -40,11 +39,9 @@ func TestCodeGraphGuidanceFollowsTheAgentTools(t *testing.T) {
 		"upstream CLI",
 	}
 	for _, tc := range []struct {
-		agent   model.AgentID
-		grant   string
-		full    []string
-		mcpOnly []string
-		none    []string
+		agent model.AgentID
+		full  []string
+		none  []string
 	}{
 		{
 			agent: model.AgentClaudeCode,
@@ -92,22 +89,6 @@ func TestCodeGraphGuidanceFollowsTheAgentTools(t *testing.T) {
 				_, body := read(name)
 				if !strings.Contains(body, sectionMarker) || !strings.Contains(body, shellMandatingGuidance) {
 					t.Errorf("%s declares a shell tool but lost the full CodeGraph guidance", name)
-				}
-			}
-			for _, name := range tc.mcpOnly {
-				frontmatter, body := read(name)
-				if !strings.Contains(frontmatter, tc.grant) {
-					t.Errorf("%s frontmatter lacks the CodeGraph MCP grant %s", name, tc.grant)
-				}
-				for _, text := range []string{sectionMarker, orderingRule, mcpPreference} {
-					if !strings.Contains(body, text) {
-						t.Errorf("%s holds the CodeGraph MCP grant but its body lacks %q", name, text)
-					}
-				}
-				for _, text := range shellSteps {
-					if strings.Contains(body, text) {
-						t.Errorf("%s declares no shell tool but its body carries %q", name, text)
-					}
 				}
 			}
 			for _, name := range tc.none {
