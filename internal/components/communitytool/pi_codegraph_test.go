@@ -110,14 +110,15 @@ func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T)
 	unknown := strings.Replace(installed, "## CodeGraph", "## My CodeGraph", 1)
 	before := original
 	for _, tc := range []struct {
-		name, body, want string
-		owned            *piCodeGraphOwnedFile
+		name, file, body, want string
+		owned                  *piCodeGraphOwnedFile
 	}{
 		{name: "owned", body: installed, want: original, owned: &piCodeGraphOwnedFile{Before: &before}},
 		{name: "owned overlay", body: installed, owned: &piCodeGraphOwnedFile{Overlay: true}},
 		{name: "not owned", body: installed, want: original},
 		{name: "edited around", body: "---\ntools: read\n---\nmine\n\n" + block + "more\n", want: "---\ntools: read\n---\nmine\nmore\n", owned: &piCodeGraphOwnedFile{Before: &before}},
 		{name: "unknown text", body: unknown, want: unknown},
+		{name: "retired agent", file: "agents/sdd-design.md", body: installed, want: installed},
 		{name: "joined lines", body: original + block + "more\n", want: original + block + "more\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,6 +128,9 @@ func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T)
 			t.Cleanup(func() { piCodeGraphEffectiveMCPProbe = previousProbe })
 			paths := piagent.CodeGraphPaths(home)
 			path := filepath.Join(paths.AgentDir, "subagents", "limited.md")
+			if tc.file != "" {
+				path = filepath.Join(paths.AgentDir, filepath.FromSlash(tc.file))
+			}
 			writePiFile(t, path, tc.body)
 			writePiFile(t, paths.MCPConfig, `{"mcpServers":{"codegraph":{"command":"codegraph","args":["serve","--mcp"]}}}`)
 			manifest := piCodeGraphManifest{MCPPath: paths.MCPConfig, Children: map[string]piCodeGraphOwnedFile{}}
@@ -158,6 +162,41 @@ func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T)
 				t.Fatalf("second refresh = %#v, %v, want no change", result, err)
 			}
 		})
+	}
+}
+
+// An overlay without a shell can hide a package child that has gained one. A
+// single sync removes the overlay and sets up the child it hid.
+func TestPiCodeGraphRefreshReconcilesThePackageChildAnOldOverlayHid(t *testing.T) {
+	home := t.TempDir()
+	packaged := filepath.Join(home, ".pi", "agent", "node_modules", "pkg", "agents", "explore.md")
+	overlay := filepath.Join(home, ".pi", "agent", "subagents", "explore.md")
+	writePiFile(t, packaged, "---\ntools: bash\n---\nnew\n")
+	options := PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piProbeForTest}
+	if _, err := ReconcilePiCodeGraph(options); err != nil {
+		t.Fatal(err)
+	}
+	// Turn the overlay into the one an earlier release wrote for the old child.
+	old := "---\ntools: read\n---\nold\n\n" + piCodeGraphGuidanceMarker + "\n" + CodeGraphGuidanceMarkdown() + "\n" + piCodeGraphEndMarker + "\n"
+	writePiFile(t, overlay, old)
+	manifest := readPiManifestForTest(t, home)
+	manifest.Children[overlay] = (piCodeGraphOwnedFile{Overlay: true}).withAfter(old)
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(piagent.CodeGraphPaths(home).Manifest, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := ReconcilePiCodeGraph(options); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustReadPiFile(t, overlay)); !strings.HasPrefix(got, "---\ntools: bash, mcp\n---\nnew\n") || !strings.Contains(got, piCodeGraphGuidanceMarker) {
+		t.Fatalf("package child was not set up in the same sync:\n%.120s", got)
+	}
+	if result, err := ReconcilePiCodeGraph(options); err != nil || result.Changed {
+		t.Fatalf("second sync = %#v, %v, want no change", result.Files, err)
 	}
 }
 

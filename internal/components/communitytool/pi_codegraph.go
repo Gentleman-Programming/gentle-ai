@@ -223,6 +223,9 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 	if err = releaseStalePiChildren(paths.AgentDir, manifest.Children, journal, changed); err != nil {
 		return result, err
 	}
+	if err = releasePiChildrenWithoutShell(options, manifest.Children, journal, changed); err != nil {
+		return result, err
+	}
 	children, err := piagent.DiscoverCodeGraphChildren(options.HomeDir, options.WorkspaceDir)
 	if err != nil {
 		return result, err
@@ -263,9 +266,6 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 		}
 		child.Tools, child.Guidance = tools, piChildTakesGuidance(tools, parseable)
 		if !child.Guidance {
-			if err = releasePiChildGuidance(discovered.Target, manifest.Children, journal, changed); err != nil {
-				return result, err
-			}
 			result.Children = append(result.Children, child)
 			continue
 		}
@@ -348,6 +348,36 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 // a child has no shell.
 func piChildTakesGuidance(tools []string, parseable bool) bool {
 	return !parseable || slices.Contains(tools, "bash")
+}
+
+// releasePiChildrenWithoutShell runs before the children are reconciled, because
+// removing an overlay can uncover the package child it hid.
+func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
+	children, err := piagent.DiscoverCodeGraphChildren(options.HomeDir, options.WorkspaceDir)
+	if err != nil {
+		return err
+	}
+	agentDir := piagent.CodeGraphPaths(options.HomeDir).AgentDir
+	for _, child := range children {
+		if legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) {
+			continue
+		}
+		if err := journal.validate(child.Source); err != nil {
+			return err
+		}
+		body, err := os.ReadFile(child.Source)
+		if err != nil {
+			continue // reported as unavailable by the reconciliation
+		}
+		tools, parseable, malformed := piChildTools(string(body))
+		if malformed || piChildTakesGuidance(tools, parseable) {
+			continue
+		}
+		if err := releasePiChildGuidance(child.Target, owned, journal, changed); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // releasePiChildGuidance takes back what earlier releases wrote into a child
