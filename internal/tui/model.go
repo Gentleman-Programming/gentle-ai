@@ -996,8 +996,10 @@ func installStateCodexEfforts(assignments map[string]string) map[string]model.Co
 		return nil
 	}
 	out := make(map[string]model.CodexEffort, len(assignments))
-	for role, effort := range assignments {
-		out[role] = model.CodexEffort(effort)
+	for role, saved := range assignments {
+		if effort := model.CodexEffort(saved); effort.Valid() {
+			out[role] = effort
+		}
 	}
 	return out
 }
@@ -1009,11 +1011,17 @@ func installStateCodexCarrils(assignments map[string]string) map[string]string {
 	return model.MigrateLegacyCodexCarrilDefaults(assignments)
 }
 
-func installStateCodexOrchestrator(assignment *state.CodexOrchestratorAssignmentState) *model.CodexOrchestratorAssignment {
-	if assignment == nil {
+// installStateCodexOrchestrator drops an assignment that is not a usable model
+// and effort: an install writes both into config.toml.
+func installStateCodexOrchestrator(saved *state.CodexOrchestratorAssignmentState) *model.CodexOrchestratorAssignment {
+	if saved == nil {
 		return nil
 	}
-	return &model.CodexOrchestratorAssignment{Model: assignment.Model, Effort: model.CodexEffort(assignment.Effort)}
+	effort := model.CodexEffort(saved.Effort)
+	if !model.ValidCodexReviewModel(saved.Model) || !effort.Valid() {
+		return nil
+	}
+	return &model.CodexOrchestratorAssignment{Model: saved.Model, Effort: effort}
 }
 
 func installStateClaudeAssignments(assignments map[string]string) map[string]model.ClaudeModelAlias {

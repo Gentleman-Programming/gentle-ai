@@ -7944,3 +7944,26 @@ func TestPersonaScreenStartsOnSavedPersona(t *testing.T) {
 		})
 	}
 }
+
+// A reinstall writes the orchestrator into config.toml, so a damaged saved one
+// must not replace the model Codex already uses.
+func TestNewModelDropsInvalidSavedCodexSelections(t *testing.T) {
+	for _, saved := range []state.CodexOrchestratorAssignmentState{
+		{},
+		{Model: "gpt-6.1"},
+		{Effort: "high"},
+		{Model: "gpt-6.1", Effort: "unknown"},
+		{Model: "gpt\n[mcp_servers.x]", Effort: "high"},
+	} {
+		m := NewModel(system.DetectionResult{}, "dev", state.InstallState{
+			CodexOrchestratorAssignment: &saved,
+			CodexModelAssignments:       map[string]string{"odd-worker": "unknown", "odd-explore": "low"},
+		})
+		if got := m.Selection.CodexOrchestratorAssignment; got != nil {
+			t.Errorf("saved orchestrator %+v restored as %+v, want it dropped", saved, got)
+		}
+		if want := map[string]model.CodexEffort{"odd-explore": model.CodexEffortLow}; !reflect.DeepEqual(m.Selection.CodexModelAssignments, want) {
+			t.Errorf("CodexModelAssignments = %v, want %v", m.Selection.CodexModelAssignments, want)
+		}
+	}
+}
