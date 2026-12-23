@@ -30,13 +30,21 @@ type GuidanceInjectionResult struct {
 	Files   []string
 }
 
+// The guidance parts an agent holding only the CodeGraph MCP tool can follow:
+// they order no shell command.
+const (
+	codeGraphGuidanceHeading = "## CodeGraph"
+	codeGraphOrderingRule    = "When answering structural or codebase questions, use CodeGraph before broad filesystem searches. This is a hard ordering rule for repo maps, architecture, call flow, dependencies, symbol references, impact analysis, and “how does X work” questions."
+	codeGraphMCPPreference   = "- Prefer the `codegraph_explore` MCP tool when it is available; it returns relevant source, call paths, and blast-radius context in one call."
+)
+
 // CodeGraphGuidanceMarkdown is the shared instruction block injected into every
 // detected supported agent when the CodeGraph community tool is selected.
 func CodeGraphGuidanceMarkdown() string {
 	return strings.Join([]string{
-		"## CodeGraph",
+		codeGraphGuidanceHeading,
 		"",
-		"When answering structural or codebase questions, use CodeGraph before broad filesystem searches. This is a hard ordering rule for repo maps, architecture, call flow, dependencies, symbol references, impact analysis, and “how does X work” questions.",
+		codeGraphOrderingRule,
 		"",
 		"CodeGraph-aware worktree placement:",
 		"",
@@ -45,7 +53,7 @@ func CodeGraphGuidanceMarkdown() string {
 		"",
 		"CodeGraph intelligence surface:",
 		"",
-		"- Prefer the `codegraph_explore` MCP tool when it is available; it returns relevant source, call paths, and blast-radius context in one call.",
+		codeGraphMCPPreference,
 		"- If the MCP tool is unavailable, invoke the upstream CLI directly. Agents may use its read-only intelligence commands: `codegraph status`, `codegraph query`, `codegraph explore`, `codegraph node`, `codegraph files`, `codegraph callers`, `codegraph callees`, `codegraph impact`, and `codegraph affected`.",
 		"- Do not use `gentle-ai codegraph` as a general proxy. Its `init` command exists only to validate the project root before initialization; intelligence queries belong to the upstream CLI.",
 		"- Never run or recommend destructive or administrative lifecycle commands: `codegraph uninit`, `codegraph install`, `codegraph uninstall`, or `codegraph upgrade`. Reserve `codegraph index` for explicit index-corruption recovery, never routine use.",
@@ -63,6 +71,20 @@ func CodeGraphGuidanceMarkdown() string {
 		"8. Only fall back to normal filesystem tools after CodeGraph initialization or use fails, and briefly explain the fallback.",
 		"",
 		"Broad Read/Glob/Grep exploration before this CodeGraph check is explicitly discouraged for structural/codebase questions.",
+	}, "\n")
+}
+
+// CodeGraphMCPGuidanceMarkdown is the part of CodeGraphGuidanceMarkdown for an
+// agent that holds the CodeGraph MCP tool but no shell tool: the ordering rule
+// and the codegraph_explore preference, without the shell command steps it
+// cannot run (#6427).
+func CodeGraphMCPGuidanceMarkdown() string {
+	return strings.Join([]string{
+		codeGraphGuidanceHeading,
+		"",
+		codeGraphOrderingRule,
+		"",
+		codeGraphMCPPreference,
 	}, "\n")
 }
 
