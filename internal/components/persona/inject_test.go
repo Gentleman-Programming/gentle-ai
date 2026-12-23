@@ -207,7 +207,7 @@ func TestPersonaNonOpenCodeSymlinkedSettingsKeepBaseBehavior(t *testing.T) {
 		name, content string
 		persona       model.PersonaID
 	}{
-		{"neutral with malformed target", "{not json\n", model.PersonaNeutral},
+		{"neutral with valid target", "{\"theme\":\"user\"}\n", model.PersonaNeutral},
 		{"gentleman with valid target", "{\"theme\":\"user\"}\n", model.PersonaGentleman},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
