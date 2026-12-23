@@ -22,17 +22,25 @@ import (
 // required before terminal closure.
 func piRefuterReview(t *testing.T) (string, reviewtransaction.CompactStore, reviewtransaction.CompactRecord, string) {
 	t.Helper()
-	repo, started, store, record := newArtifactReview(t, false)
+	repo, _, store, record := newArtifactReview(t, false)
+	record, handle := capturePiSevereFinding(t, repo, store, record, "tracked.txt:1")
+	return repo, store, record, handle
+}
+
+// capturePiSevereFinding captures the first lens of a started review with one
+// severe inferential finding at the given location.
+func capturePiSevereFinding(t *testing.T, repo string, store reviewtransaction.CompactStore, record reviewtransaction.CompactRecord, location string) (reviewtransaction.CompactRecord, string) {
+	t.Helper()
 	result := admittedReviewerResultForTest(t, repo, record, record.State.SelectedLenses[0], 0)
 	result.Findings = []facadeFinding{{
-		ID: "R3-001", Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "candidate failure",
-		ProofRefs: []string{"tracked.txt:1 candidate-specific proof"}, EvidenceClass: reviewtransaction.EvidenceInferential,
+		ID: "R3-001", Location: location, Severity: "CRITICAL", Claim: "candidate failure",
+		ProofRefs: []string{location + " candidate-specific proof"}, EvidenceClass: reviewtransaction.EvidenceInferential,
 		CausalDisposition: reviewtransaction.CausalBehaviorActivated,
 	}}
 	input := filepath.Join(t.TempDir(), "result.json")
 	writeReviewCLIJSON(t, input, result)
 	if err := RunReviewCaptureResult([]string{
-		"--cwd", repo, "--lineage", started.LineageID, "--target", record.State.InitialSnapshot.Identity,
+		"--cwd", repo, "--lineage", record.State.LineageID, "--target", record.State.InitialSnapshot.Identity,
 		"--lens", record.State.SelectedLenses[0], "--order", "0", "--input", input,
 	}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -48,7 +56,7 @@ func piRefuterReview(t *testing.T) (string, reviewtransaction.CompactStore, revi
 	if err != nil {
 		t.Fatal(err)
 	}
-	return repo, store, record, handle
+	return record, handle
 }
 
 func piRefuterBinding(repo string, record reviewtransaction.CompactRecord, handle string) []string {
@@ -187,6 +195,110 @@ func TestReviewCaptureRefuterInputSubmitsHostRunResultAndClosesTheSlot(t *testin
 	}
 	if _, captured := final.State.AdmittedRoleResult(reviewtransaction.CompactRoleRefuter, record.State.CapturePhaseRevision, record.State.InitialSnapshot.Identity, request.RequestHash); !captured {
 		t.Fatal("refuter --input submission did not merge an in-record role value")
+	}
+}
+
+// TestRefuterRequestHashCoversTheCompletePatchOfAMovedFile: the old path of a
+// moved file is delivered as a note, but the request hash still covers the
+// patch Git renders for every path, as before that note existed. An answer
+// bound to that hash, outstanding or already admitted when gentle-ai is
+// updated, therefore stays valid and the review closes with it.
+func TestRefuterRequestHashCoversTheCompletePatchOfAMovedFile(t *testing.T) {
+	for _, test := range []struct {
+		name, location string
+		notes          int
+		prepare        func(t *testing.T, repo string)
+	}{
+		{"no move", "tracked.txt:1", 0, func(t *testing.T, repo string) {
+			writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
+		}},
+		{"moved file", "new.txt:21", 1, func(t *testing.T, repo string) {
+			content := strings.Repeat("moved line\n", 20)
+			writeReviewStartCandidate(t, repo, "old.txt", content, 0o644)
+			runReviewCLIGit(t, repo, "commit", "-qm", "add file")
+			runReviewCLIGit(t, repo, "mv", "old.txt", "new.txt")
+			writeReviewStartCandidate(t, repo, "new.txt", content+"added line\n", 0o644)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reviewEnabledHome(t)
+			t.Setenv(reviewPiHostRelayContractEnvironment, reviewPiHostRelayContract)
+			repo := initReviewCLIRepo(t)
+			test.prepare(t, repo)
+			started := startFacadeReview(t, repo)
+			store, err := reviewtransaction.CompactAuthoritativeStore(t.Context(), repo, started.LineageID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, handle := capturePiSevereFinding(t, repo, store, record, test.location)
+			phase, target := record.State.CapturePhaseRevision, record.State.InitialSnapshot.Identity
+			request, err := reviewProviderNewRefuterRequest(t.Context(), repo, store.Dir, record.State, phase)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			deps := reviewLensContextDependencies()
+			inspector, err := deps.prepare(reviewtransaction.SnapshotBuilder{Repo: repo}, t.Context(), record.State.InitialSnapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer deps.close(inspector)
+			complete := request
+			complete.Evidence = nil
+			for index, entry := range inspector.FrozenCandidateContext().ChangedPathManifest {
+				patch, err := deps.inspect(t.Context(), inspector, "patch", index, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				complete.Evidence = append(complete.Evidence, reviewProviderEvidence{Path: entry.Path, Content: string(patch)})
+			}
+			if want := refuterRequestPreimageHash(complete); request.RequestHash != want {
+				t.Errorf("request hash = %s, want %s over the complete patches", request.RequestHash, want)
+			}
+			prompt := string(request.Invocation.Prompt())
+			if notes, patches := strings.Count(prompt, `"content":"Moved to new.txt;`), strings.Count(prompt, `\nrename from old.txt`); notes != test.notes || patches != test.notes {
+				t.Errorf("prompt has %d move notes and %d rename patches, want %d of each", notes, patches, test.notes)
+			}
+
+			answer := facadeRefuterResult{RequestHash: refuterRequestPreimageHash(complete), Results: []facadeRefuterOutcome{{
+				FindingID: "R3-001", Outcome: reviewtransaction.OutcomeCorroborated, ProofRefs: []string{"independent reproduction"},
+			}}}
+			raw, err := json.Marshal(answer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			admitted, err := reviewProviderAdmitRefuterRaw(request, raw)
+			if err != nil {
+				t.Fatalf("outstanding answer bound to the complete patches = %v", err)
+			}
+			payload, err := canonicalProviderRoleResult(compactProviderRefuterResult{Results: admitted.native()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.CaptureAdmittedRefuterResult(t.Context(), reviewtransaction.CompactAdmittedRefuterResultRequest{
+				ExpectedRevision: phase, TargetIdentity: target, RequestHash: answer.RequestHash, Payload: payload,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input := filepath.Join(t.TempDir(), "refuter-result.json")
+			if err := os.WriteFile(input, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := RunReview(append(append([]string{"capture-refuter"}, piRefuterBinding(repo, record, handle)...), "--agent", string(model.AgentPi), "--input", input), io.Discard); err != nil {
+				t.Fatalf("close with the admitted answer = %v", err)
+			}
+			final, err := store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := final.State.AdmittedRoleResult(reviewtransaction.CompactRoleRefuter, phase, target, answer.RequestHash); !found || final.State.State != reviewtransaction.StateCorrectionRequired {
+				t.Fatalf("closed review = %s, admitted answer kept = %t", final.State.State, found)
+			}
+		})
 	}
 }
 

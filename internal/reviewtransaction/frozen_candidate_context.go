@@ -326,6 +326,21 @@ func (inspector *PreparedCandidateInspector) FrozenCandidateContext() FrozenCand
 	return frozen
 }
 
+// RenamedTo returns the added manifest entry a deleted path was moved to,
+// when Git paired the two.
+func (frozen FrozenCandidateContext) RenamedTo(deleted ChangedPathManifestEntry) (ChangedPathManifestEntry, bool) {
+	pair, paired := frozen.RenamePairs[deleted.Path]
+	if !paired || deleted.Status != CandidatePathDeleted {
+		return ChangedPathManifestEntry{}, false
+	}
+	for _, entry := range frozen.ChangedPathManifest {
+		if entry.Path == pair.partner {
+			return entry, entry.Status == CandidatePathAdded
+		}
+	}
+	return ChangedPathManifestEntry{}, false
+}
+
 // CandidatePathObjectIDs returns the full immutable blob identities for one
 // canonical manifest index. A context constructed from a historical or
 // hand-written manifest may not have this provider-only metadata.
