@@ -118,6 +118,7 @@ func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T)
 		{name: "not owned", body: installed, want: original},
 		{name: "edited around", body: "---\ntools: read\n---\nmine\n\n" + block + "more\n", want: "---\ntools: read\n---\nmine\nmore\n", owned: &piCodeGraphOwnedFile{Before: &before}},
 		{name: "unknown text", body: unknown, want: unknown},
+		{name: "joined lines", body: original + block + "more\n", want: original + block + "more\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()

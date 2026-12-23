@@ -383,10 +383,10 @@ func releasePiChildGuidance(path string, children map[string]piCodeGraphOwnedFil
 	return journal.write(path, []byte(restored))
 }
 
-// stripReleasedPiGuidance undoes the guidance block renderPiChild appends when
-// its text is exactly one a release shipped.
+// stripReleasedPiGuidance undoes the guidance block renderPiChild appends, blank
+// line included, when its text is exactly one a release shipped.
 func stripReleasedPiGuidance(body string) string {
-	before, rest, found := strings.Cut(body, "\n"+piCodeGraphGuidanceMarker+"\n")
+	before, rest, found := strings.Cut(body, "\n\n"+piCodeGraphGuidanceMarker+"\n")
 	if !found {
 		return body
 	}
@@ -394,7 +394,7 @@ func stripReleasedPiGuidance(body string) string {
 	if !found || !IsReleasedCodeGraphGuidance(text) {
 		return body
 	}
-	return before + after
+	return before + "\n" + after
 }
 
 func reconcilePiMCP(path string, journal *piJournal, changed map[string]struct{}, existing *piCodeGraphOwnedFile) (*piCodeGraphOwnedFile, error) {
