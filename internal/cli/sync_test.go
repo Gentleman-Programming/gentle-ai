@@ -1274,6 +1274,35 @@ func TestRunSyncExplicitPiRetiresStaleRoutingAndReportsIt(t *testing.T) {
 	}
 }
 
+// Conductor is detection-only: its adapter returns no config paths. An empty
+// path must never become a backup target or a post-sync check (issue #6556).
+func TestRunSyncSucceedsWithDetectionOnlyConductor(t *testing.T) {
+	home := t.TempDir()
+	previous := osUserHomeDir
+	osUserHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { osUserHomeDir = previous })
+	if err := os.MkdirAll(filepath.Join(home, ".conductor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := RunSync([]string{"--agent", "conductor"})
+	if err != nil {
+		t.Fatalf("RunSync() error = %v", err)
+	}
+	for _, check := range result.Verify.Checks {
+		if check.ID == "verify:sync:file:" {
+			t.Errorf("post-sync verification checks an empty path: %+v", check)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(home, ".conductor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("sync wrote Conductor files: %v", entries)
+	}
+}
+
 func TestPiPersonaSyncSnapshotRestoresGlobalConfig(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()

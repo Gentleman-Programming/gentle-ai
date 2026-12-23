@@ -4597,7 +4597,9 @@ func componentPathsWithWorkspaceScoped(homeDir, workspaceDir string, scope Insta
 		}
 	}
 
-	return paths
+	// An adapter returns "" for a file its agent does not have (Conductor is
+	// detection-only). That is not a path to back up or verify (issue #6556).
+	return slices.DeleteFunc(paths, func(path string) bool { return path == "" })
 }
 
 // effectiveOpenCodeSettingsPath selects the one OpenCode settings authority for
