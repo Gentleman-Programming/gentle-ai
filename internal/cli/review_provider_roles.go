@@ -134,6 +134,22 @@ type compactProviderTargetedValidatorResult struct {
 type reviewProviderEvidence struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	// complete is the patch Content replaces with a note for the old path of a
+	// moved file. Only the request hash reads it.
+	complete string
+}
+
+// reviewProviderCompleteEvidence is the evidence a request hash covers: the
+// patch of every path, however it is delivered. A shorter delivery therefore
+// never orphans an answer to the same frozen candidate.
+func reviewProviderCompleteEvidence(evidence []reviewProviderEvidence) []reviewProviderEvidence {
+	complete := slices.Clone(evidence)
+	for index, entry := range complete {
+		if entry.complete != "" {
+			complete[index].Content = entry.complete
+		}
+	}
+	return complete
 }
 
 func reviewProviderNewRefuterRequest(ctx context.Context, repo, storeDir string, state reviewtransaction.CompactState, revision string) (reviewProviderRefuterRequest, error) {
@@ -171,7 +187,7 @@ func reviewProviderNewRefuterRequest(ctx context.Context, repo, storeDir string,
 		Schema, LineageID, AuthorityVersion, TargetIdentity, SnapshotIdentity string
 		Claims                                                                []reviewtransaction.RefuterClaim
 		Evidence                                                              []reviewProviderEvidence
-	}{request.Schema, request.LineageID, request.AuthorityVersion, request.TargetIdentity, request.SnapshotIdentity, request.Claims, request.Evidence})
+	}{request.Schema, request.LineageID, request.AuthorityVersion, request.TargetIdentity, request.SnapshotIdentity, request.Claims, reviewProviderCompleteEvidence(request.Evidence)})
 	prompt, err := reviewProviderRolePrompt(contract, request, state.RuntimeAgent)
 	if err != nil {
 		return reviewProviderRefuterRequest{}, err
@@ -422,11 +438,15 @@ func reviewProviderMaterializeEvidenceFrom(ctx context.Context, deps reviewLensC
 		if len(bytes.TrimSpace(payload)) == 0 && !entry.ModeOnly && !entry.Deleted {
 			return nil, reviewLensContextRefusal("lens_context_empty_patch", reviewLensContextEmptyPatchAction)
 		}
-		budget -= len(entry.Path) + len(payload)
+		item := reviewProviderEvidence{Path: entry.Path, Content: string(payload)}
+		if note, moved := reviewLensContextMoveNote(frozen, entry); moved {
+			item.Content, item.complete = note, item.Content
+		}
+		budget -= len(item.Path) + len(item.Content)
 		if budget < 0 {
 			return nil, reviewLensContextRefusal("lens_context_budget_exceeded", reviewLensContextBudgetAction)
 		}
-		evidence = append(evidence, reviewProviderEvidence{Path: entry.Path, Content: string(payload)})
+		evidence = append(evidence, item)
 	}
 	return evidence, nil
 }
