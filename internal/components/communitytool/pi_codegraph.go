@@ -395,6 +395,7 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 				return err
 			}
 			changed[path] = struct{}{}
+			journal.removed[path] = struct{}{}
 			return os.Remove(path)
 		}
 		restored = *owned.Before
@@ -1088,11 +1089,14 @@ type piJournalFile struct {
 }
 type piJournal struct {
 	before map[string]*piJournalFile
-	roots  []string
+	// removed holds the retired overlays this run deleted. A file written there
+	// afterwards is new, although rollback still needs the old bytes.
+	removed map[string]struct{}
+	roots   []string
 }
 
 func newPiJournal(roots ...string) *piJournal {
-	return &piJournal{before: map[string]*piJournalFile{}, roots: roots}
+	return &piJournal{before: map[string]*piJournalFile{}, removed: map[string]struct{}{}, roots: roots}
 }
 func (j *piJournal) write(path string, data []byte) error {
 	if err := j.validate(path); err != nil {
@@ -1144,8 +1148,7 @@ func (j *piJournal) capture(path string) error {
 func (j *piJournal) ownedFile(path, after string, overlay, adopted bool) piCodeGraphOwnedFile {
 	before := j.before[path]
 	var snapshot *string
-	// An overlay is a new file, even where this run removed an older one.
-	if before != nil && !overlay {
+	if _, removed := j.removed[path]; before != nil && !removed {
 		value := string(*before.data)
 		snapshot = &value
 	}

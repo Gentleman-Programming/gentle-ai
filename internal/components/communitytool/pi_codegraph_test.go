@@ -206,6 +206,49 @@ func TestPiCodeGraphRefreshReconcilesThePackageChildAnOldOverlayHid(t *testing.T
 	}
 }
 
+// Discovery can report a package child although the user already has a file at
+// the overlay path. Uninstall has to give that file back.
+func TestPiCodeGraphUninstallRestoresTheUserFileAnOverlayReplaced(t *testing.T) {
+	const user = "---\ntools: bash\n---\nmine\n"
+	const packaged = "---\ntools: bash\n---\npackaged\n"
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, home, workspace string)
+	}{
+		{name: "linked subagents directory", setup: func(t *testing.T, home, _ string) {
+			agentDir := filepath.Join(home, ".pi", "agent")
+			writePiFile(t, filepath.Join(agentDir, "custom", "explore.md"), user)
+			if err := os.Symlink(filepath.Join(agentDir, "custom"), filepath.Join(agentDir, "subagents")); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			writePiFile(t, filepath.Join(agentDir, "node_modules", "pkg", "agents", "explore.md"), packaged)
+		}},
+		{name: "package inside the project agents", setup: func(t *testing.T, home, workspace string) {
+			writePiFile(t, filepath.Join(home, ".pi", "agent", "subagents", "explore.md"), user)
+			writePiFile(t, filepath.Join(workspace, ".pi", "agents", "vendor", "node_modules", "pkg", "agents", "explore.md"), packaged)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, workspace := t.TempDir(), t.TempDir()
+			tc.setup(t, home, workspace)
+			target := filepath.Join(home, ".pi", "agent", "subagents", "explore.md")
+			options := PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true, EffectiveMCPProbe: piProbeForTest}
+			if _, err := ReconcilePiCodeGraph(options); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(mustReadPiFile(t, target)); !strings.Contains(got, "packaged") {
+				t.Fatalf("overlay was not written:\n%.80s", got)
+			}
+			if _, err := UninstallPiCodeGraph(home); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(target); err != nil || string(got) != user {
+				t.Fatalf("user file = %q, %v, want it restored", got, err)
+			}
+		})
+	}
+}
+
 func TestPiCodeGraphRejectsParentMarkerAndRestoresOnConflict(t *testing.T) {
 	home := t.TempDir()
 	settings := filepath.Join(home, ".pi", "agent", "mcp.json")
