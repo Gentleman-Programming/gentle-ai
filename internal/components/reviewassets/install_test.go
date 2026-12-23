@@ -30,13 +30,13 @@ import (
 // and Kiro receive only Judgment Day, and Kimi keeps its main agent.
 var installedHashes = map[model.AgentID]map[string]string{
 	model.AgentClaudeCode: {
-		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "8673d221b9ed9cd454362fed75a2f908ccc003067ed3047e01ee77e0b5902bf8", "jd-judge-b.md": "df393a826551277d56fe0f921c3f5fa2a1a941dbc55fe6b0e21e76a94c50933e", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
+		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "014bc3c3b1117ffe4804344ce37b9cfb553c8eed9cde0f5107a190af5173688e", "jd-judge-b.md": "237e15881bf0006033b5516d4125cd1bfab7acea16b799ce0fa8a1ee2a4426c5", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
 	},
 	model.AgentKimi: {
 		"gentleman.yaml": "4fd319f06d3381954556e7828c96bfc0901c428c1f00bacc407d1f63342349b1",
 	},
 	model.AgentKiroIDE: {
-		"jd-fix-agent.md": "f60d26fa25e810c7c6d4526005b886aaca65d82337a51430206b22b605a3a265", "jd-judge-a.md": "3245df2c080d0ffdb262698d976de354be2d9e98b85c0095fbebf9125304c3f2", "jd-judge-b.md": "c6661e562e3800547a085fedfc59d58aa3052191a1854fba9464ee92236c3483",
+		"jd-fix-agent.md": "f60d26fa25e810c7c6d4526005b886aaca65d82337a51430206b22b605a3a265", "jd-judge-a.md": "90288c91b1c05f8e6f015cfe53ded0d9e95c3e2b4f89ddfa153bd7a307f3f2ae", "jd-judge-b.md": "06ee0ace73ab609a11e8570832910e99d302753a1c559851ea2962b55c16b59c",
 	},
 }
 
