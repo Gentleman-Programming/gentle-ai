@@ -2011,6 +2011,66 @@ func TestLoadPersistedAssignments_CodexCarrilModels(t *testing.T) {
 	}
 }
 
+// Confirming Custom without edits keeps running on the Recommended lane models
+// when none are saved, and never brings back saved ones that are unusable (#6042).
+func TestConfirmingCodexCustomKeepsMissingLaneModels(t *testing.T) {
+	efforts := model.CodexODDEffortsForPreset(string(model.CodexPresetPowerful))
+	want := model.RenderCodexODDAssignments(nil, efforts, nil)
+	for name, saved := range map[string]map[string]string{
+		"none saved":   nil,
+		"all unusable": {"sdd-strong": "broken|model", "sdd-mid": "broken\nmodel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(codex.SetRuntimeVersionCommandForTest("codex-cli 0.144.0", nil))
+			home := t.TempDir()
+			installed := state.InstallState{
+				InstalledAgents:             []string{"codex"},
+				CodexModelAssignments:       codexEffortsToStrings(efforts),
+				CodexCarrilModelAssignments: saved,
+			}
+			if err := state.Write(home, installed); err != nil {
+				t.Fatal(err)
+			}
+
+			m := tui.NewModel(system.DetectionResult{}, "dev", installed)
+			m.Screen = tui.ScreenModelConfig
+			enter := func(cursor int) {
+				m.Cursor = cursor
+				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				m = updated.(tui.Model)
+			}
+			enter(slices.Index(screens.ModelConfigOptions(), "Configure Codex models"))
+			enter(3) // Custom, after the three presets
+			if m.CodexModelPicker.CustomMode != screens.CodexCustomModePhaseList {
+				t.Fatalf("custom mode = %v, want the role list", m.CodexModelPicker.CustomMode)
+			}
+			enter(screens.CodexModelPickerOptionCount(m.CodexModelPicker) - 1)
+			if m.PendingSyncOverrides == nil {
+				t.Fatal("confirming Custom queued no sync")
+			}
+			if _, err := tuiSync(home)(m.PendingSyncOverrides); err != nil {
+				t.Fatalf("tuiSync() error = %v", err)
+			}
+
+			body, err := os.ReadFile(filepath.Join(home, ".codex", "AGENTS.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(body), want) {
+				_, table, _ := strings.Cut(string(body), "| ODD worker class")
+				t.Errorf("Codex routing = %.400s\nwant\n%s", table, want)
+			}
+			persisted, err := state.Read(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.CodexCarrilModelAssignments != nil {
+				t.Errorf("saved lane models = %q, want none", persisted.CodexCarrilModelAssignments)
+			}
+		})
+	}
+}
+
 func TestTuiSyncMigratesLegacyCodexCarrilDefaults(t *testing.T) {
 	t.Cleanup(codex.SetRuntimeVersionCommandForTest("codex-cli 0.144.0", nil))
 	home := t.TempDir()
