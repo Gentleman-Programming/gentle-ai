@@ -47,6 +47,7 @@ func userServiceIntentEnvironment(home string) []string {
 	if os.Getenv("GENTLE_AI_MAIN_FALLBACK") == "1" {
 		env = append(env, "GENTLE_AI_MAIN_FALLBACK=1")
 	}
+	env = append(env, userTelemetryOptOutEnvironment(home)...)
 	return append(env, userLauncherIntentEnvironment(home)...)
 }
 
@@ -76,6 +77,9 @@ func userBeginShellReplacement(destination string) (string, bool, error) {
 	backup := destination + ".replaced-" + time.Now().UTC().Format("20060102T150405Z")
 	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
 		return "", false, errors.New("replacement backup path is already occupied")
+	}
+	if err := userCheckShellProcesses(destination); err != nil {
+		return "", false, err
 	}
 	if err := os.Rename(destination, backup); err != nil {
 		return "", false, err

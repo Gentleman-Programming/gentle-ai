@@ -301,10 +301,6 @@ func TestInstalledOrchestratorDelegatesForReason(t *testing.T) {
 				// a named high-risk item, never the writer's model.
 				"**Verification timing**: when several deliveries of one feature were written inline, run one independent verifier at the feature's end",
 				"verify per unit only when that unit names a high-risk item",
-				"**Correction bounds**: verifier blockers get one correction batch that fixes every reported blocker, then one recheck limited to those blockers",
-				"A second correction runs only when the recheck shows the same blocker still failing; a new finding never earns one.",
-				// harness-continuity S6: what stays open ends the unit partial.
-				"Blockers still open after that leave the unit `status: partial`, naming any genuine human decision; independent authorized work continues.",
 				// S6 test discipline reaches every handoff.
 				"the applicable test-first policy and runner from `## Implementation Routing`",
 				// S7 verify handoff.
@@ -316,25 +312,26 @@ func TestInstalledOrchestratorDelegatesForReason(t *testing.T) {
 				"Check that commands that existed before the change produce the same output as at the baseline commit",
 				"The writer adds the probes as regression tests; the parent commits them when authorized.",
 			}
+			required = append(required, CorrectionBoundsClauses...)
 			if model.SupportsReceiptDrivenDevelopment(agent) {
-				// Native RDD review allows exactly one correction attempt
-				// (reviewtransaction.MaxCompactCorrectionAttempts); the
-				// same-blocker second correction applies to the verifier only.
-				required = append(required, "One immutable candidate permits at most one scoped correction; there is no loop-until-clean behavior.")
+				// Native RDD review allows exactly one correction attempt per
+				// transaction (reviewtransaction.MaxCompactCorrectionAttempts);
+				// repeated correction follows the gate, on a new candidate.
+				required = append(required, "One immutable candidate permits at most one scoped correction; further corrections follow **Correction bounds**.")
 				if strings.Contains(prompt, "One immutable candidate permits at most one scoped correction, and a second") {
 					t.Errorf("installed orchestrator for %q grants native RDD review a second correction", agent)
 				}
 			} else {
 				// The checking contract points at the gate's bound instead of
 				// restating it; the bound itself is pinned above.
-				required = append(required, "Functional proof and independent verification both project as **Checking**; corrections follow the gate's **Correction bounds**, with no loop-until-clean behavior.")
+				required = append(required, "Functional proof and independent verification both project as **Checking**, under **Correction bounds**.")
 			}
 			for _, want := range required {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("installed orchestrator for %q is missing %q", agent, want)
 				}
 			}
-			for _, retired := range []string{
+			for _, retired := range append([]string{
 				"a large task delegates one writer per task",
 				"one writer per task",
 				"Use a single writer thread",
@@ -347,7 +344,7 @@ func TestInstalledOrchestratorDelegatesForReason(t *testing.T) {
 				"COORDINATOR, not an executor",
 				"not the default executor",
 				"bounded workers execute.",
-			} {
+			}, RetiredCorrectionCaps...) {
 				if strings.Contains(prompt, retired) {
 					t.Errorf("installed orchestrator for %q keeps retired %q", agent, retired)
 				}
@@ -375,7 +372,7 @@ func TestInstalledSmallGenericOrchestratorCarriesVerificationDiscipline(t *testi
 	if !strings.Contains(prompt, "Orchestrator Instructions (Small Model)") {
 		t.Fatal("small capability did not select the small-model variant")
 	}
-	for _, want := range []string{
+	for _, want := range append([]string{
 		// S1 the parent works inline unless a named reason fires.
 		"You work inline by default, following your logbook",
 		// S6 test discipline.
@@ -389,14 +386,12 @@ func TestInstalledSmallGenericOrchestratorCarriesVerificationDiscipline(t *testi
 		// S8 timing and bounds; pain-point-iteration S9 C1 dropped "the same
 		// model" because the writer's model no longer decides verification.
 		"**Verification timing**: when several deliveries of one feature were written inline, run one independent verifier at the feature's end",
-		"**Correction bounds**: verifier blockers get one correction batch that fixes every reported blocker, then one recheck limited to those blockers",
-		"A second correction runs only when the recheck shows the same blocker still failing; a new finding never earns one.",
-	} {
+	}, CorrectionBoundsClauses...) {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("small generic orchestrator is missing %q", want)
 		}
 	}
-	for _, retired := range []string{"COORDINATOR, not an executor", "configured TDD mode", "strict TDD is active"} {
+	for _, retired := range append([]string{"COORDINATOR, not an executor", "configured TDD mode", "strict TDD is active"}, RetiredCorrectionCaps...) {
 		if strings.Contains(prompt, retired) {
 			t.Errorf("small generic orchestrator keeps retired %q", retired)
 		}

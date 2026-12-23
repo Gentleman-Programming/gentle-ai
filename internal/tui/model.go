@@ -913,6 +913,9 @@ type Model struct {
 	CommunityToolStatusErr      error
 	CommunityToolResults        []communitytool.Result
 	CommunityToolErr            error
+
+	// installTelemetry is the choice on the confirm screen of a new install.
+	installTelemetry *cli.InstallTelemetry
 }
 
 // NewModel constructs the initial TUI model for the given detection result.
@@ -1082,7 +1085,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.WindowSizeMsg:
 			m.Width, m.Height = msg.Width, msg.Height
 			return m.updateShellInstall(msg)
-		case shellInstallEvent, shellInstallTick, shellUpdateResult, shellUninstallResult, shellBackupsLoaded, shellBackupsPruned:
+		case shellInstallEvent, shellInstallTick, shellReopenResult, shellUpdateResult, shellUninstallResult, shellBackupsLoaded, shellBackupsPruned:
 			return m.updateShellInstall(msg)
 		}
 	}
@@ -1588,7 +1591,7 @@ func (m Model) View() string {
 	case ScreenInstallReviewMode:
 		return screens.RenderInstallReviewMode(m.InstallReviewModeStatus, m.InstallReviewModeLoadErr, m.Cursor)
 	case ScreenReview:
-		out := screens.RenderReview(m.Review, m.Cursor, m.installReviewModeSummary())
+		out := screens.RenderReview(m.Review, m.Cursor, m.installReviewModeSummary(), m.installTelemetry.Lines()...)
 		if m.Err != nil {
 			label := "Error: "
 			var sdkErr openCodeSDKError
@@ -2029,6 +2032,11 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case "t":
+		if m.Screen == ScreenReview {
+			m.installTelemetry = m.installTelemetry.Toggle()
+			return m, nil
+		}
 	case "r":
 		// Rename: only when on ScreenBackups and cursor is on a backup item (not "Back").
 		if m.Screen == ScreenBackups && m.Cursor < len(m.Backups) {
@@ -2728,6 +2736,7 @@ func (m Model) confirmSelection() (tea.Model, tea.Cmd) {
 		m.InstallReviewModeChoiceSet = true
 		m.InstallReviewModeEnabled = m.Cursor == 0
 		m.InstallReviewModePersistErr = nil
+		m = m.offerInstallTelemetry()
 		m.setScreen(ScreenReview)
 		return m, nil
 	case ScreenReview:
@@ -3010,6 +3019,12 @@ func (m Model) continueToSDKOrInstall() (tea.Model, tea.Cmd) {
 // startInstalling initializes the progress state from the resolved plan and
 // starts the pipeline execution in a goroutine if ExecuteFn is provided.
 func (m Model) startInstalling() (tea.Model, tea.Cmd) {
+	saved, ok := m.installTelemetry.Save()
+	if m.installTelemetry = saved; !ok {
+		m.sdkConsent = nil
+		m.setScreen(ScreenReview)
+		return m, nil
+	}
 	m.setScreen(ScreenInstalling)
 	m.SpinnerFrame = 0
 

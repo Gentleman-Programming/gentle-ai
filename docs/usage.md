@@ -134,6 +134,10 @@ Before the final installation confirmation, the customizable installer explains 
 
 The selection defaults to ON when no global preference exists; choose **Disable RDD** to opt out. An existing explicit global OFF remains selected. You can return from the confirmation screen to revise it. Gentle AI saves the selected global setting only after installation succeeds; an interrupted or failed installation leaves it unchanged. Existing clone-local overrides remain unchanged, so a clone's effective mode can differ from the global setting. RDD evidence does not authorize commits, pushes, pull requests, or releases; ordinary repository policy still governs delivery.
 
+### Telemetry during installation
+
+The screen where you confirm the installation shows whether anonymous telemetry is on and links to the [privacy policy](privacy.md). Press `t` to turn it off or back on. The choice is saved when you confirm, before anything is installed; leaving the screen saves nothing. If `DO_NOT_TRACK`, `GENTLE_AI_TELEMETRY=0`, or `CI` already turns telemetry off, the screen says so and offers no switch.
+
 ### Disable TUI spinner animation
 
 Set `GENTLE_AI_NO_ANIMATION=1` to keep TUI spinner frames static:
@@ -285,6 +289,8 @@ If no `--component` flag is provided for a partial uninstall, `gentle-ai` remove
 
 An uninstall that removes every component of an agent (`--all`, or no `--component` flag) also retires what releases before v4.0.0 installed for the retired SDD workflow, with the same ownership proof as install and sync (see [Components](components.md)): `sdd-*` skills, commands, native agents, Codex profiles, the Kimi module, OpenCode and Kilocode agent entries and prompts, the Claude Code preflight hook, and the `<!-- gentle-ai:sdd-orchestrator -->` block of the agent's prompt files, including its active prompt, since uninstall delivers no routing guidance that would migrate it. Files whose bytes no release wrote are kept and reported: move or delete them yourself. A directory that is a symlink is never entered, Pi files are never touched, and everything uninstall changes is in its backup snapshot.
 
+It also removes the `<!-- gentle-ai:codegraph-guidance -->` block that CodeGraph setup writes into the agent's prompt file, keeping your own text and its line endings. The block stays while another installed agent reads the same prompt file, and component-only uninstall always keeps it. If its markers do not enclose exactly what a release wrote, for example because you edited the block or quote the markers in your own text, uninstall leaves the block and tells you. As with the other sections, a prompt file left with only blank lines is deleted.
+
 A complete Claude Code uninstall retires the optional orchestrator modules pilot. A complete Codex uninstall retires its default global modules. Both keep module files Gentle AI does not own; component-only uninstall preserves the module layout. See [Claude Code orchestrator modules](rollback.md#claude-code-orchestrator-modules-pilot) and [Codex orchestrator modules](rollback.md#codex-orchestrator-modules).
 
 ### update / upgrade
@@ -414,6 +420,7 @@ gentle-ai -v
 | `--pi-background-subagents`   | Pi background-subagent policy projected for `gentle-pi`: `auto`, `on`, or `off` (on by default). Also settable via `GENTLE_AI_PI_BACKGROUND_SUBAGENTS`. See [below](#background-subagent-flags). |
 | `--pi-exclude-package`        | Managed Pi package sources to skip during the `pi` install (comma-separated, repeatable), for example `npm:gentle-pi`. Allowed: `npm:gentle-pi`, `npm:pi-web-access`, `npm:pi-btw`; `npm:gentle-engram` cannot be excluded. Requires the `pi` agent. Also settable via `GENTLE_AI_PI_EXCLUDE_PACKAGES`; not saved in state, and an already-installed package is not removed. |
 | `--claude-orchestrator-modules` | Global Claude Code only: install the orchestrator as an always-loaded core plus on-demand modules in `~/.claude/gentle-ai/orchestrator/`. Off by default; rejected with `--scope workspace` or without `claude-code` in the selection. Sync, uninstall and restore limits: [Claude Code orchestrator modules](rollback.md#claude-code-orchestrator-modules-pilot). |
+| `--no-telemetry`              | Turn anonymous telemetry off before anything is installed; same as `gentle-ai telemetry disable`. With `--dry-run` nothing is saved. See [Privacy](privacy.md). |
 | `--dry-run`                   | Preview the install plan without applying changes                                                                 |
 | `--force-community-tools`     | Force community tools (currently CodeGraph) to reinstall at `@latest` and re-run the reconcile, even when the installed CLI is current. Nothing is uninstalled first. Requires CodeGraph in the selection. |
 

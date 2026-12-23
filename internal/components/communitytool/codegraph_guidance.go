@@ -1,6 +1,8 @@
 package communitytool
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,6 +86,26 @@ func CodeGraphMCPGuidanceMarkdown() string {
 		"",
 		codeGraphMCPPreference,
 	}, "\n")
+}
+
+// releasedCodeGraphGuidance holds the SHA-256 of every CodeGraphGuidanceMarkdown
+// text a release shipped, the current one last. When the text changes, append
+// its digest and keep the others: prompts still hold them.
+var releasedCodeGraphGuidance = []string{
+	"04560d5aa6b8d88fb1120dbc693103c9d90b8549918f3dfe8a2de47bf8f4cc43", // v1.43.0
+	"0100817d6111325c02fbfa7b9b6944df98f3fb1b9be650949d98efc4b73dfd79", // v1.43.3
+	"7ae9dc206ec50ab24ed32bf270eab473de28e133fb30e7593a5a57f40a2e3492", // v1.49.0
+	"26b919c7bf776a1215bacc9f77860b82e4ad410b4173c956720c3e3957f84aa6", // v2.1.0
+	"dd5080f0c7f7392a3dbe2e22d18be321419ab93f97bf5cae548a1feb024a7daa", // v2.1.1
+	"acaa6cf3ba9b471e5377e9e4fc580850cbc614b03364839784771aef6a8ddb3a", // v4.1.0
+	"4723f645a9e6e3c2f7721a632f047dd64bd86e6d12318bd3eafc7ffc60549f19", // v4.3.0
+}
+
+// IsReleasedCodeGraphGuidance reports whether text is exactly what some release
+// wrote between the guidance markers.
+func IsReleasedCodeGraphGuidance(text string) bool {
+	digest := sha256.Sum256([]byte(text))
+	return slices.Contains(releasedCodeGraphGuidance, hex.EncodeToString(digest[:]))
 }
 
 // InjectCodeGraphGuidanceIfSelected is the central community-tool hook for
