@@ -6,6 +6,7 @@ import os
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 _SPEC = importlib.util.spec_from_file_location('acceptance', pathlib.Path(__file__).with_name('shell-tui-acceptance.py'))
 acc = importlib.util.module_from_spec(_SPEC)
@@ -113,6 +114,51 @@ class ScreenParsing(unittest.TestCase):
         after = MANAGE.replace(' ▸ Apply preferences', 'experience write refused\n\n ▸ Apply preferences')
         self.assertEqual(acc.new_rows(MANAGE, after), ['experience write refused'])
         self.assertEqual(acc.new_rows(MANAGE, MANAGE), [])
+
+    def test_regular_plan_keeps_enter_exit_diagnostic(self):
+        tui = Mock()
+        tui.wait.side_effect = ['Enter: finish', acc.EXIT_MARK + '0']
+        acc.run_plan(Mock(), tui)
+        self.assertEqual([args[0] for args in tui.send.call_args_list], [('Enter',), ('Enter',)])
+        tui.snap.assert_called_once_with('result', 'Enter: finish')
+        self.assertEqual(tui.wait.call_args[0][1:], (30, 'exit after Enter: finish'))
+
+    def test_reopened_shell_waits_for_empty_editor(self):
+        warning = 'Warning: No models available. Use /login to log into a provider via OAuth or API key.'
+        self.assertFalse(acc.shell_prompt_ready(warning))
+        prompt = '''
+─ ✿ waiting for input ───
+›   type, or / for commands
+'''
+        self.assertTrue(acc.shell_prompt_ready(warning + prompt))
+
+    def test_reopened_shell_cancels_only_codemode_dialog_once(self):
+        modal = '''
+ Silence Pi's builtin codemode warning?
+ → Yes
+   No
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+'''
+        prompt = '›   type, or / for commands'
+        tui = Mock()
+        acc.wait_for_shell_prompt(tui)
+        tui.wait.assert_called_once()
+        ready, timeout, _ = tui.wait.call_args[0]
+        self.assertEqual(timeout, 120)
+        self.assertFalse(ready(modal.replace('codemode', 'another')))
+        tui.send.assert_not_called()
+        self.assertFalse(ready(modal))
+        tui.send.assert_called_once_with('Escape')
+        self.assertFalse(ready(modal))
+        self.assertTrue(ready(prompt))
+        tui.send.assert_called_once_with('Escape')
+
+    def test_reopened_shell_direct_prompt_needs_no_input(self):
+        tui = Mock()
+        acc.wait_for_shell_prompt(tui)
+        ready = tui.wait.call_args[0][0]
+        self.assertTrue(ready('›   type, or / for commands'))
+        tui.send.assert_not_called()
 
     def test_backup_path(self):
         self.assertEqual(acc.backup_path('Installation uninstalled.\nBackup: /h/.local/share/gentle-shell/install.removed-20261024T1Z\n'),

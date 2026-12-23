@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/fsbusy"
 )
 
 // A file under the installation can be held for a moment by an antivirus scan
@@ -20,14 +22,14 @@ import (
 // Restart Manager reports as holding files under the root (see
 // user_lockholders_windows.go).
 var (
-	userWindowsBusyDelays = []time.Duration{100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond, 750 * time.Millisecond, 1000 * time.Millisecond}
+	userWindowsBusyDelays = fsbusy.Delays
 	userWindowsBusySleep  = time.Sleep
 )
 
 // userWindowsBusyCause reports whether err is a sharing, lock or access
 // violation that a closing handle can clear.
 func userWindowsBusyCause(err error) bool {
-	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	return fsbusy.Transient(err)
 }
 
 // userWindowsRetryBusy runs one idempotent-on-failure filesystem operation

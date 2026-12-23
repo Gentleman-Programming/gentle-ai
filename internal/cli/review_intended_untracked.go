@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
@@ -64,7 +65,24 @@ type reviewIntendedUntrackedSelection struct {
 	Intended          []string `json:"intended_untracked"`
 }
 
+var reviewIntendedUntrackedSelectionFields = []string{"schema", "untracked_scope", "expected_untracked_inventory", "intended_untracked"}
+
 func decodeReviewIntendedUntrackedSelection(raw string) (reviewSingleValueFlag, reviewRepeatedPathFlag, reviewSingleValueFlag, error) {
+	// Clients compose this answer from the collect arguments (issue #4370), so
+	// a field that does not belong is named rather than folded into "exact".
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &fields) == nil {
+		var unknown []string
+		for name := range fields {
+			if !slices.Contains(reviewIntendedUntrackedSelectionFields, name) {
+				unknown = append(unknown, name)
+			}
+		}
+		if len(unknown) > 0 {
+			slices.Sort(unknown)
+			return reviewSingleValueFlag{}, nil, reviewSingleValueFlag{}, fmt.Errorf("--intended-untracked-selection has unknown JSON fields: %s; it takes only %s; see 'gentle-ai review schema %s'", strings.Join(unknown, ", "), strings.Join(reviewIntendedUntrackedSelectionFields, ", "), reviewIntendedUntrackedSelectionSchemaName)
+		}
+	}
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var value reviewIntendedUntrackedSelection

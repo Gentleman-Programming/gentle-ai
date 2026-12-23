@@ -15,11 +15,6 @@ import (
 // public renders and installed assets. They prove prompt text, not model
 // compliance.
 const (
-	// S6: open blockers end the unit as an honest partial, never a generic
-	// terminal decision license, and every budget keeps its own count.
-	openBlockersPartial = "leave the unit `status: partial`, naming any genuine human decision; independent authorized work continues."
-	separateBudgets     = "Worker, setup, recheck, native, and user budgets stay separate; changed state earns a fresh check, not a reset."
-
 	// S8: phase labels stay automatic; the tool only refines them.
 	optionalPhaseTool = "`gentle_odd_phase` is an optional refinement for phases tools cannot show (`authorizing`, `researching`, `deciding`, `closing`), never a per-phase obligation"
 
@@ -50,10 +45,10 @@ func orchestratorVariants(t *testing.T) map[string]string {
 	return variants
 }
 
-// TestRenderedVerificationGateEndsOpenBlockersAsPartial: the correction bound
-// still allows one correction and a same-blocker second, but what stays open
-// afterwards leaves the unit partial while independent authorized work
-// continues; no rendered orchestrator keeps the generic terminal phrase.
+// TestRenderedVerificationGateEndsOpenBlockersAsPartial: correction repeats
+// while it makes progress, and a blocker with no new hypothesis leaves the unit
+// partial while independent authorized work continues (S6); no rendered
+// orchestrator keeps the generic terminal phrase.
 func TestRenderedVerificationGateEndsOpenBlockersAsPartial(t *testing.T) {
 	t.Parallel()
 
@@ -61,12 +56,7 @@ func TestRenderedVerificationGateEndsOpenBlockersAsPartial(t *testing.T) {
 		if strings.Contains(rendered, "**Needs your decision**") {
 			t.Errorf("%s orchestrator keeps the generic **Needs your decision** terminal result", name)
 		}
-		for _, want := range []string{
-			"**Correction bounds**: verifier blockers get one correction batch that fixes every reported blocker",
-			"A second correction runs only when the recheck shows the same blocker still failing; a new finding never earns one.",
-			"Blockers still open after that " + openBlockersPartial,
-			separateBudgets,
-		} {
+		for _, want := range agentguidance.CorrectionBoundsClauses {
 			if !strings.Contains(rendered, want) {
 				t.Errorf("%s orchestrator verification gate is missing %q", name, want)
 			}

@@ -170,8 +170,24 @@ func TestReviewInspectCandidateRejectsUnboundInput(t *testing.T) {
 
 func TestReviewInspectCandidateRejectsOversizedObject(t *testing.T) {
 	reviewEnabledHome(t)
-	_, args, _, index := newCandidateInspectionReview(t, string(bytes.Repeat([]byte("x"), reviewtransaction.MaxFrozenCandidateDiffBytes+1)), false)
-	args = append(args, "--operation", "object", "--path-index", fmt.Sprint(index), "--side", "candidate")
+	// START now refuses a path this size as over budget (#3389), so the
+	// authority is created without the facade checks: this test pins only the
+	// inspection command's own byte limit.
+	repo := initReviewCLIRepo(t)
+	writeReviewStartCandidate(t, repo, "tracked.txt", string(bytes.Repeat([]byte("x"), reviewtransaction.MaxFrozenCandidateDiffBytes+1)), 0o644)
+	record := startCompactAuthorityWithoutFacadeChecks(t, repo, "inspect-candidate")
+	index := slices.Index(record.State.InitialSnapshot.Paths, "tracked.txt")
+	if index < 0 {
+		t.Fatalf("snapshot paths omit tracked.txt: %v", record.State.InitialSnapshot.Paths)
+	}
+	args := []string{
+		"--cwd", repo,
+		"--repository-context", deriveLensContextHandle(t, repo, record),
+		"--expected-revision", record.State.CapturePhaseRevision,
+		"--lineage", record.State.LineageID, "--target", record.State.InitialSnapshot.Identity,
+		"--lens", record.State.SelectedLenses[0], "--order", "0",
+		"--operation", "object", "--path-index", fmt.Sprint(index), "--side", "candidate",
+	}
 	if err := RunReviewInspectCandidate(args, io.Discard); err == nil || !strings.Contains(err.Error(), "byte limit") {
 		t.Fatalf("oversized object error = %v", err)
 	}

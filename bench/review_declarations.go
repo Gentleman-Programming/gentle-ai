@@ -98,6 +98,7 @@ var coreJourneyReviewModes = map[string]ReviewPrecondition{
 	"j121-rdd-tui-controls-global-mode":                                         reviewUntouched,
 	"j127-customizable-install-rdd-choice":                                      reviewUntouched,
 	"j129-correction-request-unavailable-zero-budget":                           reviewOptedIn,
+	"j130-assess-escalation-reaches-start":                                      reviewOptedIn,
 	"j4395-telemetry-trigger-resolves-rdd-repository":                           reviewUntouched,
 	"j4433-restored-escalated-derived-target-stops":                             reviewOptedIn,
 	"j122-global-review-mode-from-non-git-cwd":                                  reviewUntouched,

@@ -72,16 +72,30 @@ jobs:
       - name: Check Go formatting
         run: go run ./internal/gofmtcheck
 
-  unit-tests:
-    name: Unit Tests
+  # `go test ./...` in one job took ~534s, ~410s of it internal/cli alone, and
+  # the benchmark evidence then ran after it. The same work now runs in five
+  # parallel jobs (three internal/cli shards, every other package, and the
+  # benchmarks with the dead-code ratchet), and `Unit Tests` below is the
+  # required gate over all of them, so none of this stops blocking a merge.
+  #
+  # The shards are the Windows Full Suite selectors grouped by its measured
+  # cost. TestCIUnitTestsCLIShardsCoverEveryTestName proves they claim every
+  # internal/cli test exactly once, so no test can fall out unnoticed.
+  unit-tests-cli:
+    name: Unit Tests (internal/cli ${{ matrix.shard.name }})
     needs: go-format
-    if: always()
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: a-m-o
+            run: ^Test[A-MO]
+          - name: n-p-q-s-z
+            run: ^Test[NPQS-Z]
+          - name: r
+            run: ^TestR|^Example|^Fuzz
     steps:
-      - name: Require successful Go format
-        if: needs.go-format.result != 'success'
-        run: exit 1
-
       - name: Checkout exact event candidate
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
         with:
@@ -94,8 +108,53 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run unit tests
-        run: go test ./...
+      - name: Run internal/cli shard
+        run: |
+          # A selector that matches nothing would pass without running a test.
+          selected=$(go test ./internal/cli -list '${{ matrix.shard.run }}' | grep -c '^Test' || true)
+          echo "shard ${{ matrix.shard.name }}: $selected test(s) match ${{ matrix.shard.run }}"
+          test "$selected" -gt 0
+          go test ./internal/cli -run '${{ matrix.shard.run }}'
+
+  unit-tests-rest:
+    name: Unit Tests (other packages)
+    needs: go-format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact event candidate
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Go
+        timeout-minutes: 4
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c  # v6.4.0
+        with:
+          go-version-file: go.mod
+
+      - name: Run unit tests outside internal/cli
+        run: |
+          packages=$(go list ./... | grep -v '/internal/cli$')
+          test -n "$packages"
+          go test $packages
+
+  unit-tests-bench:
+    name: Unit Tests (benchmarks and dead code)
+    needs: go-format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact event candidate
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Go
+        timeout-minutes: 4
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c  # v6.4.0
+        with:
+          go-version-file: go.mod
 
       - name: Build, vet, and test benchmark module
         working-directory: bench
@@ -163,9 +222,8 @@ jobs:
             completed_once("j97-opencode-custom-agent-model-picker-runtime")
           ' "$RUNNER_TEMP/bench-model-picker.json"
 
-      # Lives in this job, not the format job, because only Unit Tests is a
-      # required status check on main. A guard that cannot block a merge is
-      # decoration.
+      # Blocks merges through the Unit Tests gate below, the required status
+      # check on main. A guard that cannot block a merge is decoration.
       # Ratchet, not a clean gate: the repository already carries 230 functions
       # nothing reaches from main, most of them legitimate. This fails only when
       # a NEW one appears. It exists because InstallCommandsForDep survived with
@@ -173,6 +231,24 @@ jobs:
       # it would have performed.
       - name: Check for new unreachable functions
         run: ./scripts/deadcode-ratchet.sh
+
+  # The required status check: it fails unless go-format and every job above
+  # succeeded, including when one of them was skipped or cancelled.
+  unit-tests:
+    name: Unit Tests
+    needs: [go-format, unit-tests-cli, unit-tests-rest, unit-tests-bench]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful Go format
+        if: needs.go-format.result != 'success'
+        run: exit 1
+
+      - name: Require every unit test job to succeed
+        run: |
+          test '${{ needs.unit-tests-cli.result }}' = success
+          test '${{ needs.unit-tests-rest.result }}' = success
+          test '${{ needs.unit-tests-bench.result }}' = success
 
   claude-network-none:
     name: Claude Network-None Runtime (Required)

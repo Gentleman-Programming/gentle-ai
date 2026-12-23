@@ -307,7 +307,7 @@ func installContentAddressedFile(path string, payload []byte) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	if err := publishNoReplace(tempPath, path); err != nil {
+	if err := publishNoReplaceRetrying(tempPath, path); err != nil {
 		if !os.IsExist(err) {
 			return err
 		}

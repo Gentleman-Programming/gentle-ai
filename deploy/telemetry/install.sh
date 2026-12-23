@@ -57,6 +57,11 @@ GRAFANA_INI="/etc/grafana/grafana.ini"
 GRAFANA_PROVISIONING_DIR="/etc/grafana/provisioning"
 GRAFANA_DASHBOARD_DIR="${GRAFANA_PROVISIONING_DIR}/dashboards/gentle-ai"
 GRAFANA_ADMIN_PASSWORD_FILE="/etc/grafana/admin-password"
+# Grafana's unit belongs to its RPM, so an edit to it would not survive a
+# package upgrade; the drop-in carries the same SIGPIPE restart setting the
+# collector and VictoriaMetrics units set inline.
+GRAFANA_DROPIN_DIR="${UNIT_DIR}/grafana-server.service.d"
+GRAFANA_SIGPIPE_DROPIN="${GRAFANA_DROPIN_DIR}/restart-on-sigpipe.conf"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
@@ -579,7 +584,31 @@ EOF
 		fi
 	done
 
+	# Grafana is a Go binary writing its logs to stdout/stderr, so the same
+	# journald-restart breakage that needs RestartForceExitStatus=SIGPIPE in
+	# the units above applies here. Its unit belongs to the Grafana RPM, so
+	# the setting goes in a drop-in that install.sh owns instead.
+	# RestartSec=5s matches our units: Grafana's own unit restarts 100ms
+	# after a failure with StartLimitBurst=5 per 10s, so a journald that
+	# flaps would exhaust the start limit and leave Grafana down for good.
+	mkdir -p "${GRAFANA_DROPIN_DIR}"
+	printf '[Service]\nRestartForceExitStatus=SIGPIPE\nRestartSec=5s\n' >"${GRAFANA_SIGPIPE_DROPIN}"
+	chmod 0644 "${GRAFANA_SIGPIPE_DROPIN}"
+
 	systemctl daemon-reload
+	# daemon-reload exits 0 even when it cannot apply a drop-in, so check
+	# the setting systemd actually holds before enabling anything. systemd
+	# prints the signal by name or by number depending on version.
+	local grafana_force_exit
+	grafana_force_exit="$(systemctl show grafana-server -p RestartForceExitStatus --value)" || true
+	case "${grafana_force_exit}" in
+	*PIPE* | 13) ;;
+	*)
+		printf 'error: grafana-server did not pick up %s: RestartForceExitStatus=%s (expected PIPE, SIGPIPE, or 13), so Grafana would stay down after a SIGPIPE instead of restarting. Fix or remove the drop-in, run systemctl daemon-reload, and re-run this script; grafana-server was not enabled or started.\n' \
+			"${GRAFANA_SIGPIPE_DROPIN}" "${grafana_force_exit}" >&2
+		exit 1
+		;;
+	esac
 	systemctl enable --now grafana-server
 	printf 'Grafana admin password: %s (root-only 0600); admin_user is "gentle". Change it via Administration -> Users if this is a first install.\n' "${GRAFANA_ADMIN_PASSWORD_FILE}"
 	printf 'Grafana installed; it will be reachable at /grafana/ once the vhost blocks below are applied. Panel guide: docs/telemetry-collector.md#grafana-dashboards.\n'

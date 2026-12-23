@@ -281,6 +281,7 @@ func (m Model) configureShellExperience(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.shellPlanRequest = request
 						m.shellPlanConfig = &config
 						m.shellPlan = append([]string(nil), shellInstallStepLabels...)
+						m = m.offerInstallTelemetry()
 						m.shellExperience = nil
 						m.shellInstallModel, _ = m.shellInstallModel.Update(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 						return m, nil
@@ -395,7 +396,7 @@ func (m Model) shellInstallView() string {
 		return screens.RenderShellRootRisk(m.shellRootRisk.input, m.Width, m.Height)
 	}
 	if m.shellPlan != nil {
-		return screens.RenderShellPlan(m.shellPlan, m.Width, m.Height)
+		return screens.RenderShellPlan(m.shellPlan, m.Width, m.Height, m.installTelemetry.Lines()...)
 	}
 	if m.shellExperience != nil {
 		reuseAgent := ""
@@ -411,12 +412,21 @@ func (m Model) shellInstallView() string {
 	}
 	state, ok := cli.ShellInstallPresentationOf(m.shellInstallModel)
 	if ok && state.Review {
-		return screens.RenderShellReady(state.Request, state.Preview, m.Width, m.Height, m.shellReadyOffset, m.shellReadyCursor)
+		return screens.RenderShellReady(state.Request, state.Preview, m.Width, m.shellReadyHeight(state), m.shellReadyOffset, m.shellReadyCursor) +
+			"\n" + strings.Join(state.Telemetry.Lines(), "\n")
 	}
 	if ok {
 		return screens.RenderUserInstallDestination(state.Request, state.Field, state.Error, m.Width, m.Height)
 	}
 	return m.shellInstallModel.View()
+}
+
+// shellReadyHeight leaves room below the Ready view for the telemetry choice.
+func (m Model) shellReadyHeight(state cli.ShellInstallPresentation) int {
+	if m.Height <= 0 {
+		return m.Height
+	}
+	return max(1, m.Height-len(state.Telemetry.Lines()))
 }
 
 func (m Model) shellExperienceNavigation(key tea.KeyMsg) (Model, bool) {
@@ -429,7 +439,10 @@ func (m Model) shellExperienceNavigation(key tea.KeyMsg) (Model, bool) {
 		if state.Request.Experience != nil {
 			profile = *state.Request.Experience
 		}
-		m.shellInstallModel = cli.NewShellInstallModelWithRequest(nil, state.Request)
+		if state.Telemetry != nil {
+			m.installTelemetry = state.Telemetry
+		}
+		m.shellInstallModel = cli.EditShellInstallModel(m.shellInstallModel)
 		m.shellInstallModel, _ = m.shellInstallModel.Update(tea.WindowSizeMsg{Width: m.Width, Height: m.Height})
 		m.shellInstallSelection = cli.ShellInstallSelection{}
 		m.shellReadyOffset, m.shellReadyCursor = 0, 0
@@ -444,23 +457,24 @@ func (m Model) shellExperienceNavigation(key tea.KeyMsg) (Model, bool) {
 	if !state.Review {
 		return m, false
 	}
+	height := m.shellReadyHeight(state)
 	switch key.String() {
 	case "up", "k":
 		m.shellReadyCursor = max(0, m.shellReadyCursor-1)
 	case "down", "j":
 		m.shellReadyCursor = min(2, m.shellReadyCursor+1)
 	case "pgup":
-		m.shellReadyOffset -= screens.ShellReadyPageRows(m.Width, m.Height)
+		m.shellReadyOffset -= screens.ShellReadyPageRows(m.Width, height)
 	case "pgdown":
-		m.shellReadyOffset += screens.ShellReadyPageRows(m.Width, m.Height)
+		m.shellReadyOffset += screens.ShellReadyPageRows(m.Width, height)
 	case "home":
 		m.shellReadyOffset = 0
 	case "end":
-		m.shellReadyOffset = screens.ShellReadyLastOffset(state.Request, state.Preview, m.Width, m.Height)
+		m.shellReadyOffset = screens.ShellReadyLastOffset(state.Request, state.Preview, m.Width, height)
 	default:
 		return m, false
 	}
-	m.shellReadyOffset = min(max(0, m.shellReadyOffset), screens.ShellReadyLastOffset(state.Request, state.Preview, m.Width, m.Height))
+	m.shellReadyOffset = min(max(0, m.shellReadyOffset), screens.ShellReadyLastOffset(state.Request, state.Preview, m.Width, height))
 	return m, true
 }
 

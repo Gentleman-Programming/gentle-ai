@@ -560,6 +560,9 @@ func userWindowsRetireReplacement(destination string, now time.Time) (backup, id
 	if err != nil {
 		return "", "", err
 	}
+	if _, err := UserUpdatePreflight(destination); err != nil {
+		return "", "", err
+	}
 	if err := userWindowsRenameBusy(destination, destination, backup); err != nil {
 		return "", "", err
 	}
@@ -822,6 +825,9 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		fmt.Fprintf(os.Stderr, "Windows install phase: system-go reused %s (%s)\n", systemGo.Version, systemGo.Go)
 	}
 	if err := userStageExperience(ctx, stage, req.Experience); err != nil {
+		return result, err
+	}
+	if err := userStageTelemetryOptOut(stage); err != nil {
 		return result, err
 	}
 	fmt.Fprintln(os.Stderr, "Windows install phase: codegraph-acquire")

@@ -71,6 +71,54 @@ func TestRunReviewStatusPhaseTimingsOptInAndSilence(t *testing.T) {
 	}
 }
 
+// The facade must not reserve a larger budget for one operation while every
+// other negotiated operation is cut at a smaller one. A bound STATUS performs
+// the same repository work as START (identity resolution, snapshot
+// construction, base-range derivation, predecessor ancestry), so a smaller
+// STATUS budget aborts legitimate candidates on slow hosts while START
+// proceeds: that is the reported class in #4655, #5464, #5595, #6304, #6336,
+// #6355 and #6391.
+func TestReviewFacadeBudgetIsNotReservedForStart(t *testing.T) {
+	if reviewFacadeOperationTimeout < 120*time.Second {
+		t.Fatalf("shared facade budget = %s, want at least the 120s already granted to review.start alone", reviewFacadeOperationTimeout)
+	}
+}
+
+// A deadline failure must name the phase it died in even when the operator did
+// not opt into the diagnostic, because the reports that reach the tracker carry
+// only `cause: context deadline exceeded` and are therefore unactionable.
+func TestRunReviewStatusTimeoutCauseCarriesPhaseTimingsWithoutOptIn(t *testing.T) {
+	t.Setenv(reviewStatusPhaseTimingsEnvVar, "")
+	originalRunner, originalTimeout, originalWriter := reviewFacadeCommandRunner, reviewFacadeOperationTimeout, reviewStatusPhaseTimingsWriter
+	var stderrBuffer bytes.Buffer
+	reviewStatusPhaseTimingsWriter = &stderrBuffer
+	t.Cleanup(func() {
+		reviewFacadeCommandRunner, reviewFacadeOperationTimeout, reviewStatusPhaseTimingsWriter = originalRunner, originalTimeout, originalWriter
+	})
+
+	reviewFacadeOperationTimeout = 25 * time.Millisecond
+	reviewFacadeCommandRunner = func(ctx context.Context, _ []string, _ io.Writer) error {
+		defer reviewtransaction.StartStatusPhase(ctx, reviewtransaction.StatusPhaseSnapshotConstruction)()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	var stdout bytes.Buffer
+	if err := RunReview([]string{"status", "--contract", ReviewIntegrationContractV1}, &stdout); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	failure := decodeReviewIntegrationFailure(t, stdout.Bytes())
+	if failure.Code != "operation_timeout" || failure.Phase != "pre_native" {
+		t.Fatalf("unexpected failure: %+v", failure)
+	}
+	if !strings.Contains(failure.Cause, "status_phase_timings:") || !strings.Contains(failure.Cause, "snapshot_construction=") {
+		t.Fatalf("timeout cause must name the measured phase without --phase-timings: %q", failure.Cause)
+	}
+	if stderrBuffer.Len() != 0 {
+		t.Fatalf("stderr must stay silent without --phase-timings, got %q", stderrBuffer.String())
+	}
+}
+
 func TestRunReviewStatusTimeoutIncludesPhaseTimingsInCause(t *testing.T) {
 	originalRunner, originalTimeout, originalWriter := reviewFacadeCommandRunner, reviewFacadeOperationTimeout, reviewStatusPhaseTimingsWriter
 	var stderrBuffer bytes.Buffer
