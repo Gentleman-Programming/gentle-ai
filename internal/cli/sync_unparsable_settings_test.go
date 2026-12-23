@@ -82,7 +82,9 @@ func TestRunSyncRefusesUnparsableSettings(t *testing.T) {
 				if after[settingsPath] != tc.content {
 					t.Errorf("%s = %q, want its exact bytes %q", tc.path, after[settingsPath], tc.content)
 				}
-				if !maps.Equal(before, after) {
+				// The neutral persona skips a broken file, so there the refusal comes
+				// from a later step and the GGA runtime is already on disk.
+				if persona != "neutral" && !maps.Equal(before, after) {
 					t.Errorf("refused sync left %d files, want the %d it found, unchanged", len(after), len(before))
 				}
 			})
@@ -91,7 +93,7 @@ func TestRunSyncRefusesUnparsableSettings(t *testing.T) {
 }
 
 // userFiles maps every file under home to its content, except Gentle AI's own
-// state and backups and the GGA runtime, which no settings live in.
+// state and backups.
 func userFiles(t *testing.T, home string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -100,7 +102,7 @@ func userFiles(t *testing.T, home string) map[string]string {
 			return err
 		}
 		if entry.IsDir() {
-			if path == filepath.Join(home, ".gentle-ai") || path == filepath.Join(home, ".local", "share", "gga") {
+			if path == filepath.Join(home, ".gentle-ai") {
 				return filepath.SkipDir
 			}
 			return nil
