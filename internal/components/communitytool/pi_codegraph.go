@@ -261,6 +261,14 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 			result.Children = append(result.Children, child)
 			continue
 		}
+		child.Tools, child.Guidance = tools, piChildTakesGuidance(tools, parseable)
+		if !child.Guidance {
+			if err = releasePiChildGuidance(discovered.Target, manifest.Children, journal, changed); err != nil {
+				return result, err
+			}
+			result.Children = append(result.Children, child)
+			continue
+		}
 		updated, renderErr := renderPiChild(string(body), tools, child.Classification == PiChildCompatible)
 		if renderErr != nil {
 			return result, fmt.Errorf("render Pi child %q: %w", child.Name, renderErr)
@@ -281,10 +289,6 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 				return result, writeErr
 			}
 			changed[discovered.Target] = struct{}{}
-		}
-		child.Tools, child.Guidance = tools, true
-		if child.Classification == "" {
-			child.Classification = PiChildGuidanceOnly
 		}
 		if !exists {
 			adopted := !discovered.PackageOwned && updated == string(body)
@@ -337,6 +341,60 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 	slices.Sort(result.Files)
 	result.Changed = len(result.Files) > 0
 	return result, nil
+}
+
+// piChildTakesGuidance reports whether a child can follow the CodeGraph
+// guidance, which orders shell commands. Only an explicit tool list proves that
+// a child has no shell.
+func piChildTakesGuidance(tools []string, parseable bool) bool {
+	return !parseable || slices.Contains(tools, "bash")
+}
+
+// releasePiChildGuidance takes back what earlier releases wrote into a child
+// that has no shell. An untouched overlay returns to its before-image. In any
+// other file only guidance text a release shipped is removed. The original bytes
+// matter: the Pi package stops updating an agent it does not recognize.
+func releasePiChildGuidance(path string, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
+	owned, exists := children[path]
+	delete(children, path)
+	body, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	restored := string(body)
+	if exists && !owned.Adopted && owned.AfterHash == hashPiBytes(body) {
+		if owned.Before == nil {
+			if err := journal.capture(path); err != nil {
+				return err
+			}
+			changed[path] = struct{}{}
+			return os.Remove(path)
+		}
+		restored = *owned.Before
+	}
+	restored = stripReleasedPiGuidance(restored)
+	if restored == string(body) {
+		return nil
+	}
+	changed[path] = struct{}{}
+	return journal.write(path, []byte(restored))
+}
+
+// stripReleasedPiGuidance undoes the guidance block renderPiChild appends when
+// its text is exactly one a release shipped.
+func stripReleasedPiGuidance(body string) string {
+	before, rest, found := strings.Cut(body, "\n"+piCodeGraphGuidanceMarker+"\n")
+	if !found {
+		return body
+	}
+	text, after, found := strings.Cut(rest, "\n"+piCodeGraphEndMarker+"\n")
+	if !found || !IsReleasedCodeGraphGuidance(text) {
+		return body
+	}
+	return before + after
 }
 
 func reconcilePiMCP(path string, journal *piJournal, changed map[string]struct{}, existing *piCodeGraphOwnedFile) (*piCodeGraphOwnedFile, error) {
@@ -490,7 +548,7 @@ func verifyPiCodeGraphCapabilityWithProbe(mcpPath string, children []PiCodeGraph
 		if child.Classification == PiChildMisconfigured {
 			return PiCodeGraphMCPVerification{}, fmt.Errorf("Pi child %q is misconfigured: %s", child.Name, child.Reason)
 		}
-		if child.Classification == PiChildUnavailable {
+		if child.Classification == PiChildUnavailable || !child.Guidance {
 			continue
 		}
 		body, err := os.ReadFile(child.Target)
@@ -755,7 +813,7 @@ func inspectPiCodeGraph(homeDir, workspaceDir string) (AgentStatusKind, string, 
 		if classification != PiChildCompatible && strings.Contains(string(body), piCodeGraphToolMarker) {
 			return AgentStatusMissing, fmt.Sprintf("Pi child %q has stale CodeGraph tools without bash support", child.Name), reports
 		}
-		reports = append(reports, PiCodeGraphChild{Name: child.Name, Source: child.Source, Target: child.Target, Tools: tools, Classification: classification})
+		reports = append(reports, PiCodeGraphChild{Name: child.Name, Source: child.Source, Target: child.Target, Tools: tools, Classification: classification, Guidance: piChildTakesGuidance(tools, parseable)})
 	}
 	status, reason := inspectPiCodeGraphCapability(paths.MCPConfig, reports)
 	return status, reason, reports
