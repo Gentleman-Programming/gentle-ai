@@ -1,11 +1,11 @@
 package persona
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -20,6 +20,10 @@ func TestInjectNeutralPreservesUserOutputStyle(t *testing.T) {
 		{"user custom preserved", `{"outputStyle":"MyCustomStyle"}`, "MyCustomStyle"},
 		{"managed Gentleman updated", `{"outputStyle":"Gentleman"}`, "Neutral"},
 		{"unset gets managed", `{"permissions":{"allow":["Read"]}}`, "Neutral"},
+		// The merge accepts these, so the ownership check must read them too.
+		{"user custom preserved with UTF-8 BOM", "\ufeff" + `{"outputStyle":"MyCustomStyle"}`, "MyCustomStyle"},
+		{"user custom preserved with line comment", "{\n  // my style\n  \"outputStyle\": \"MyCustomStyle\"\n}\n", "MyCustomStyle"},
+		{"user custom preserved with trailing comma", `{"outputStyle":"MyCustomStyle",}`, "MyCustomStyle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -37,8 +41,8 @@ func TestInjectNeutralPreservesUserOutputStyle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var settings map[string]any
-			if err := json.Unmarshal(content, &settings); err != nil {
+			settings, err := filemerge.UnmarshalJSONObject(content)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if got := settings["outputStyle"]; got != tc.want {

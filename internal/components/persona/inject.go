@@ -83,14 +83,15 @@ func outputStyleOverlayJSON(name string) []byte {
 // outputStyleUserOwned reports whether settings already holds an outputStyle the
 // user owns: set, non-empty, and not one of the managed styles. Injection must
 // not overwrite a user-owned value (#6129); it only sets the managed style when
-// outputStyle is unset or already managed.
+// outputStyle is unset or already managed. It decodes settings the way the merge
+// does, so a BOM, comments or trailing commas do not hide a user-owned value.
 func outputStyleUserOwned(path string) bool {
 	raw, err := osReadFile(path)
 	if err != nil || len(raw) == 0 {
 		return false
 	}
-	root := map[string]any{}
-	if err := json.Unmarshal(raw, &root); err != nil {
+	root, err := filemerge.UnmarshalJSONObject(raw)
+	if err != nil {
 		return false
 	}
 	current, ok := root["outputStyle"].(string)
