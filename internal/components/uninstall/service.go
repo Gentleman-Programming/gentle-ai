@@ -368,6 +368,31 @@ func otherInstalledAgents(homeDir string, agentIDs []model.AgentID) ([]string, e
 	return remaining, nil
 }
 
+// promptReadByOtherAgent reports whether an agent this run is not removing
+// uses the same prompt file. It asks the discovery CodeGraph setup uses to
+// choose the prompts it writes; when the install state is unreadable, every
+// detected agent counts, so guidance is kept rather than taken from one.
+func (s *Service) promptReadByOtherAgent(path string, agentIDs []model.AgentID) bool {
+	prompt, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	others := agents.DiscoverSelected(s.registry, s.homeDir)
+	if agents.ReadSelectionScope(s.homeDir).Mode == agents.SelectionScopeUnavailable {
+		others = agents.DiscoverInstalled(s.registry, s.homeDir)
+	}
+	for _, other := range others {
+		adapter, ok := s.registry.Get(other.ID)
+		if !ok || slices.Contains(agentIDs, other.ID) || !adapter.SupportsSystemPrompt() {
+			continue
+		}
+		if info, err := os.Stat(adapter.SystemPromptFile(s.homeDir)); err == nil && os.SameFile(prompt, info) {
+			return true
+		}
+	}
+	return false
+}
+
 func expandVisualPolishUninstallComponents(components []model.ComponentID) []model.ComponentID {
 	shouldExpand := false
 	visualPolish := model.VisualPolishComponents()
@@ -553,6 +578,27 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 				backupTargets[op.path] = struct{}{}
 				operationsByKey[operationKey(op)] = op
 			}
+		}
+	}
+	if removesAllAgentComponents(componentIDs) {
+		for _, agentID := range agentIDs {
+			adapter, _ := s.registry.Get(agentID)
+			// Pi's CodeGraph guidance is retired by UninstallPiCodeGraph.
+			if agentID == model.AgentPi || !adapter.SupportsSystemPrompt() {
+				continue
+			}
+			path := adapter.SystemPromptFile(s.homeDir)
+			if s.promptReadByOtherAgent(path, agentIDs) {
+				continue
+			}
+			backupTargets[path] = struct{}{}
+			op := removeCodeGraphGuidance(path)
+			op.agents = []model.AgentID{agentID}
+			key := operationKey(op)
+			if existing, ok := operationsByKey[key]; ok {
+				op = mergeRewriteOps(existing, op)
+			}
+			operationsByKey[key] = op
 		}
 	}
 	publishAntigravity := slices.Contains(agentIDs, model.AgentAntigravity)
@@ -1569,6 +1615,8 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 	}
 }
 
+// rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
+// text, whose line endings may be mixed, so mutate must not normalize them.
 func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)) operation {
 	return operation{
 		typeID: opRewriteFile,
@@ -1578,12 +1626,10 @@ func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)
 			if err != nil {
 				return false, false, err
 			}
-			eol := detectEOL(content)
 			updated, changed := mutate(content)
 			if !changed {
 				return false, false, nil
 			}
-			updated = restoreEOL(updated, eol)
 			if strings.TrimSpace(updated) == "" {
 				if err := removeFileIfExists(path); err != nil {
 					return false, false, err
@@ -1597,6 +1643,64 @@ func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)
 			return true, false, nil
 		},
 	}
+}
+
+const (
+	codeGraphGuidanceOpen  = "<!-- gentle-ai:codegraph-guidance -->"
+	codeGraphGuidanceClose = "<!-- /gentle-ai:codegraph-guidance -->"
+)
+
+// removeCodeGraphGuidance removes the block only when each marker appears once,
+// on its own line, and they enclose exactly what a release wrote. Users quote
+// markers and edit the block, and that text must survive.
+func removeCodeGraphGuidance(path string) operation {
+	kept := false
+	op := rewriteMarkdownFile(path, func(content string) (string, bool) {
+		opens, closes := strings.Count(content, codeGraphGuidanceOpen), strings.Count(content, codeGraphGuidanceClose)
+		if opens == 1 && closes == 1 {
+			if updated, ok := cutCodeGraphGuidance(content); ok {
+				return updated, true
+			}
+		}
+		kept = opens+closes > 0
+		return content, false
+	})
+	op.notes = func() []string {
+		if !kept {
+			return nil
+		}
+		return []string{fmt.Sprintf("Kept the CodeGraph guidance in %s: its markers do not enclose exactly what a release wrote, so your own text could be removed with it. Delete it by hand if you no longer want it.", path)}
+	}
+	return op
+}
+
+// cutCodeGraphGuidance undoes what setup appended, a blank line and the block,
+// and leaves every other byte as it was.
+func cutCodeGraphGuidance(content string) (string, bool) {
+	before, rest, _ := strings.Cut(content, codeGraphGuidanceOpen)
+	body, after, closed := strings.Cut(rest, codeGraphGuidanceClose)
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	afterLine, ownLine := cutLeadingEOL(after)
+	if !closed || (before != "" && !strings.HasSuffix(before, "\n")) || (after != "" && !ownLine) ||
+		!strings.HasPrefix(body, "\n") || !strings.HasSuffix(body, "\n") ||
+		!communitytool.IsReleasedCodeGraphGuidance(strings.TrimSuffix(body[1:], "\n")) {
+		return content, false
+	}
+	// Without a blank line on the other side, this one separates user text.
+	if _, blank := cutLeadingEOL(afterLine); afterLine == "" || blank {
+		trimmed := strings.TrimSuffix(strings.TrimSuffix(before, "\n"), "\r")
+		if strings.HasSuffix(trimmed, "\n") {
+			before = trimmed
+		}
+	}
+	return before + afterLine, true
+}
+
+func cutLeadingEOL(s string) (string, bool) {
+	if rest, ok := strings.CutPrefix(s, "\r\n"); ok {
+		return rest, true
+	}
+	return strings.CutPrefix(s, "\n")
 }
 
 func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
