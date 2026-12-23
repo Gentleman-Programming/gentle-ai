@@ -576,7 +576,7 @@ func renderCodexCustomPhaseList(state CodexModelPickerState, cursor, height int)
 
 	b.WriteString(styles.TitleStyle.Render("Custom — Per-Phase Model & Effort"))
 	b.WriteString("\n\n")
-	b.WriteString(styles.SubtextStyle.Render("Select a role to assign its model and effort. Unassigned roles use preset defaults (RDD: native defaults)."))
+	b.WriteString(styles.SubtextStyle.Render("Select a role to assign its model and effort. Unassigned roles keep their saved effort, or use preset defaults (RDD: native defaults)."))
 	b.WriteString("\n\n")
 
 	for idx, phase := range codexCustomPhases {
@@ -590,7 +590,7 @@ func renderCodexCustomPhaseList(state CodexModelPickerState, cursor, height int)
 		if hasAssignment {
 			label = fmt.Sprintf("%-14s %s / %s", phase, a.ModelID, string(a.Effort))
 		} else {
-			label = fmt.Sprintf("%-14s (default)", phase)
+			label = fmt.Sprintf("%-14s (unassigned)", phase)
 		}
 
 		if focused {
