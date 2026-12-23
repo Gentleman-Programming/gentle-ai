@@ -392,6 +392,12 @@ func RunReviewAssess(args []string, stdout io.Writer) error {
 	if err != nil {
 		return failClosed(fmt.Errorf("review assess could not classify the candidate; retry with `gentle-ai review assess --help` or a narrower --base-ref: %w", err), failClosedCandidate)
 	}
+	// The published line count is advisory, so a moved file counts only its
+	// authored lines here. START still freezes assessment.ChangedLines (#6331).
+	changedLines, err := builder.ChangedLines(ctx, snapshot)
+	if err != nil {
+		return failClosed(fmt.Errorf("review assess could not size the candidate; retry with `gentle-ai review assess --help` or a narrower --base-ref: %w", err), failClosedCandidate)
+	}
 	publicRisk, err := reviewAssessPublicRisk(assessment.Level)
 	if err != nil {
 		return failClosed(err, failClosedCandidate)
@@ -414,7 +420,7 @@ func RunReviewAssess(args []string, stdout io.Writer) error {
 		passive, passiveErr := reviewtransaction.AcknowledgedPassivePredecessor(ctx, root, snapshot)
 		alreadyReviewed = passiveErr == nil && passive
 	}
-	reviewDue, reviewDueReason := reviewAssessDue(alreadyReviewed, publicRisk, assessment.ChangedLines)
+	reviewDue, reviewDueReason := reviewAssessDue(alreadyReviewed, publicRisk, changedLines)
 	var nextTransition *ReviewAssessmentNextTransition
 	if reviewDue {
 		nextTransition = reviewAssessNextTransitionFor(root, runtimeAgent, trimmedBaseRef, escalation)
@@ -422,7 +428,7 @@ func RunReviewAssess(args []string, stdout io.Writer) error {
 
 	result := ReviewAssessmentResult{
 		Schema: ReviewAssessmentSchema, Risk: publicRisk, Reasons: reasons,
-		ChangedPaths: len(snapshot.Paths), ChangedLines: assessment.ChangedLines,
+		ChangedPaths: len(snapshot.Paths), ChangedLines: changedLines,
 		Candidate:       ReviewAssessmentCandidate{Kind: string(snapshot.Kind), BaseRef: trimmedBaseRef, Consumed: consumed},
 		ReviewDue:       reviewDue,
 		ReviewDueReason: reviewDueReason,

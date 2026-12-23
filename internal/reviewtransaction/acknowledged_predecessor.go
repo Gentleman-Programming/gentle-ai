@@ -171,13 +171,13 @@ func acknowledgedBoundaryCommit(ctx context.Context, repo string, live Snapshot,
 		GeneratedPathInterpretation: live.GeneratedPathInterpretation,
 		Paths:                       deltaPaths, PathsDigest: digestPaths(deltaPaths),
 	}
-	risk, _, err := builder.ClassifySnapshotRisk(ctx, delta)
+	assessment, err := builder.AssessSnapshotRisk(ctx, delta)
 	if err != nil {
 		return AcknowledgedBoundary{}, false, err
 	}
 	// guard:population acknowledged-passive-delta too-loose: only a committed HEAD base-diff whose first-parent boundary is reached by contiguous, exact consumed identities from the same base tree is reported; the shared risk assessor classifies the remaining delta, and lookup failures keep the offer
 	return confirm(AcknowledgedBoundary{
 		Commit: ancestor.commit, Tree: ancestor.tree,
-		DeltaPaths: deltaPaths, Passive: risk == RiskLow,
+		DeltaPaths: deltaPaths, Passive: assessment.Level == RiskLow,
 	})
 }

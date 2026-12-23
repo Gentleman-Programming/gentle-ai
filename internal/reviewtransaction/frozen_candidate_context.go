@@ -279,13 +279,13 @@ func (builder SnapshotBuilder) PrepareCandidateInspector(ctx context.Context, sn
 	// recorded observably as RenamePairingDegraded so a reviewer/context
 	// builder can see it -- with every path in THIS inspector falling back
 	// to the plain --no-renames read, rather than aborting preparation.
-	renamePairs, renameErr := frozenRenamePairs(ctx, repo, isolation, snapshot.BaseTree, snapshot.CandidateTree)
+	renamePairs, renameDegraded := frozenRenamePairs(ctx, repo, isolation, snapshot.BaseTree, snapshot.CandidateTree)
 	renamePartners := renamePartnersFromManifest(renamePairs, manifest)
 	return &PreparedCandidateInspector{
 		frozen: FrozenCandidateContext{
 			BaseTree: snapshot.BaseTree, CandidateTree: snapshot.CandidateTree,
 			ChangedPathManifest: manifest, repositoryRoot: repo,
-			RenamePairs: renamePairs, RenamePairingDegraded: renameErr != nil,
+			RenamePairs: renamePairs, RenamePairingDegraded: renameDegraded,
 			pathObjectIDs: pathObjectIDs,
 		},
 		isolation: isolation, attributesFile: attributesFile, cleanup: cleanup,
@@ -324,6 +324,21 @@ func (inspector *PreparedCandidateInspector) FrozenCandidateContext() FrozenCand
 	frozen.RenamePairs = maps.Clone(frozen.RenamePairs)
 	frozen.pathObjectIDs = append([]frozenCandidatePathObjectIDs(nil), inspector.frozen.pathObjectIDs...)
 	return frozen
+}
+
+// RenamedTo returns the added manifest entry a deleted path was moved to,
+// when Git paired the two.
+func (frozen FrozenCandidateContext) RenamedTo(deleted ChangedPathManifestEntry) (ChangedPathManifestEntry, bool) {
+	pair, paired := frozen.RenamePairs[deleted.Path]
+	if !paired || deleted.Status != CandidatePathDeleted {
+		return ChangedPathManifestEntry{}, false
+	}
+	for _, entry := range frozen.ChangedPathManifest {
+		if entry.Path == pair.partner {
+			return entry, entry.Status == CandidatePathAdded
+		}
+	}
+	return ChangedPathManifestEntry{}, false
 }
 
 // CandidatePathObjectIDs returns the full immutable blob identities for one

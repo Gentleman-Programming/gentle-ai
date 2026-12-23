@@ -415,7 +415,7 @@ func reviewProviderMaterializeEvidenceFrom(ctx context.Context, deps reviewLensC
 			evidence = append(evidence, reviewProviderEvidence{Path: entry.Path, Content: string(summary)})
 			continue
 		}
-		payload, err := deps.inspect(ctx, inspector, "patch", index, "")
+		payload, err := reviewLensContextPatchEvidence(ctx, deps, inspector, frozen, index)
 		if err != nil {
 			return nil, reviewLensContextInspectionFailure(ctx, err)
 		}

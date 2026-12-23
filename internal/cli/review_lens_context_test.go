@@ -249,6 +249,151 @@ func TestNegotiatedStartRefusesOverBudgetCandidateWithoutPersistingAuthority(t *
 	}
 }
 
+// commitMoveDominatedCandidate commits the shape of issue #6331: 61 files of
+// about 20 KB in long paths move together, a few of them with one edited line.
+// It returns the base commit of the move.
+func commitMoveDominatedCandidate(t *testing.T, repo string) string {
+	t.Helper()
+	const oldDir = "packages/storefront/src/features/checkout/components/shipping-address-form-fields/legacy"
+	const newDir = "packages/storefront/src/features/checkout/components/shipping-address-form-fields/modules"
+	body := func(file int, edit string) string {
+		var content strings.Builder
+		for line := 0; line < 330; line++ {
+			suffix := ""
+			if line == 40 {
+				suffix = edit
+			}
+			fmt.Fprintf(&content, "\tvalue := compute(%d, %d%s, \"argument\") // plain source line\n", file, line, suffix)
+		}
+		return content.String()
+	}
+	for file := 0; file < 61; file++ {
+		writeUndeclaredWorkspaceFile(t, repo, fmt.Sprintf("%s/component-%03d.go", oldDir, file), body(file, ""), 0o644)
+	}
+	runReviewCLIGit(t, repo, "add", "-A")
+	runReviewCLIGit(t, repo, "commit", "-qm", "add components")
+	runReviewCLIGit(t, repo, "mv", oldDir, newDir)
+	for file := 0; file < 40; file++ {
+		writeUndeclaredWorkspaceFile(t, repo, fmt.Sprintf("%s/component-%03d.go", newDir, file), body(file, "00"), 0o644)
+	}
+	runReviewCLIGit(t, repo, "add", "-A")
+	runReviewCLIGit(t, repo, "commit", "-qm", "move components")
+	return strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD~1"))
+}
+
+// TestNegotiatedStartFitsAMoveDominatedCandidate is issue #6331: every rename
+// was paired, but each rename patch was written in full under both its old and
+// its new path, and that copy alone pushed the candidate over the budget. The
+// patch now appears once, under the new path, and the old path names it.
+func TestNegotiatedStartFitsAMoveDominatedCandidate(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	base := commitMoveDominatedCandidate(t, repo)
+	started := runNegotiatedReviewStartWith(t, repo, "move-dominated", "--base-ref", base)
+
+	block, err := runReviewLensContext([]string{
+		"--cwd", repo, "--repository-context", started.RepositoryContext.Handle, "--lineage", started.LineageID,
+		"--target", started.RepositoryContext.TargetIdentity, "--expected-revision", started.RepositoryContext.Revision,
+		"--lens", started.SelectedLenses[0],
+	}, io.Discard, reviewLensContextDependencies())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(block)
+	for _, want := range []struct {
+		text  string
+		count int
+	}{
+		{"\nrename from ", 61}, {"\n+\tvalue := compute(", 40}, {"\n-\tvalue := compute(", 40},
+		{"\n" + reviewLensContextPatch + " ", 122}, {"\nMoved to ", 61}, {"\ndeleted file mode ", 0},
+	} {
+		if got := strings.Count(text, want.text); got != want.count {
+			t.Errorf("lens block has %d of %q, want %d", got, want.text, want.count)
+		}
+	}
+	evidence, err := reviewProviderMaterializeEvidence(t.Context(), repo, "", loadRequestContextRecord(t, repo, started.LineageID).State.InitialSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renames := 0
+	for _, entry := range evidence {
+		renames += strings.Count(entry.Content, "\nrename from ")
+	}
+	if len(evidence) != 122 || renames != 61 {
+		t.Errorf("role evidence = %d paths with %d rename patches, want 122 and 61", len(evidence), renames)
+	}
+}
+
+// TestMovedPathKeepsItsPatchWhenTheNewPathOmitsContent: a generated golden
+// file is delivered without its patch, so the old path of a file moved there is
+// the only place where the reviewer can see the change.
+func TestMovedPathKeepsItsPatchWhenTheNewPathOmitsContent(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	content := strings.Repeat("moved line\n", 20)
+	writeReviewStartCandidate(t, repo, "authored.txt", content, 0o644)
+	runReviewCLIGit(t, repo, "commit", "-qm", "add file")
+	if err := os.MkdirAll(filepath.Join(repo, "testdata", "golden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runReviewCLIGit(t, repo, "mv", "authored.txt", "testdata/golden/authored.golden")
+	writeReviewStartCandidate(t, repo, "testdata/golden/authored.golden", content+"added line\n", 0o644)
+	snapshot, err := (reviewtransaction.SnapshotBuilder{Repo: repo}).Build(t.Context(), reviewtransaction.Target{
+		Kind: reviewtransaction.TargetCurrentChanges, Projection: reviewtransaction.ProjectionWorkspace, IntendedUntracked: []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := reviewProviderMaterializeEvidence(t.Context(), repo, "", snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evidence) != 2 || !strings.Contains(evidence[1].Content, `"content_omitted":true`) || !strings.Contains(evidence[0].Content, "+added line") {
+		t.Fatalf("evidence = %#v, want the patch under the old path and a summary under the generated one", evidence)
+	}
+}
+
+// TestNegotiatedStartNamesAFailedRenamePairing: when Git cannot pair the
+// renames, the oversize comes from that failure, so the refusal names it
+// instead of telling the caller that only splitting can help.
+func TestNegotiatedStartNamesAFailedRenamePairing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH shim requires a POSIX shell")
+	}
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	base := commitMoveDominatedCandidate(t, repo)
+	args := boundNegotiatedStartArgs(t, []string{
+		"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo, "--lineage", "pairing-failed", "--base-ref", base,
+	})
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shimDir := t.TempDir()
+	shim := "#!/bin/sh\ncase \" $* \" in *\" --numstat -M \"*) echo 'pairing broke' >&2; exit 128;; esac\nexec \"" + realGit + "\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(shimDir, "git"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var output bytes.Buffer
+	err = RunReview(args, &output)
+	var failure *ReviewIntegrationFailureError
+	if !errors.As(err, &failure) || failure.Failure.Code != "lens_context_budget_exceeded" ||
+		failure.Failure.MutationOutcome != ReviewMutationNotStarted {
+		t.Fatalf("START with failed rename pairing = %v\n%s", err, output.String())
+	}
+	for _, text := range []string{failure.Failure.Message, failure.Failure.Cause} {
+		if !strings.Contains(text, "could not pair") {
+			t.Errorf("refusal does not name the failed rename pairing: %q", text)
+		}
+	}
+	if strings.Contains(failure.Failure.Cause, "cannot succeed") {
+		t.Errorf("refusal calls a failed lookup permanent: %q", failure.Failure.Cause)
+	}
+}
+
 func TestNegotiatedStartRefusesOverBudgetDependencyLocks(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)

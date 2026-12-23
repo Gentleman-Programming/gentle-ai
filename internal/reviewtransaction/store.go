@@ -263,11 +263,8 @@ func (store Store) append(expectedRevision string, record Record) (string, error
 				return "", fmt.Errorf("%w: initial snapshot is not repository-derived: %v", ErrInvalidSuccessor, err)
 			}
 			if record.Transaction.hasCorrectionBudget() {
-				risk, linesMatch, err := builder.classifyRecordedSnapshotRisk(context.Background(), record.Transaction.Snapshot, *record.Transaction.OriginalChangedLines)
-				if err != nil {
-					return "", fmt.Errorf("derive original risk inputs from repository trees: %w", err)
-				}
-				if !linesMatch || risk != record.Transaction.RiskLevel {
+				risk, changedLines, err := builder.ClassifySnapshotRisk(context.Background(), record.Transaction.Snapshot)
+				if err != nil || changedLines != *record.Transaction.OriginalChangedLines || risk != record.Transaction.RiskLevel {
 					return "", fmt.Errorf("%w: original risk inputs do not match repository tree evidence", ErrInvalidSuccessor)
 				}
 			}
@@ -422,11 +419,8 @@ func validateRepositoryBudgetEvidence(ctx context.Context, repo string, records 
 	}
 	builder := SnapshotBuilder{Repo: repo}
 	genesis := records[0].Transaction
-	risk, linesMatch, err := builder.classifyRecordedSnapshotRisk(ctx, genesis.Snapshot, *genesis.OriginalChangedLines)
-	if err != nil {
-		return fmt.Errorf("derive original risk inputs from repository trees: %w", err)
-	}
-	if !linesMatch || risk != genesis.RiskLevel {
+	risk, changedLines, err := builder.ClassifySnapshotRisk(ctx, genesis.Snapshot)
+	if err != nil || changedLines != *genesis.OriginalChangedLines || risk != genesis.RiskLevel {
 		return errors.New("original risk inputs do not match repository tree evidence")
 	}
 	for index := 1; index < len(records); index++ {
