@@ -91,7 +91,7 @@ func TestRunSyncRefusesUnparsableSettings(t *testing.T) {
 }
 
 // userFiles maps every file under home to its content, except Gentle AI's own
-// state and backups and the GGA runtime, which no settings live in.
+// state and backups.
 func userFiles(t *testing.T, home string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -100,7 +100,7 @@ func userFiles(t *testing.T, home string) map[string]string {
 			return err
 		}
 		if entry.IsDir() {
-			if path == filepath.Join(home, ".gentle-ai") || path == filepath.Join(home, ".local", "share", "gga") {
+			if path == filepath.Join(home, ".gentle-ai") {
 				return filepath.SkipDir
 			}
 			return nil
