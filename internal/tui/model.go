@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -929,14 +930,15 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 		s = installState[0]
 	}
 	agents := preselectedAgents(detection, s)
-	components := componentsForPreset(model.PresetFullGentleman, model.PersonaGentleman)
+	persona := installStatePersona(s.Persona)
+	components := componentsForPreset(model.PresetFullGentleman, persona)
 	if isPiOnlyAgents(agents) {
 		components = piOnlyComponents()
 	}
 
 	selection := model.Selection{
 		Agents:                      agents,
-		Persona:                     model.PersonaGentleman,
+		Persona:                     persona,
 		Preset:                      model.PresetFullGentleman,
 		Components:                  components,
 		ClaudeModelAssignments:      installStateClaudeAssignments(s.ClaudeModelAssignments),
@@ -944,6 +946,10 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 		KiroModelAssignments:        installStateKiroAssignments(s.KiroModelAssignments),
 		AntigravityModelAssignments: model.AntigravityModelTiersFromStrings(s.AntigravityModelAssignments),
 		ModelAssignments:            installStateModelAssignments(s.ModelAssignments),
+		CodexModelAssignments:       installStateCodexEfforts(s.CodexModelAssignments),
+		CodexOrchestratorAssignment: installStateCodexOrchestrator(s.CodexOrchestratorAssignment),
+		CodexCarrilModelAssignments: installStateCodexCarrils(s.CodexCarrilModelAssignments),
+		CodexPhaseModelAssignments:  maps.Clone(s.CodexPhaseModelAssignments),
 		// The persisted tier is both the pre-selection and what Gentle manages.
 		CodexServiceTier:        validCodexServiceTier(s.CodexServiceTier),
 		CodexManagedServiceTier: validCodexServiceTier(s.CodexServiceTier),
@@ -970,6 +976,44 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 			"Inject ecosystem components",
 		}),
 	}
+}
+
+// installStatePersona returns the saved persona, or the Gentleman default when
+// none is saved or the picker does not offer it.
+func installStatePersona(saved string) model.PersonaID {
+	persona := model.PersonaID(saved)
+	if persona == model.PersonaGentlemanNeutralArtifacts {
+		return model.PersonaNeutral
+	}
+	if !slices.Contains(screens.PersonaOptions(), persona) {
+		return model.PersonaGentleman
+	}
+	return persona
+}
+
+func installStateCodexEfforts(assignments map[string]string) map[string]model.CodexEffort {
+	if len(assignments) == 0 {
+		return nil
+	}
+	out := make(map[string]model.CodexEffort, len(assignments))
+	for role, effort := range assignments {
+		out[role] = model.CodexEffort(effort)
+	}
+	return out
+}
+
+func installStateCodexCarrils(assignments map[string]string) map[string]string {
+	if len(assignments) == 0 {
+		return nil
+	}
+	return model.MigrateLegacyCodexCarrilDefaults(assignments)
+}
+
+func installStateCodexOrchestrator(assignment *state.CodexOrchestratorAssignmentState) *model.CodexOrchestratorAssignment {
+	if assignment == nil {
+		return nil
+	}
+	return &model.CodexOrchestratorAssignment{Model: assignment.Model, Effort: model.CodexEffort(assignment.Effort)}
 }
 
 func installStateClaudeAssignments(assignments map[string]string) map[string]model.ClaudeModelAlias {
@@ -3943,6 +3987,9 @@ func (m *Model) setScreen(next Screen) {
 	// Enter press does not trigger an upgrade.
 	if next == ScreenUpdatePrompt {
 		m.Cursor = 2
+	}
+	if next == ScreenPersona {
+		m.Cursor = max(0, slices.Index(screens.PersonaOptions(), m.Selection.Persona))
 	}
 	if next == ScreenBackups {
 		m.BackupScroll = 0

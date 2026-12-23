@@ -7882,3 +7882,65 @@ func TestModelConfigAntigravityPickerSyncsSelectedTiers(t *testing.T) {
 		t.Fatalf("picker confirm: screen = %v, overrides %+v; want sync with %+v", m.Screen, m.PendingSyncOverrides, want)
 	}
 }
+
+// Reinstalling saves the whole selection, so whatever NewModel does not restore
+// is erased from state.json (issue #6557).
+func TestNewModelRestoresSavedCodexSelectionsAndPersona(t *testing.T) {
+	m := NewModel(system.DetectionResult{}, "dev", state.InstallState{
+		Persona:                     string(model.PersonaNeutral),
+		CodexModelAssignments:       map[string]string{"odd-worker": "medium"},
+		CodexOrchestratorAssignment: &state.CodexOrchestratorAssignmentState{Model: "gpt-6.1", Effort: "high"},
+		CodexCarrilModelAssignments: map[string]string{"sdd-strong": "gpt-6.1"},
+		CodexPhaseModelAssignments:  map[string]string{"odd-worker": "gpt-6.1-terra"},
+	})
+
+	if m.Selection.Persona != model.PersonaNeutral {
+		t.Errorf("Persona = %q, want the saved %q", m.Selection.Persona, model.PersonaNeutral)
+	}
+	if want := map[string]model.CodexEffort{"odd-worker": model.CodexEffortMedium}; !reflect.DeepEqual(m.Selection.CodexModelAssignments, want) {
+		t.Errorf("CodexModelAssignments = %v, want %v", m.Selection.CodexModelAssignments, want)
+	}
+	if want := (&model.CodexOrchestratorAssignment{Model: "gpt-6.1", Effort: model.CodexEffortHigh}); !reflect.DeepEqual(m.Selection.CodexOrchestratorAssignment, want) {
+		t.Errorf("CodexOrchestratorAssignment = %+v, want %+v", m.Selection.CodexOrchestratorAssignment, want)
+	}
+	if want := map[string]string{"sdd-strong": "gpt-6.1"}; !reflect.DeepEqual(m.Selection.CodexCarrilModelAssignments, want) {
+		t.Errorf("CodexCarrilModelAssignments = %v, want %v", m.Selection.CodexCarrilModelAssignments, want)
+	}
+	if want := map[string]string{"odd-worker": "gpt-6.1-terra"}; !reflect.DeepEqual(m.Selection.CodexPhaseModelAssignments, want) {
+		t.Errorf("CodexPhaseModelAssignments = %v, want %v", m.Selection.CodexPhaseModelAssignments, want)
+	}
+
+	// The custom picker shows the saved row instead of "(default)" (issue #6042).
+	m.enterCodexModelPicker()
+	if want := (screens.CodexCustomAssignment{ModelID: "gpt-6.1-terra", Effort: model.CodexEffortMedium}); m.CodexModelPicker.CustomAssignments["odd-worker"] != want {
+		t.Errorf("picker row = %+v, want %+v", m.CodexModelPicker.CustomAssignments["odd-worker"], want)
+	}
+}
+
+func TestPersonaScreenStartsOnSavedPersona(t *testing.T) {
+	for _, tt := range []struct {
+		saved string
+		want  model.PersonaID
+	}{
+		{"", model.PersonaGentleman},
+		{"unknown", model.PersonaGentleman},
+		{string(model.PersonaGentleman), model.PersonaGentleman},
+		{string(model.PersonaNeutral), model.PersonaNeutral},
+		{string(model.PersonaGentlemanNeutralArtifacts), model.PersonaNeutral},
+		{string(model.PersonaCustom), model.PersonaCustom},
+	} {
+		t.Run(tt.saved, func(t *testing.T) {
+			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{Persona: tt.saved})
+			m.Selection.Agents = []model.AgentID{model.AgentClaudeCode}
+			m.Screen = ScreenAgents
+			m.Cursor = len(screens.AgentOptions())
+			for range 2 { // Continue to the persona screen, then accept what it offers.
+				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				m = updated.(Model)
+			}
+			if m.Screen != ScreenPreset || m.Selection.Persona != tt.want {
+				t.Fatalf("screen = %v, persona = %q; want the preset screen and %q", m.Screen, m.Selection.Persona, tt.want)
+			}
+		})
+	}
+}
