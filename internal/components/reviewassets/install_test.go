@@ -20,24 +20,23 @@ import (
 // when those rules gained the observable-harm qualification, and when lens
 // output stopped asking for the provider-owned subject hash; the input-side
 // binding/context comparison remains.
-// The five review-* lens hashes and the Claude and Kiro judges' hashes were
-// re-pinned when the agent's `tools:` line started deciding the CodeGraph
-// guidance variant (#6427): review-* declare `tools: []` and lose the guidance;
-// the judges declare reads only, keep the CodeGraph MCP grant and receive only
-// its MCP part. jd-fix-agent declares a shell tool and is unchanged.
+// The five review-* lens hashes were re-pinned when the agent's `tools:` line
+// started deciding the CodeGraph guidance (#6427): they declare `tools: []` and
+// lose it. The Claude and Kiro judges' hashes moved when they received a
+// read-only shell, and with it the full guidance.
 // The Claude review-refuter hash moved
 // when its body stopped demanding inspection from a tool-less agent (#6437).
 // Review agents ship only to receipt-driven development runtimes: Cursor
 // and Kiro receive only Judgment Day, and Kimi keeps its main agent.
 var installedHashes = map[model.AgentID]map[string]string{
 	model.AgentClaudeCode: {
-		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "071940da28bdd5d661b801ca6ebd3da76f4e60df1dff3a25825143b4403030fb", "jd-judge-b.md": "e9d89bb74b3dd86baa406dc533a32052082d11eb1cb084b016b16b47fce1da22", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
+		"jd-fix-agent.md": "dabc4eec0f53ce13f7ee6849ff324b570c6c9b23cbf07e185b02a5350c2b3054", "jd-judge-a.md": "8673d221b9ed9cd454362fed75a2f908ccc003067ed3047e01ee77e0b5902bf8", "jd-judge-b.md": "df393a826551277d56fe0f921c3f5fa2a1a941dbc55fe6b0e21e76a94c50933e", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
 	},
 	model.AgentKimi: {
 		"gentleman.yaml": "4fd319f06d3381954556e7828c96bfc0901c428c1f00bacc407d1f63342349b1",
 	},
 	model.AgentKiroIDE: {
-		"jd-fix-agent.md": "f60d26fa25e810c7c6d4526005b886aaca65d82337a51430206b22b605a3a265", "jd-judge-a.md": "dd2143a968e494ea26555b240429935f65486b04e528be77659714bce73dde44", "jd-judge-b.md": "1542a3b008a63a99dabb7d25c4bcaee617b1c6c97ee8edd9fe3f80dfe64ac2cf",
+		"jd-fix-agent.md": "f60d26fa25e810c7c6d4526005b886aaca65d82337a51430206b22b605a3a265", "jd-judge-a.md": "3245df2c080d0ffdb262698d976de354be2d9e98b85c0095fbebf9125304c3f2", "jd-judge-b.md": "c6661e562e3800547a085fedfc59d58aa3052191a1854fba9464ee92236c3483",
 	},
 }
 

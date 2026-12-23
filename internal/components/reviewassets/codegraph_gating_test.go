@@ -47,20 +47,16 @@ func TestCodeGraphGuidanceFollowsTheAgentTools(t *testing.T) {
 		none    []string
 	}{
 		{
-			agent:   model.AgentClaudeCode,
-			grant:   "mcp__codegraph__codegraph_explore",
-			full:    []string{"jd-fix-agent.md"},
-			mcpOnly: []string{"jd-judge-a.md", "jd-judge-b.md"},
+			agent: model.AgentClaudeCode,
+			full:  []string{"jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"},
 			none: []string{
 				"review-readability.md", "review-refuter.md", "review-reliability.md",
 				"review-resilience.md", "review-risk.md",
 			},
 		},
 		{
-			agent:   model.AgentKiroIDE,
-			grant:   `"@codegraph"`,
-			full:    []string{"jd-fix-agent.md"},
-			mcpOnly: []string{"jd-judge-a.md", "jd-judge-b.md"},
+			agent: model.AgentKiroIDE,
+			full:  []string{"jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"},
 		},
 		{
 			agent: model.AgentCursor,
