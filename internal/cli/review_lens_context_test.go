@@ -335,6 +335,9 @@ func TestNegotiatedStartFitsAMoveDominatedCandidate(t *testing.T) {
 		if !strings.Contains(byPath[oldPath], "Moved to "+newPath+";") || strings.Contains(byPath[oldPath], "diff --git") {
 			t.Errorf("old path %q does not only name its new path: %q", oldPath, byPath[oldPath])
 		}
+		if len(byPath[oldPath]) >= len(byPath[newPath]) {
+			t.Errorf("old path %q costs %d bytes, want less than the %d of the patch it replaces", oldPath, len(byPath[oldPath]), len(byPath[newPath]))
+		}
 	}
 }
 
