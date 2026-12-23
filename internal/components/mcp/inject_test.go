@@ -436,16 +436,12 @@ func TestInjectOpenCodeAndKilocodePreserveContext7Headers(t *testing.T) {
 	}
 }
 
-func TestInjectOpenCodeAndKilocodeRecoverMalformedSettingsAndDiscardInvalidHeaders(t *testing.T) {
+func TestInjectOpenCodeAndKilocodeKeepCustomHeadersEntry(t *testing.T) {
 	tests := []struct {
 		name     string
 		adapter  agents.Adapter
 		existing string
 	}{
-		{name: "OpenCode malformed settings", adapter: opencodeAdapter(), existing: `{malformed`},
-		{name: "KiloCode malformed settings", adapter: kilocodeAdapter(), existing: `{malformed`},
-		{name: "OpenCode malformed headers", adapter: opencodeAdapter(), existing: `{"mcp":{"context7":{"headers":`},
-		{name: "KiloCode malformed headers", adapter: kilocodeAdapter(), existing: `{"mcp":{"context7":{"headers":`},
 		{name: "OpenCode non-object headers", adapter: opencodeAdapter(), existing: `{"mcp":{"context7":{"headers":["secret"]}}}`},
 		{name: "KiloCode non-object headers", adapter: kilocodeAdapter(), existing: `{"mcp":{"context7":{"headers":"secret"}}}`},
 	}
@@ -465,32 +461,47 @@ func TestInjectOpenCodeAndKilocodeRecoverMalformedSettingsAndDiscardInvalidHeade
 			if err != nil {
 				t.Fatalf("Inject() first error = %v", err)
 			}
-			if strings.Contains(tt.name, "non-object") {
-				if first.Changed {
-					t.Fatal("custom headers entry changed")
-				}
-				assertContext7FileUnchanged(t, configPath, tt.existing)
-				return
+			if first.Changed {
+				t.Fatal("custom headers entry changed")
 			}
-			if !first.Changed {
-				t.Fatal("Inject() first changed = false")
-			}
-
-			assertOpenCodeRemoteContext7Schema(t, configPath)
-			context7 := readOpenCodeContext7Entry(t, configPath)
-			if _, exists := context7["headers"]; exists {
-				t.Fatalf("mcp.context7.headers = %#v; want invalid headers discarded", context7["headers"])
-			}
-
-			second, err := Inject(home, home, tt.adapter)
-			if err != nil {
-				t.Fatalf("Inject() second error = %v", err)
-			}
-			if second.Changed {
-				t.Fatal("Inject() second changed = true")
-			}
+			assertContext7FileUnchanged(t, configPath, tt.existing)
 		})
 	}
+}
+
+// Every agent whose Context7 entry is merged into a user file refuses a file it
+// cannot parse and leaves its bytes alone (#5975, #6555).
+func TestInjectRefusesUnparsableUserFile(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		adapter  agents.Adapter
+		path     func(agents.Adapter, string) string
+		existing string
+	}{
+		{name: "OpenCode", adapter: opencodeAdapter(), path: agents.Adapter.SettingsPath, existing: `{malformed`},
+		{name: "KiloCode", adapter: kilocodeAdapter(), path: agents.Adapter.SettingsPath, existing: `{"mcp":{"context7":{"headers":`},
+		{name: "Cursor", adapter: cursorAdapter(t), path: context7ConfigPath, existing: "allow: all"},
+		{name: "OpenClaw JSON5", adapter: openclawAdapter(), path: agents.Adapter.SettingsPath, existing: "{gateway: {auth: {mode: 'token'}}}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := tt.path(tt.adapter, home)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tt.existing), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Inject(home, home, tt.adapter); err == nil || !strings.Contains(err.Error(), path) {
+				t.Fatalf("Inject() error = %v, want a refusal naming %q", err, path)
+			}
+			assertContext7FileUnchanged(t, path, tt.existing)
+		})
+	}
+}
+
+func context7ConfigPath(adapter agents.Adapter, home string) string {
+	return adapter.MCPConfigPath(home, "context7")
 }
 
 func TestInjectOpenCodeRejectsMalformedJSONCSettingsWithoutReplacingBytes(t *testing.T) {
@@ -1090,44 +1101,6 @@ func TestInjectClaudeRefusesCorruptUserConfig(t *testing.T) {
 	}
 	if string(after) != string(corrupt) {
 		t.Fatalf("corrupt ~/.claude.json must be left byte-identical; got %s", after)
-	}
-}
-
-func TestInjectCursorWithMalformedMCPJsonRecovery(t *testing.T) {
-	// Real Windows users may have a ~/.cursor/mcp.json that starts with non-JSON
-	// content (e.g. "allow: all" or just "a"). The installer should recover by
-	// treating the broken file as {} and proceeding with the overlay merge.
-	home := t.TempDir()
-	adapter := cursorAdapter(t)
-
-	// Pre-create ~/.cursor/mcp.json with invalid (non-JSON) content.
-	mcpPath := adapter.MCPConfigPath(home, "context7")
-	if err := os.MkdirAll(filepath.Dir(mcpPath), 0o755); err != nil {
-		t.Fatalf("MkdirAll error = %v", err)
-	}
-	if err := os.WriteFile(mcpPath, []byte("allow: all"), 0o644); err != nil {
-		t.Fatalf("WriteFile(malformed mcp.json) error = %v", err)
-	}
-
-	result, err := Inject(home, home, adapter)
-	if err != nil {
-		t.Fatalf("Inject(cursor) with malformed mcp.json error = %v; want nil (should recover)", err)
-	}
-	if !result.Changed {
-		t.Fatalf("Inject(cursor) changed = false; want true")
-	}
-
-	content, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatalf("ReadFile(mcp.json) error = %v", err)
-	}
-
-	text := string(content)
-	if !strings.Contains(text, `"mcpServers"`) {
-		t.Fatalf("mcp.json missing mcpServers key; got:\n%s", text)
-	}
-	if !strings.Contains(text, `"context7"`) {
-		t.Fatalf("mcp.json missing context7 server entry; got:\n%s", text)
 	}
 }
 

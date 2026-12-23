@@ -515,13 +515,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 			settingsPath = selectedSettingsPath
 		}
 		if selectedStyle && settingsPath != "" {
-			var settingsResult filemerge.WriteResult
-			var err error
-			if persona == model.PersonaNeutral {
-				settingsResult, err = mergeJSONFileToleratingMalformed(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
-			} else {
-				settingsResult, err = mergeJSONFile(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
-			}
+			settingsResult, err := mergeJSONFile(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -766,11 +760,12 @@ func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames
 		}
 	}
 
-	merge := filemerge.MergeJSONObjects
+	var merged []byte
 	if preservesJSONComments(path, baseJSON) {
-		merge = filemerge.MergeOpenCodeJSONCObjects
+		merged, err = filemerge.MergeOpenCodeJSONCObjects(baseJSON, overlay)
+	} else {
+		merged, err = filemerge.MergeJSONObjectsForPath(path, baseJSON, overlay)
 	}
-	merged, err := merge(baseJSON, overlay)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -884,17 +879,6 @@ func replaceJSONCTopLevelValue(original, cleaned []byte, key string) ([]byte, er
 		return nil, err
 	}
 	return filemerge.MergeOpenCodeJSONCObjects(original, overlay)
-}
-
-func mergeJSONFileToleratingMalformed(path string, overlay []byte, openCode bool) (filemerge.WriteResult, error) {
-	result, err := mergeJSONFile(path, overlay, openCode)
-	if err == nil {
-		return result, nil
-	}
-	if strings.Contains(err.Error(), "invalid character") || strings.Contains(err.Error(), "unexpected end of JSON") {
-		return filemerge.WriteResult{}, nil
-	}
-	return filemerge.WriteResult{}, err
 }
 
 var osReadFile = func(path string) ([]byte, error) {

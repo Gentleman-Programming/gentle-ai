@@ -29,6 +29,9 @@ func withJSONBOMOf(base, out []byte) []byte {
 	return out
 }
 
+// MergeJSONObjects merges overlayJSON into baseJSON. A blank base is an empty
+// object; any other base that does not parse is refused, never replaced, because
+// it may still hold every setting the user has.
 func MergeJSONObjects(baseJSON []byte, overlayJSON []byte) ([]byte, error) {
 	merged, err := mergeJSONObjects(baseJSON, overlayJSON)
 	if err != nil {
@@ -41,11 +44,7 @@ func mergeJSONObjects(baseJSON []byte, overlayJSON []byte) ([]byte, error) {
 	_, baseJSON = splitJSONBOM(baseJSON)
 	base, err := unmarshalJSONObject(baseJSON)
 	if err != nil {
-		// Real user machines may have a malformed or non-JSON mcp.json (e.g. a file
-		// that starts with "a" or contains arbitrary text). The installer backup step
-		// already snapshots the existing file before apply, so proceeding with an
-		// empty base is safe and far preferable to aborting the whole install.
-		base = map[string]any{}
+		return nil, fmt.Errorf("refuse to overwrite a file that is not valid JSON (comments and trailing commas are accepted, other JSON5 syntax is not); fix its syntax or move the file away, then retry: %w", err)
 	}
 
 	overlay, err := unmarshalJSONObject(overlayJSON)
@@ -73,7 +72,11 @@ func MergeJSONObjectsForPath(path string, baseJSON []byte, overlayJSON []byte) (
 	if strings.HasSuffix(path, ".jsonc") {
 		return MergeOpenCodeJSONCObjects(baseJSON, overlayJSON)
 	}
-	return MergeJSONObjects(baseJSON, overlayJSON)
+	merged, err := MergeJSONObjects(baseJSON, overlayJSON)
+	if err != nil {
+		return nil, fmt.Errorf("merge %q: %w", path, err)
+	}
+	return merged, nil
 }
 
 // MergeOpenCodeJSONCObjects merges JSON object overlays into OpenCode settings
