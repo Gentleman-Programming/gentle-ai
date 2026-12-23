@@ -576,7 +576,7 @@ func renderCodexCustomPhaseList(state CodexModelPickerState, cursor, height int)
 
 	b.WriteString(styles.TitleStyle.Render("Custom — Per-Phase Model & Effort"))
 	b.WriteString("\n\n")
-	b.WriteString(styles.SubtextStyle.Render("Select a role to assign its model and effort. Unassigned roles keep saved effort. Without it, only ODD roles get preset effort."))
+	b.WriteString(styles.SubtextStyle.Render("Select a role to assign its model and effort. Unassigned: saved effort, or the preset's for ODD roles."))
 	b.WriteString("\n\n")
 
 	for idx, phase := range codexCustomPhases {
