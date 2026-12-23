@@ -7983,3 +7983,39 @@ func TestNewModelDropsSavedCodexModelsThatBreakInstructions(t *testing.T) {
 		t.Errorf("CodexPhaseModelAssignments = %q, want %q", got, want)
 	}
 }
+
+// Custom edits the current choices, so confirming it without edits after a
+// restart keeps every saved effort and model (issue #6042).
+func TestConfirmingSavedCodexCustomWithoutEditsKeepsIt(t *testing.T) {
+	for _, preset := range []screens.CodexModelPreset{screens.CodexPresetLowCost, screens.CodexPresetRecommended, screens.CodexPresetPowerful} {
+		t.Run(string(preset), func(t *testing.T) {
+			efforts := map[string]string{}
+			for role, effort := range model.CodexODDEffortsForPreset(string(preset)) {
+				efforts[role] = string(effort)
+			}
+			efforts["odd-worker"] = "low"
+			carrils := model.CodexCarrilModelsForPreset(string(preset))
+			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{
+				CodexModelAssignments:       efforts,
+				CodexCarrilModelAssignments: carrils,
+				CodexPhaseModelAssignments:  map[string]string{"odd-worker": "gpt-6.1-terra"},
+			})
+			want := m.Selection
+			m.enterCodexModelPicker()
+			m.Screen, m.ModelConfigMode = ScreenCodexModelPicker, true
+			m.CodexModelPicker.CustomMode = screens.CodexCustomModePhaseList
+			m.Cursor = screens.CodexModelPickerOptionCount(m.CodexModelPicker) - 1
+			updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			got := updated.(Model).Selection
+			if !reflect.DeepEqual(got.CodexModelAssignments, want.CodexModelAssignments) {
+				t.Errorf("efforts = %v, want %v", got.CodexModelAssignments, want.CodexModelAssignments)
+			}
+			if !reflect.DeepEqual(got.CodexCarrilModelAssignments, want.CodexCarrilModelAssignments) {
+				t.Errorf("carril models = %v, want %v", got.CodexCarrilModelAssignments, want.CodexCarrilModelAssignments)
+			}
+			if !reflect.DeepEqual(got.CodexPhaseModelAssignments, want.CodexPhaseModelAssignments) {
+				t.Errorf("role models = %v, want %v", got.CodexPhaseModelAssignments, want.CodexPhaseModelAssignments)
+			}
+		})
+	}
+}

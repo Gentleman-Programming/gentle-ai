@@ -1868,8 +1868,11 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if assignments != nil {
 				// Retired SDD rows are not editable, but existing persisted choices
 				// remain intact until a separate migration owns their removal.
+				// Custom edits the current choices, so a row without an effort of its
+				// own keeps the current one instead of the preset default (#6042).
+				custom := m.CodexModelPicker.CustomConfirmed
 				for role, effort := range m.Selection.CodexModelAssignments {
-					if strings.HasPrefix(role, "sdd-") {
+					if strings.HasPrefix(role, "sdd-") || custom && m.CodexModelPicker.CustomAssignments[role].Effort == "" {
 						assignments[role] = effort
 					}
 				}
@@ -1877,9 +1880,12 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.Selection.CodexServiceTier = m.CodexModelPicker.ServiceTier
 				// Derive carril model assignments from the selected preset so each
 				// preset writes the same model matrix the UI displayed.
-				presetCarrilModels := model.CodexCarrilModelsForPreset(string(m.CodexModelPicker.Preset))
-				m.Selection.CodexCarrilModelAssignments = presetCarrilModels
-				if m.CodexModelPicker.CustomConfirmed {
+				carrilModels := model.CodexCarrilModelsForPreset(string(m.CodexModelPicker.Preset))
+				if custom && len(m.Selection.CodexCarrilModelAssignments) > 0 {
+					carrilModels = m.Selection.CodexCarrilModelAssignments
+				}
+				m.Selection.CodexCarrilModelAssignments = carrilModels
+				if custom {
 					m.Selection.CodexOrchestratorAssignment = nil
 					m.Selection.ClearCodexOrchestratorAssignment = true
 				} else {
@@ -1896,7 +1902,7 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// When the user confirmed Custom per-phase assignments, also
 				// persist the per-phase model map so the inject layer can render
 				// a per-phase table instead of the carril table.
-				if m.CodexModelPicker.CustomConfirmed {
+				if custom {
 					phaseModels := codexPhaseModelsFromCustomAssignments(m.CodexModelPicker.CustomAssignments)
 					m.Selection.CodexPhaseModelAssignments = phaseModels
 				} else {
@@ -1929,7 +1935,7 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 						CodexModelAssignments:            assignments,
 						CodexOrchestratorAssignment:      m.Selection.CodexOrchestratorAssignment,
 						ClearCodexOrchestratorAssignment: m.Selection.ClearCodexOrchestratorAssignment,
-						CodexCarrilModelAssignments:      presetCarrilModels,
+						CodexCarrilModelAssignments:      carrilModels,
 						CodexPhaseModelAssignments:       phaseOverride,
 						CodexServiceTier:                 &serviceTier,
 					}
