@@ -620,28 +620,17 @@ func TestAssessSnapshotRiskIsRenameAwareForAMoveDominatedCandidate(t *testing.T)
 	}
 }
 
-// TestAssessSnapshotRiskKeepsRenameSizingAdvisory is the same fallback rule
-// ChangedLines states, asserted on the assess/START path this change moved
-// onto that sizing: a failed rename-aware diff may not hard-fail the
-// assessment, it falls back to the conservative no-rename total.
-func TestAssessSnapshotRiskKeepsRenameSizingAdvisory(t *testing.T) {
+// TestAssessSnapshotRiskRefusesToGuessWhenRenameSizingFails: START freezes the
+// assessed size for the whole review, so a failed rename-aware diff is
+// reported like any other failed read of the frozen trees instead of freezing
+// a fallback total a later assessment of the same trees would contradict.
+func TestAssessSnapshotRiskRefusesToGuessWhenRenameSizingFails(t *testing.T) {
 	repo, snapshot := pureMoveSnapshotForAgreement(t)
-
-	original := gitCommandContext
-	t.Cleanup(func() { gitCommandContext = original })
-	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if slices.Contains(args, "-M") {
-			return exec.CommandContext(ctx, "git", "not-a-real-git-subcommand-for-testing")
-		}
-		return original(ctx, name, args...)
-	}
+	failRenameLookup(t)
 
 	assessment, err := (SnapshotBuilder{Repo: repo}).AssessSnapshotRisk(context.Background(), snapshot)
-	if err != nil {
-		t.Fatalf("AssessSnapshotRisk() error = %v, want the conservative no-rename total instead of a hard failure", err)
-	}
-	if assessment.ChangedLines != 200 {
-		t.Fatalf("AssessSnapshotRisk() changed lines = %d, want 200 (100 deletions + 100 insertions) when rename sizing degrades", assessment.ChangedLines)
+	if err == nil || !strings.Contains(err.Error(), "not-a-real-git-subcommand-for-testing") {
+		t.Fatalf("AssessSnapshotRisk() = %#v, %v; want the failed git lookup", assessment, err)
 	}
 }
 
@@ -725,6 +714,45 @@ func TestStoreKeepsLoadingGenesisSizedByTheLegacyRawTotal(t *testing.T) {
 				t.Fatalf("LoadChain() error = %v, want original risk inputs mismatch", err)
 			}
 		})
+	}
+}
+
+// failRenameLookup makes only the rename-aware (-M) diff fail. The returned
+// function restores the lookup.
+func failRenameLookup(t *testing.T) func() {
+	t.Helper()
+	original := gitCommandContext
+	restore := func() { gitCommandContext = original }
+	t.Cleanup(restore)
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if slices.Contains(args, "-M") {
+			return exec.CommandContext(ctx, "git", "not-a-real-git-subcommand-for-testing")
+		}
+		return original(ctx, name, args...)
+	}
+	return restore
+}
+
+// TestStoreReportsAFailedRenameLookupInsteadOfForgedEvidence: a lookup that
+// fails while loading proves nothing about the recorded count, so the chain is
+// neither accepted unverified nor called a mismatch, and it loads again as
+// soon as the lookup works.
+func TestStoreReportsAFailedRenameLookupInsteadOfForgedEvidence(t *testing.T) {
+	repo, _, _, tx := persistedRenameGenesis(t, "rename-lookup-failure", 0)
+	store, err := AuthoritativeStore(context.Background(), repo, tx.LineageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeStoreEvent(t, store, Record{Operation: "review/start", Transaction: *tx})
+
+	restore := failRenameLookup(t)
+	_, err = store.LoadChain()
+	if err == nil || strings.Contains(err.Error(), "do not match") || !strings.Contains(err.Error(), "not-a-real-git-subcommand-for-testing") {
+		t.Fatalf("LoadChain() error = %v, want the failed git lookup instead of a mismatch", err)
+	}
+	restore()
+	if _, err := store.LoadChain(); err != nil {
+		t.Fatalf("LoadChain() after the lookup recovered: %v", err)
 	}
 }
 

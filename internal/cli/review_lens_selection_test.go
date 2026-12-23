@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -99,6 +100,55 @@ func TestReviewStartRunsTheLensesTheAgentSelected(t *testing.T) {
 				t.Fatal("a refused resume rewrote the frozen authority")
 			}
 		})
+	}
+}
+
+// TestReviewStartResumesAReviewFrozenWithTheLegacyRenameSize: a review started
+// before #6331 froze 201 lines for a 100-line move plus one added line, which
+// the same candidate now sizes as 1. Resuming it, also with another lens
+// selection, replays it with the size and budget it froze.
+func TestReviewStartResumesAReviewFrozenWithTheLegacyRenameSize(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	content := strings.Repeat("moved line\n", 100)
+	writeReviewStartCandidate(t, repo, "old.txt", content, 0o644)
+	runReviewCLIGit(t, repo, "commit", "-qm", "add file")
+	runReviewCLIGit(t, repo, "mv", "old.txt", "new.txt")
+	writeReviewStartCandidate(t, repo, "new.txt", content+"added line\n", 0o644)
+
+	ctx := context.Background()
+	builder := reviewtransaction.SnapshotBuilder{Repo: repo}
+	target := reviewtransaction.Target{Kind: reviewtransaction.TargetCurrentChanges, Projection: reviewtransaction.ProjectionWorkspace, IntendedUntracked: []string{}}
+	snapshot, err := builder.Build(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assessment, err := builder.AssessSnapshotRisk(ctx, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lineage, legacyLines = "legacy-rename-size", 201
+	if assessment.ChangedLines != 1 {
+		t.Fatalf("fixture sizes the move as %d changed lines, want 1", assessment.ChangedLines)
+	}
+	request, err := prepareReviewFacadeCompactAtomicStart(ctx, repo, lineage, "", target, snapshot, assessment, legacyLines, []string{reviewtransaction.LensReliability}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := runReviewFacadeCompactAtomicStart(ctx, repo, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, extra := range [][]string{nil, {"--lenses", "readability", "--lenses-reason", lensSelectionReasonFixture}} {
+		replayed := runNegotiatedReviewStartWith(t, repo, lineage, extra...)
+		if replayed.Action != "replayed" || replayed.ChangedLines != legacyLines || replayed.CorrectionBudget != frozen.Record.State.CorrectionBudget ||
+			!reflect.DeepEqual(replayed.SelectedLenses, frozen.Record.State.SelectedLenses) {
+			t.Fatalf("resume %v = action %q, %d lines, budget %d, lenses %v; want the frozen review", extra, replayed.Action, replayed.ChangedLines, replayed.CorrectionBudget, replayed.SelectedLenses)
+		}
+		if record := loadRequestContextRecord(t, repo, lineage); record.Revision != frozen.Record.Revision {
+			t.Fatalf("resume %v rewrote the frozen authority", extra)
+		}
 	}
 }
 

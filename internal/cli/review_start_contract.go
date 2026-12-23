@@ -145,13 +145,18 @@ func newReviewIntegrationStartResult(legacy ReviewFacadeStartResult, assessment 
 }
 
 func reviewStartAssessmentForFrozenAuthority(legacy ReviewFacadeStartResult, assessment reviewtransaction.RiskAssessment) (reviewtransaction.RiskAssessment, error) {
+	replayed := legacy.Action == "resumed" || legacy.Action == "replayed"
+	if replayed {
+		// The atomic START already checked the size this review froze (#6331).
+		assessment.ChangedLines = legacy.ChangedLines
+	}
 	if assessment.ChangedLines != legacy.ChangedLines {
 		return reviewtransaction.RiskAssessment{}, errors.New("negotiated START changed lines do not match frozen authority")
 	}
 	if assessment.Level == legacy.RiskLevel {
 		return assessment, nil
 	}
-	if (legacy.Action == "resumed" || legacy.Action == "replayed") && legacy.RiskLevel == reviewtransaction.RiskMedium &&
+	if replayed && legacy.RiskLevel == reviewtransaction.RiskMedium &&
 		assessment.Level == reviewtransaction.RiskHigh && len(assessment.Reasons) > 0 && assessment.Reasons[0].Path != "" &&
 		validateReviewStartLenses(legacy.RiskLevel, legacy.SelectedLenses) == nil {
 		assessment.Level, assessment.DominantLens = legacy.RiskLevel, ""

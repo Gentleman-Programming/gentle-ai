@@ -1412,7 +1412,19 @@ func (store CompactStore) CreateOrReplayAtomicStart(ctx context.Context, request
 		if record.State.InitialAtomicStart == nil {
 			return conflict("initial_atomic_start")
 		}
-		if field := compactAtomicStartMismatch(*record.State.InitialAtomicStart, request.Binding); field != "" {
+		existing, requested := *record.State.InitialAtomicStart, request.Binding
+		if existing.TargetIdentity == requested.TargetIdentity && existing.OriginalChangedLines != requested.OriginalChangedLines {
+			// A review started before #6331 froze the raw size of these same
+			// trees; it keeps that size and the budget derived from it.
+			assessment, err := (SnapshotBuilder{Repo: store.repo}).AssessSnapshotRisk(ctx, request.State.InitialSnapshot)
+			if err != nil {
+				return CompactAtomicStartResult{}, fmt.Errorf("size the resumed review candidate: %w", err)
+			}
+			if existing.OriginalChangedLines == assessment.legacyChangedLines && requested.OriginalChangedLines == assessment.ChangedLines {
+				requested.OriginalChangedLines, requested.CorrectionBudget = existing.OriginalChangedLines, existing.CorrectionBudget
+			}
+		}
+		if field := compactAtomicStartMismatch(existing, requested); field != "" {
 			return conflict(field)
 		}
 		return CompactAtomicStartResult{Record: record, Replayed: true}, nil
@@ -1658,12 +1670,15 @@ func validateCompactRepositoryEvidence(ctx context.Context, repo string, current
 			return errors.New("initial compact snapshot is not repository-derived")
 		}
 		risk, linesMatch, err := builder.classifyRecordedSnapshotRisk(ctx, next.InitialSnapshot, next.OriginalChangedLines)
+		if err != nil {
+			return fmt.Errorf("derive compact risk inputs from repository trees: %w", err)
+		}
 		// A frozen agent escalation raised the classifier's tier to high and
 		// never lowers one, so high is the only tier it can carry.
 		if next.AgentEscalation != nil {
 			risk = RiskHigh
 		}
-		if err != nil || risk != next.RiskLevel || !linesMatch {
+		if risk != next.RiskLevel || !linesMatch {
 			return errors.New("compact risk inputs do not match repository evidence")
 		}
 	}
@@ -2648,7 +2663,11 @@ func (request *CompactAtomicStartRequest) AdoptFrozenLensSelection(record Compac
 	candidate := cloneCompactAtomicStartBinding(request.Binding)
 	candidate.SelectedLenses = append([]string(nil), existing.SelectedLenses...)
 	candidate.LensSelectionReason = existing.LensSelectionReason
-	if compactAtomicStartMismatch(*existing, candidate) != "" || compactAtomicStartMismatch(*existing, request.Binding) == "" {
+	// The size is not the caller's choice: the atomic START itself decides
+	// whether the frozen one is still valid for the same trees.
+	compared := candidate
+	compared.OriginalChangedLines, compared.CorrectionBudget = existing.OriginalChangedLines, existing.CorrectionBudget
+	if compactAtomicStartMismatch(*existing, compared) != "" || compactAtomicStartMismatch(*existing, request.Binding) == "" {
 		return false
 	}
 	request.Binding = candidate

@@ -279,13 +279,13 @@ func (builder SnapshotBuilder) PrepareCandidateInspector(ctx context.Context, sn
 	// recorded observably as RenamePairingDegraded so a reviewer/context
 	// builder can see it -- with every path in THIS inspector falling back
 	// to the plain --no-renames read, rather than aborting preparation.
-	renamePairs, renameDegraded := frozenRenamePairs(ctx, repo, isolation, snapshot.BaseTree, snapshot.CandidateTree)
+	renamePairs, renameErr := frozenRenamePairs(ctx, repo, isolation, snapshot.BaseTree, snapshot.CandidateTree)
 	renamePartners := renamePartnersFromManifest(renamePairs, manifest)
 	return &PreparedCandidateInspector{
 		frozen: FrozenCandidateContext{
 			BaseTree: snapshot.BaseTree, CandidateTree: snapshot.CandidateTree,
 			ChangedPathManifest: manifest, repositoryRoot: repo,
-			RenamePairs: renamePairs, RenamePairingDegraded: renameDegraded,
+			RenamePairs: renamePairs, RenamePairingDegraded: renameErr != nil,
 			pathObjectIDs: pathObjectIDs,
 		},
 		isolation: isolation, attributesFile: attributesFile, cleanup: cleanup,

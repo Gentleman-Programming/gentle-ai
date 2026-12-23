@@ -121,6 +121,9 @@ type RiskAssessment struct {
 	// size-based large-documentation exception. It stays declared so authorities
 	// frozen before that exception was removed still replay unchanged.
 	DominantLens string `json:"-"`
+	// legacyChangedLines is the raw total reviews froze before #6331. It only
+	// recognizes the size of those persisted reviews.
+	legacyChangedLines int
 }
 
 type RiskInput struct {
@@ -317,33 +320,17 @@ func (builder SnapshotBuilder) ClassifySnapshotRisk(ctx context.Context, snapsho
 }
 
 // classifyRecordedSnapshotRisk re-derives the tier of a persisted start
-// snapshot and reports whether its recorded original changed lines are
-// repository tree evidence for it. Every equality site that checks persisted
-// risk inputs (chain load, bundle import, initial appends) calls this one
-// helper. New records carry the rename-aware total (#6331).
-//
-// LEGACY: records persisted before #6331 froze AssessSnapshotRisk's raw
-// CountChangedLines total, which charges a rename as a full delete plus a full
-// insert. That total is still accepted so existing lineages and bundles keep
-// loading. The tier never depended on changed lines, so it is returned for
-// the caller's exact comparison unchanged.
+// snapshot and reports whether the frozen trees support its recorded original
+// changed lines. Only two counts are supported: the rename-aware total new
+// records carry, and the raw total records persisted before #6331 carry, which
+// charges a rename as a full delete plus a full insert. An error means the
+// trees could not be sized, which proves nothing about the recorded count.
 func (builder SnapshotBuilder) classifyRecordedSnapshotRisk(ctx context.Context, snapshot Snapshot, recordedLines int) (RiskLevel, bool, error) {
-	level, changedLines, err := builder.ClassifySnapshotRisk(ctx, snapshot)
+	assessment, err := builder.AssessSnapshotRisk(ctx, snapshot)
 	if err != nil {
 		return "", false, err
 	}
-	if changedLines == recordedLines {
-		return level, true, nil
-	}
-	stats, err := builder.DiffStats(ctx, snapshot)
-	if err != nil {
-		return "", false, err
-	}
-	legacyRawTotal, err := CountChangedLines(stats)
-	if err != nil {
-		return "", false, err
-	}
-	return level, legacyRawTotal == recordedLines, nil
+	return assessment.Level, recordedLines == assessment.ChangedLines || recordedLines == assessment.legacyChangedLines, nil
 }
 
 // AssessSnapshotRisk derives the tier, authored size, and canonical reasons
@@ -353,9 +340,15 @@ func (builder SnapshotBuilder) AssessSnapshotRisk(ctx context.Context, snapshot 
 	if err != nil {
 		return RiskAssessment{}, err
 	}
-	changedLines, err := builder.changedLinesFromStats(ctx, snapshot, stats)
+	legacyChangedLines, err := CountChangedLines(stats)
 	if err != nil {
 		return RiskAssessment{}, err
+	}
+	// The assessed size is frozen for the whole review, so unlike ChangedLines
+	// a failed rename lookup is an error here, not a fallback total.
+	renameSavings, err := builder.renameAwareSavings(ctx, snapshot, stats)
+	if err != nil {
+		return RiskAssessment{}, fmt.Errorf("size renames in the frozen candidate: %w", err)
 	}
 	activeContent, err := builder.activePassiveContentPaths(ctx, snapshot, stats)
 	if err != nil {
@@ -393,7 +386,10 @@ func (builder SnapshotBuilder) AssessSnapshotRisk(ctx context.Context, snapshot 
 	if explained := riskLevelFromReasons(reasons); explained != risk {
 		return RiskAssessment{}, fmt.Errorf("review tier %q is not explained by its reasons (%q)", risk, explained)
 	}
-	return RiskAssessment{Level: risk, ChangedLines: changedLines, Reasons: reasons}, nil
+	return RiskAssessment{
+		Level: risk, ChangedLines: legacyChangedLines - renameSavings, Reasons: reasons,
+		legacyChangedLines: legacyChangedLines,
+	}, nil
 }
 
 // activePassiveContentPaths reads the frozen bytes behind every passive
@@ -1147,16 +1143,6 @@ func (builder SnapshotBuilder) ChangedLines(ctx context.Context, snapshot Snapsh
 	if err != nil {
 		return 0, err
 	}
-	return builder.changedLinesFromStats(ctx, snapshot, stats)
-}
-
-// changedLinesFromStats is the single authored-size DERIVATION for one frozen
-// base/candidate boundary: it charges the canonical CountChangedLines total
-// and then removes the rename accounting artifact. Both the assess/START
-// sizing (AssessSnapshotRisk) and the settle-time ChangedLines sizing call
-// exactly this function, so a candidate can never be billed one size to
-// choose its lenses and another to settle its budget (#6331).
-func (builder SnapshotBuilder) changedLinesFromStats(ctx context.Context, snapshot Snapshot, stats []DiffStat) (int, error) {
 	total, err := CountChangedLines(stats)
 	if err != nil {
 		return 0, err
@@ -1186,6 +1172,9 @@ func (builder SnapshotBuilder) renameAwareSavings(ctx context.Context, snapshot 
 	for _, stat := range stats {
 		deleted = deleted || stat.Additions == 0 && stat.Deletions > 0
 		added = added || stat.Deletions == 0 && stat.Additions > 0
+		if deleted && added {
+			break
+		}
 	}
 	if !deleted || !added {
 		return 0, nil
@@ -1199,16 +1188,9 @@ func (builder SnapshotBuilder) renameAwareSavings(ctx context.Context, snapshot 
 		return 0, err
 	}
 	defer cleanup()
-	pairs, degraded := frozenRenamePairs(ctx, repo, isolation, snapshot.BaseTree, snapshot.CandidateTree)
-	if degraded {
-		// This call's own pairing lookup failed: fall back to no rename
-		// credit here, the same rule PrepareCandidateInspector applies to
-		// ITS OWN independent lookup (--no-renames reads) on
-		// FrozenCandidateContext.RenamePairingDegraded. Both consumers
-		// share the fallback RULE, not this one invocation's result: a
-		// concurrent or later PrepareCandidateInspector call runs its own
-		// git invocation and is not informed by this failure (#4107/#3208).
-		return 0, nil
+	pairs, err := frozenRenamePairs(ctx, repo, isolation, snapshot.BaseTree, snapshot.CandidateTree)
+	if err != nil {
+		return 0, err
 	}
 	statsByPath := make(map[string]DiffStat, len(stats))
 	for _, stat := range stats {
@@ -1264,39 +1246,28 @@ type renamePairInfo struct {
 }
 
 // frozenRenamePairs is the single canonical rename-pairing DERIVATION for one
-// frozen base/candidate tree boundary: the authored-size sizing (ChangedLines
-// and, through changedLinesFromStats, AssessSnapshotRisk) and
-// PrepareCandidateInspector's rename-aware patch reads all call exactly this
-// function rather than each hand-rolling its own git invocation, so they
-// can never disagree on LOGIC -- same flags, same parsing, same degradation
-// rule. It does NOT share a computed RESULT across those two call sites:
+// frozen base/candidate tree boundary: rename-aware sizing (ChangedLines and
+// AssessSnapshotRisk) and PrepareCandidateInspector's rename-aware patch reads
+// all call exactly this function rather than each hand-rolling its own git
+// invocation, so they can never disagree on LOGIC -- same flags, same
+// parsing. It does NOT share a computed RESULT across those call sites:
 // each caller runs its own independent git subprocess against the same
 // immutable trees, ordinarily at different times for different purposes
 // (charging a budget at settle vs. building reviewer context at review time).
-// On the ordinary path both invocations return identical pairings, because
+// On the ordinary path every invocation returns identical pairings, because
 // the derivation is a pure function of two immutable tree SHAs, but a
-// transient failure hitting only one of the two invocations means that one
-// instance's result (or degraded flag) is not guaranteed to match the
-// other's for that occurrence (#4107/#3208). It never returns an error --
-// a lookup failure degrades that ONE invocation to an empty pairing with
-// degraded=true, the fallback its own caller then applies consistently for
-// itself (no rename credit for ChangedLines, --no-renames reads for the
-// inspector), never a partial or crashing failure within one call.
-func frozenRenamePairs(ctx context.Context, repo string, isolation []string, baseTree, candidateTree string) (pairs map[string]renamePairInfo, degraded bool) {
-	detected, err := detectRenamePairs(ctx, repo, isolation, baseTree, candidateTree)
-	if err != nil {
-		return nil, true
-	}
-	return detected, false
-}
-
-// detectRenamePairs asks git's own similarity heuristic (`-M`) which deleted
+// transient failure can hit only one of them (#4107/#3208). Each caller
+// decides what its own failed lookup means: no rename credit for ChangedLines,
+// --no-renames reads for the inspector, and an error for AssessSnapshotRisk,
+// whose size is frozen for the whole review (#6331).
+//
+// It asks git's own similarity heuristic (`-M`) which deleted
 // and added paths between base and candidate are the same file relocated, and
 // returns the pairing keyed by both sides so a caller can look it up from
 // either endpoint. It never mutates the snapshot's path set or manifest: it
 // only reads one independent diff to characterize pairs that set already
 // contains.
-func detectRenamePairs(ctx context.Context, repo string, isolation []string, baseTree, candidateTree string) (map[string]renamePairInfo, error) {
+func frozenRenamePairs(ctx context.Context, repo string, isolation []string, baseTree, candidateTree string) (map[string]renamePairInfo, error) {
 	output, err := runGitIsolated(ctx, repo, isolation, nil, "diff", "--numstat", "-M", "-z",
 		"--no-ext-diff", "--no-textconv", "--ignore-submodules=none", baseTree, candidateTree, "--")
 	if err != nil {
