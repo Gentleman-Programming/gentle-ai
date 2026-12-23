@@ -359,7 +359,8 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 	}
 	agentDir := piagent.CodeGraphPaths(options.HomeDir).AgentDir
 	for _, child := range children {
-		if legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) {
+		// A package child is listed only while it has no overlay to release.
+		if child.PackageOwned || legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) {
 			continue
 		}
 		if err := journal.validate(child.Source); err != nil {
@@ -373,7 +374,7 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 		if malformed || piChildTakesGuidance(tools, parseable) {
 			continue
 		}
-		if err := releasePiChildGuidance(child.Target, owned, journal, changed); err != nil {
+		if err := releasePiChildGuidance(child.Target, body, owned, journal, changed); err != nil {
 			return err
 		}
 	}
@@ -384,16 +385,9 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 // that has no shell. An untouched overlay returns to its before-image. In any
 // other file only guidance text a release shipped is removed. The original bytes
 // matter: the Pi package stops updating an agent it does not recognize.
-func releasePiChildGuidance(path string, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
+func releasePiChildGuidance(path string, body []byte, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	owned, exists := children[path]
 	delete(children, path)
-	body, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	restored := string(body)
 	if exists && !owned.Adopted && owned.AfterHash == hashPiBytes(body) {
 		if owned.Before == nil {
