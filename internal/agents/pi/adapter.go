@@ -191,9 +191,9 @@ func EffectiveCodeGraphMCPPath(homeDir, workspaceDir string) (string, error) {
 	return effective, nil
 }
 
-// DiscoverCodeGraphChildren resolves Pi's user then project child directories.
-// Later directories override an earlier child with the same normalized name.
-func DiscoverCodeGraphChildren(homeDir, workspaceDir string) ([]CodeGraphChild, error) {
+// CodeGraphChildCandidates lists every child file Pi can see, also those that a
+// later one with the same name hides, from lowest to highest precedence.
+func CodeGraphChildCandidates(homeDir, workspaceDir string) ([]CodeGraphChild, error) {
 	paths := CodeGraphPaths(homeDir)
 	dirs := []string{
 		filepath.Join(paths.AgentDir, "node_modules"),
@@ -206,21 +206,35 @@ func DiscoverCodeGraphChildren(homeDir, workspaceDir string) ([]CodeGraphChild, 
 			filepath.Join(workspaceDir, ".pi", "subagents"),
 		)
 	}
-	byName := map[string]CodeGraphChild{}
+	children := []CodeGraphChild{}
 	for _, dir := range dirs {
-		candidates, err := piChildFiles(dir)
+		sources, err := piChildFiles(dir)
 		if err != nil {
 			return nil, err
 		}
-		for _, source := range candidates {
+		for _, source := range sources {
 			name := normalizeCodeGraphChildIdentity(strings.TrimSuffix(filepath.Base(source), ".md"))
 			packageOwned := strings.Contains(filepath.ToSlash(source), "/node_modules/")
 			target := source
 			if packageOwned {
 				target = filepath.Join(paths.AgentDir, "subagents", filepath.Base(source))
 			}
-			byName[name] = CodeGraphChild{Name: name, Source: source, Target: target, PackageOwned: packageOwned}
+			children = append(children, CodeGraphChild{Name: name, Source: source, Target: target, PackageOwned: packageOwned})
 		}
+	}
+	return children, nil
+}
+
+// DiscoverCodeGraphChildren resolves Pi's user then project child directories.
+// Later directories override an earlier child with the same normalized name.
+func DiscoverCodeGraphChildren(homeDir, workspaceDir string) ([]CodeGraphChild, error) {
+	candidates, err := CodeGraphChildCandidates(homeDir, workspaceDir)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]CodeGraphChild{}
+	for _, child := range candidates {
+		byName[child.Name] = child
 	}
 	names := make([]string, 0, len(byName))
 	for name := range byName {

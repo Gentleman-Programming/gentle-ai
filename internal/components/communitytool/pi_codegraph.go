@@ -351,24 +351,25 @@ func piChildTakesGuidance(tools []string, parseable bool) bool {
 }
 
 // releasePiChildrenWithoutShell runs before the children are reconciled, because
-// removing an overlay can uncover the package child it hid.
+// removing an overlay can uncover the package child it hid. It covers hidden
+// files too: the Pi package updates every copy it recognizes.
 func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
-	children, err := piagent.DiscoverCodeGraphChildren(options.HomeDir, options.WorkspaceDir)
+	children, err := piagent.CodeGraphChildCandidates(options.HomeDir, options.WorkspaceDir)
 	if err != nil {
 		return err
 	}
 	agentDir := piagent.CodeGraphPaths(options.HomeDir).AgentDir
 	for _, child := range children {
-		// A package child is listed only while it has no overlay to release.
-		if child.PackageOwned || legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) {
+		if legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) {
 			continue
 		}
-		if err := journal.validate(child.Source); err != nil {
-			return err
+		// The reconciliation reports the effective children it cannot use.
+		if journal.validate(child.Target) != nil {
+			continue
 		}
-		body, err := os.ReadFile(child.Source)
+		body, err := os.ReadFile(child.Target)
 		if err != nil {
-			continue // reported as unavailable by the reconciliation
+			continue
 		}
 		tools, parseable, malformed := piChildTools(string(body))
 		if malformed || piChildTakesGuidance(tools, parseable) {
