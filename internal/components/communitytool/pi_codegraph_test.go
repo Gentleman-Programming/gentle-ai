@@ -87,6 +87,12 @@ func TestPiCodeGraphReconcileInjectsToolsAndGuidanceOnlyWhereTheyCanBeFollowed(t
 	if len(owned) != 2 {
 		t.Fatalf("manifest owns %d children, want only the two it wrote", len(owned))
 	}
+	previousProbe := piCodeGraphEffectiveMCPProbe
+	piCodeGraphEffectiveMCPProbe = piProbeForTest
+	t.Cleanup(func() { piCodeGraphEffectiveMCPProbe = previousProbe })
+	if configured, reason := PiCodeGraphConfigured(home, workspace); !configured {
+		t.Fatalf("status after sync = %q, want configured", reason)
+	}
 	var mcp map[string]any
 	data, _ := os.ReadFile(filepath.Join(home, ".pi", "agent", "mcp.json"))
 	if err := json.Unmarshal(data, &mcp); err != nil || !strings.Contains(string(data), "codegraph") {
