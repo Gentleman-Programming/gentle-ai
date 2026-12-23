@@ -7987,17 +7987,25 @@ func TestNewModelDropsSavedCodexModelsThatBreakInstructions(t *testing.T) {
 // Custom edits the current choices, so confirming it without edits after a
 // restart keeps every saved effort and model (issue #6042).
 func TestConfirmingSavedCodexCustomWithoutEditsKeepsIt(t *testing.T) {
-	for _, preset := range []screens.CodexModelPreset{screens.CodexPresetLowCost, screens.CodexPresetRecommended, screens.CodexPresetPowerful} {
-		t.Run(string(preset), func(t *testing.T) {
+	for _, tc := range []struct {
+		preset  screens.CodexModelPreset
+		carrils map[string]string
+	}{
+		{screens.CodexPresetLowCost, model.CodexCarrilModelsForPreset(string(screens.CodexPresetLowCost))},
+		{screens.CodexPresetRecommended, model.CodexCarrilModelsForPreset(string(screens.CodexPresetRecommended))},
+		{screens.CodexPresetPowerful, model.CodexCarrilModelsForPreset(string(screens.CodexPresetPowerful))},
+		// Old state files hold no carril models: they run on the Recommended ones.
+		{screens.CodexPresetPowerful, nil},
+	} {
+		t.Run(fmt.Sprintf("%s/%d carril models", tc.preset, len(tc.carrils)), func(t *testing.T) {
 			efforts := map[string]string{}
-			for role, effort := range model.CodexODDEffortsForPreset(string(preset)) {
+			for role, effort := range model.CodexODDEffortsForPreset(string(tc.preset)) {
 				efforts[role] = string(effort)
 			}
 			efforts["odd-worker"] = "low"
-			carrils := model.CodexCarrilModelsForPreset(string(preset))
 			m := NewModel(system.DetectionResult{}, "dev", state.InstallState{
 				CodexModelAssignments:       efforts,
-				CodexCarrilModelAssignments: carrils,
+				CodexCarrilModelAssignments: tc.carrils,
 				CodexPhaseModelAssignments:  map[string]string{"odd-worker": "gpt-6.1-terra"},
 			})
 			want := m.Selection

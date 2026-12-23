@@ -1881,7 +1881,7 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// Derive carril model assignments from the selected preset so each
 				// preset writes the same model matrix the UI displayed.
 				carrilModels := model.CodexCarrilModelsForPreset(string(m.CodexModelPicker.Preset))
-				if custom && len(m.Selection.CodexCarrilModelAssignments) > 0 {
+				if custom {
 					carrilModels = m.Selection.CodexCarrilModelAssignments
 				}
 				m.Selection.CodexCarrilModelAssignments = carrilModels
