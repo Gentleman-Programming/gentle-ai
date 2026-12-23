@@ -515,7 +515,13 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 			settingsPath = selectedSettingsPath
 		}
 		if selectedStyle && settingsPath != "" {
-			settingsResult, err := mergeJSONFile(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
+			var settingsResult filemerge.WriteResult
+			var err error
+			if persona == model.PersonaNeutral {
+				settingsResult, err = mergeJSONFileToleratingMalformed(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
+			} else {
+				settingsResult, err = mergeJSONFile(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
+			}
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -879,6 +885,17 @@ func replaceJSONCTopLevelValue(original, cleaned []byte, key string) ([]byte, er
 		return nil, err
 	}
 	return filemerge.MergeOpenCodeJSONCObjects(original, overlay)
+}
+
+func mergeJSONFileToleratingMalformed(path string, overlay []byte, openCode bool) (filemerge.WriteResult, error) {
+	result, err := mergeJSONFile(path, overlay, openCode)
+	if err == nil {
+		return result, nil
+	}
+	if strings.Contains(err.Error(), "invalid character") || strings.Contains(err.Error(), "unexpected end of JSON") {
+		return filemerge.WriteResult{}, nil
+	}
+	return filemerge.WriteResult{}, err
 }
 
 var osReadFile = func(path string) ([]byte, error) {

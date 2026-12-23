@@ -42,53 +42,56 @@ func TestRunSyncRefusesUnparsableSettings(t *testing.T) {
 			content: `{"permissions":{"deny":["Read(~/private/**)"]},`,
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			restoreHome, restoreBackupHome := osUserHomeDir, backup.UserHomeDirFn
-			restoreCommand, restoreLookPath := runCommand, cmdLookPath
-			t.Cleanup(func() {
-				osUserHomeDir, backup.UserHomeDirFn = restoreHome, restoreBackupHome
-				runCommand, cmdLookPath = restoreCommand, restoreLookPath
+		for _, persona := range []string{"gentleman", "neutral"} {
+			t.Run(tc.name+"/"+persona, func(t *testing.T) {
+				home := t.TempDir()
+				restoreHome, restoreBackupHome := osUserHomeDir, backup.UserHomeDirFn
+				restoreCommand, restoreLookPath := runCommand, cmdLookPath
+				t.Cleanup(func() {
+					osUserHomeDir, backup.UserHomeDirFn = restoreHome, restoreBackupHome
+					runCommand, cmdLookPath = restoreCommand, restoreLookPath
+				})
+				osUserHomeDir = func() (string, error) { return home, nil }
+				backup.UserHomeDirFn = func() (string, error) { return home, nil }
+				runCommand = func(string, ...string) error { return nil }
+				cmdLookPath = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+
+				settingsPath := filepath.Join(home, filepath.FromSlash(tc.path))
+				seed := map[string]string{
+					filepath.Join(home, ".cursor", "mcp.json"):      `{"mcpServers":{"mine":{"command":"mine"}}}`,
+					filepath.Join(home, ".gemini", "settings.json"): `{"mine":true}`,
+					filepath.Join(home, ".gentle-ai", "state.json"): `{"persona":"` + persona + `"}`,
+				}
+				seed[settingsPath] = tc.content
+				for path, content := range seed {
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := userFiles(t, home)
+
+				t.Setenv(scopeEnvVar, "")
+				_, err := RunSync([]string{"--agents", tc.agents})
+				if err == nil || !strings.Contains(err.Error(), strconv.Quote(settingsPath)) {
+					t.Errorf("RunSync() error = %v, want a refusal naming %q", err, settingsPath)
+				}
+				after := userFiles(t, home)
+				if after[settingsPath] != tc.content {
+					t.Errorf("%s = %q, want its exact bytes %q", tc.path, after[settingsPath], tc.content)
+				}
+				if !maps.Equal(before, after) {
+					t.Errorf("refused sync left %d files, want the %d it found, unchanged", len(after), len(before))
+				}
 			})
-			osUserHomeDir = func() (string, error) { return home, nil }
-			backup.UserHomeDirFn = func() (string, error) { return home, nil }
-			runCommand = func(string, ...string) error { return nil }
-			cmdLookPath = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
-
-			settingsPath := filepath.Join(home, filepath.FromSlash(tc.path))
-			seed := map[string]string{
-				filepath.Join(home, ".cursor", "mcp.json"):      `{"mcpServers":{"mine":{"command":"mine"}}}`,
-				filepath.Join(home, ".gemini", "settings.json"): `{"mine":true}`,
-			}
-			seed[settingsPath] = tc.content
-			for path, content := range seed {
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			before := userFiles(t, home)
-
-			t.Setenv(scopeEnvVar, "")
-			_, err := RunSync([]string{"--agents", tc.agents})
-			if err == nil || !strings.Contains(err.Error(), strconv.Quote(settingsPath)) {
-				t.Errorf("RunSync() error = %v, want a refusal naming %q", err, settingsPath)
-			}
-			after := userFiles(t, home)
-			if after[settingsPath] != tc.content {
-				t.Errorf("%s = %q, want its exact bytes %q", tc.path, after[settingsPath], tc.content)
-			}
-			if !maps.Equal(before, after) {
-				t.Errorf("refused sync left %d files, want the %d it found, unchanged", len(after), len(before))
-			}
-		})
+		}
 	}
 }
 
 // userFiles maps every file under home to its content, except Gentle AI's own
-// backups and state lock.
+// state and backups and the GGA runtime, which no settings live in.
 func userFiles(t *testing.T, home string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -97,7 +100,7 @@ func userFiles(t *testing.T, home string) map[string]string {
 			return err
 		}
 		if entry.IsDir() {
-			if path == filepath.Join(home, ".gentle-ai") {
+			if path == filepath.Join(home, ".gentle-ai") || path == filepath.Join(home, ".local", "share", "gga") {
 				return filepath.SkipDir
 			}
 			return nil
