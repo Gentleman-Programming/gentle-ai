@@ -1021,9 +1021,11 @@ func installStateCodexModels(assignments map[string]string) map[string]string {
 	return out
 }
 
+// installStateCodexCarrils returns nil when none are saved and an empty map when
+// every saved one is dropped: nil would let a sync bring the dropped ones back.
 func installStateCodexCarrils(assignments map[string]string) map[string]string {
 	models := installStateCodexModels(assignments)
-	if len(models) == 0 {
+	if models == nil {
 		return nil
 	}
 	return model.MigrateLegacyCodexCarrilDefaults(models)
