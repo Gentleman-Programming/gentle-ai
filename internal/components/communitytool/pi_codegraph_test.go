@@ -198,6 +198,12 @@ func TestPiCodeGraphRefreshReconcilesThePackageChildAnOldOverlayHid(t *testing.T
 	if result, err := ReconcilePiCodeGraph(options); err != nil || result.Changed {
 		t.Fatalf("second sync = %#v, %v, want no change", result.Files, err)
 	}
+	if _, err := UninstallPiCodeGraph(home); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(overlay); !os.IsNotExist(err) {
+		t.Fatalf("uninstall left an overlay behind: %.60q, %v", got, err)
+	}
 }
 
 func TestPiCodeGraphRejectsParentMarkerAndRestoresOnConflict(t *testing.T) {

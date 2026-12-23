@@ -1150,7 +1150,8 @@ func (j *piJournal) capture(path string) error {
 func (j *piJournal) ownedFile(path, after string, overlay, adopted bool) piCodeGraphOwnedFile {
 	before := j.before[path]
 	var snapshot *string
-	if before != nil {
+	// An overlay is a new file, even where this run removed an older one.
+	if before != nil && !overlay {
 		value := string(*before.data)
 		snapshot = &value
 	}
