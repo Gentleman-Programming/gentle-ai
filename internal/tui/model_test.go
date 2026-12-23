@@ -7910,7 +7910,7 @@ func TestNewModelRestoresSavedCodexSelectionsAndPersona(t *testing.T) {
 		t.Errorf("CodexPhaseModelAssignments = %v, want %v", m.Selection.CodexPhaseModelAssignments, want)
 	}
 
-	// The custom picker shows the saved row instead of "(default)" (issue #6042).
+	// The custom picker shows the saved row instead of "(unassigned)" (issue #6042).
 	m.enterCodexModelPicker()
 	if want := (screens.CodexCustomAssignment{ModelID: "gpt-6.1-terra", Effort: model.CodexEffortMedium}); m.CodexModelPicker.CustomAssignments["odd-worker"] != want {
 		t.Errorf("picker row = %+v, want %+v", m.CodexModelPicker.CustomAssignments["odd-worker"], want)
