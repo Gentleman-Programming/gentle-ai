@@ -17,9 +17,9 @@ import (
 // proves that a model reads a module when its pointer fires.
 
 const (
-	testModuleDir       = "~/.claude/gentle-ai/orchestrator"
-	testModuleEntryRule = "Fake entry rule for module tests."
-	testModuleContract  = "Fake native review execution contract for module tests.\n\n## Entry rule\n\n" + testModuleEntryRule + "\n\n## Atomic lifecycle\n\nFake lifecycle."
+	testModuleDir      = "~/.claude/gentle-ai/orchestrator"
+	testModuleResident = "Fake native review execution contract for module tests.\n\n## Entry rule\n\nFake entry rule."
+	testModuleContract = testModuleResident + "\n\n## Atomic lifecycle\n\nFake lifecycle."
 )
 
 func fakeModuleContract(model.AgentID) (string, error) { return testModuleContract, nil }
@@ -69,13 +69,13 @@ func TestBuildOrchestratorModulesReconstructsPublicRender(t *testing.T) {
 	t.Logf("core: %d bytes; public: %d bytes; fake contract: %d bytes", len(bundle.core), len(public), len(testModuleContract))
 	// harness-continuity S8 retired delegation.key-learnings, the generic
 	// Key Learnings ritual, and with it the delegation module.
-	wantIDs := []string{"writer.edit-surfaces", "skills.discovery", "skills.registry"}
+	wantIDs := []string{"verification.review-lifecycle", "writer.edit-surfaces", "skills.discovery", "skills.registry"}
 	if !reflect.DeepEqual(ids, wantIDs) {
 		t.Fatalf("fragment order = %q, want %q", ids, wantIDs)
 	}
-	// Modules without a relevant body (delegation, verification, tracking, memory, prompts)
+	// Modules without a relevant body (delegation, tracking, memory, prompts)
 	// are not built.
-	if want := []string{"writer", "skills"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"verification", "writer", "skills"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("modules = %q, want %q", names, want)
 	}
 
@@ -88,7 +88,7 @@ func TestBuildOrchestratorModulesReconstructsPublicRender(t *testing.T) {
 		}
 	}
 	for file, want := range map[string]int{
-		"orchestrator-delegation.md": 0, "orchestrator-verification.md": 0, "orchestrator-writer.md": 1, "orchestrator-skills.md": 2,
+		"orchestrator-delegation.md": 0, "orchestrator-verification.md": 1, "orchestrator-writer.md": 1, "orchestrator-skills.md": 2,
 	} {
 		if got := strings.Count(bundle.core, "read `"+testModuleDir+"/"+file+"`"); got != want {
 			t.Errorf("core references %s %d times, want %d", file, got, want)
@@ -97,6 +97,40 @@ func TestBuildOrchestratorModulesReconstructsPublicRender(t *testing.T) {
 	for _, forbidden := range []string{orchestratorFragmentMarkerToken, "{{GENTLE_AI_", "@~/", "@" + testModuleDir} {
 		if strings.Contains(bundle.core, forbidden) {
 			t.Errorf("core carries %q", forbidden)
+		}
+	}
+}
+
+// The production review contract splits and rebuilds without losing a byte.
+func TestOrchestratorModulesRebuildProductionRender(t *testing.T) {
+	for _, agent := range []model.AgentID{model.AgentClaudeCode, model.AgentCodex} {
+		bundle, err := buildOrchestratorModules(agent, nil, testModuleDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		public, err := RenderOrchestrator(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := bundle.reconstruct(); err != nil || got != public {
+			t.Errorf("%s: core plus modules rebuild %d bytes, %v; want the %d-byte public render", agent, len(got), err, len(public))
+		}
+	}
+}
+
+// A contract without both parts cannot be split; the monolith still renders it.
+func TestBuildOrchestratorModulesRejectsUnsplittableReviewContract(t *testing.T) {
+	for _, contract := range []string{
+		"No entry rule.\n\n## Atomic lifecycle\n\nx",
+		"Title\n\n## Entry rule\n\n## Atomic lifecycle\n\nx",
+		"Title\n\n## Entry rule\n\nNo lifecycle.",
+	} {
+		source := func(model.AgentID) (string, error) { return contract, nil }
+		if bundle, err := buildOrchestratorModules(model.AgentCodex, source, testModuleDir); err == nil || !reflect.DeepEqual(bundle, orchestratorModuleBundle{}) {
+			t.Errorf("split of %q = %v; want an error and no bundle", contract, err)
+		}
+		if _, err := RenderOrchestratorWithSource(model.AgentCodex, source, ""); err != nil {
+			t.Errorf("monolith of %q: %v", contract, err)
 		}
 	}
 }
@@ -174,7 +208,7 @@ func TestOrchestratorModuleCoreKeepsAuthorityAndSafety(t *testing.T) {
 		"### Identity Contract", "### Lossless Blocking Prompts (MANDATORY)",
 		"#### Gentle AI Provider Defect Handoff (MANDATORY)", "When delegating, forward this contract",
 		"#### Delegation Triggers", "#### Delegated Verification Gate (MANDATORY)", // S9 C4 renamed the heading
-		"#### Native Checking Contract", "#### Review Execution Contract\n\n# Native Compact Review Orchestration\n\n## Entry rule\n\n" + testModuleEntryRule,
+		"#### Native Checking Contract", "#### Review Execution Contract\n\n" + testModuleResident + "\n\nOn demand: when ",
 		"#### 1. Inline Direct", "Inline evidence uses one parallel batch", "#### 2. Simple Delegation",
 		"### Allowed edit surfaces (MANDATORY)", "### Delivery strategy",
 		"### Safety", "Ask before destructive git operations", "### Skill Registry Protocol",
@@ -185,7 +219,7 @@ func TestOrchestratorModuleCoreKeepsAuthorityAndSafety(t *testing.T) {
 	}
 	for _, moved := range []string{
 		"Before launching a bounded writer through", "Discovery order:",
-		"The parent resolves skills once per session",
+		"The parent resolves skills once per session", "## Atomic lifecycle",
 	} {
 		if strings.Contains(core, moved) {
 			t.Errorf("core still carries module text %q", moved)

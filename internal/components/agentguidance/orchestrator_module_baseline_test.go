@@ -192,20 +192,13 @@ func TestOrchestratorModuleBaseline(t *testing.T) {
 			}
 			if variant.RDD {
 				// The native review authority stays always loaded: the exact
-				// current contract is embedded once, with its defect handoff;
-				// Claude Code embeds its entry rule and a pointer instead.
+				// current contract is embedded once, with its defect handoff.
 				contract, err := reviewassets.ReviewExecutionContractFor(input.agent)
 				if err != nil {
 					t.Fatal(err)
 				}
 				contract = strings.TrimSpace(contract)
-				if input.agent == model.AgentClaudeCode {
-					// Claude Code loads the contract from an installed file on
-					// demand: the rendered prompt keeps only the pointer.
-					if strings.Contains(rendered, contract) || !strings.Contains(rendered, claudeReviewContractFile) {
-						t.Fatalf("rendered %s inlines its review contract or lost the pointer to %s", input.id, claudeReviewContractFile)
-					}
-				} else if got := strings.Count(rendered, contract); got != 1 {
+				if got := strings.Count(rendered, contract); got != 1 {
 					t.Fatalf("rendered %s carries its review contract %d times, want 1", input.id, got)
 				}
 				if !strings.Contains(rendered, "#### Gentle AI Provider Defect Handoff (MANDATORY)") {

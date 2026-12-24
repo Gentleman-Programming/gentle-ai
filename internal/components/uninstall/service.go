@@ -1320,11 +1320,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 		if skillDir == "" {
 			break
 		}
-		var managedExtras []string
-		if path := reviewassets.ReviewExecutionContractPath(homeDir, adapter); path != "" {
-			managedExtras = append(managedExtras, path)
-		}
-		skillOps, skillTargets, err := skillDirOperations(skillDir, managedExtras...)
+		skillOps, skillTargets, err := skillDirOperations(skillDir)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1365,9 +1361,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 
 // skillDirOperations removes the embedded skills and shared references the
 // skills component writes into skillDir, leaving user-authored skills alone.
-// managedFiles are further regular files Gentle AI installs under skillDir
-// (the Claude review contract), removed before the empty-directory pass.
-func skillDirOperations(skillDir string, managedFiles ...string) ([]operation, []string, error) {
+func skillDirOperations(skillDir string) ([]operation, []string, error) {
 	var ops []operation
 	var targets []string
 	entries, err := fs.ReadDir(assets.FS, "skills")
@@ -1391,10 +1385,6 @@ func skillDirOperations(skillDir string, managedFiles ...string) ([]operation, [
 	for _, path := range shared {
 		targets = append(targets, path)
 		ops = append(ops, removeFile(path))
-	}
-	for _, path := range managedFiles {
-		targets = append(targets, path)
-		ops = append(ops, removeRegularFile(path))
 	}
 	// Upgraded installs may still hold the obsolete generated marker; install
 	// only ever removes it as a regular file, so uninstall does the same.

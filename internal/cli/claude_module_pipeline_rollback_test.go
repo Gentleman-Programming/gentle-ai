@@ -182,8 +182,8 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 			// step genuinely republishes the core with the current contract.
 			prior := func(agent model.AgentID) (string, error) {
 				contract, err := routingReviewContract(agent)
-				// Claude Code inlines only the entry rule, so the prior
-				// revision must differ inside that section.
+				// The core carries the contract only up to the entry rule, so
+				// the prior revision must differ inside that section.
 				return strings.Replace(contract, "## Entry rule\n", "## Entry rule\n\nPrior contract revision.\n", 1), err
 			}
 			options := agentguidance.RoutingOptions{ClaudeGlobalModules: true, ReviewContract: prior}

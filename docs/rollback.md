@@ -114,7 +114,7 @@ The user-global Claude Code install can split the orchestrator into an always-lo
 
 ### Snapshots and manual restore
 
-Pre-upgrade Claude Code snapshots, and install, sync and complete-uninstall snapshots while the pilot is in use, record nine fixed paths: `CLAUDE.md`, all seven known module filenames (delegation, verification, tracking, memory, writer, prompts, skills) and the ledger, including the ones that do not exist yet. This is the snapshot scope, not a list of installed or owned files: the pilot installs only the modules it needs, and the ledger owns only what it installed. The delegation module is no longer installed; an owned copy from an earlier release is retired on the next install or sync, and a modified one stays.
+Pre-upgrade Claude Code snapshots, and install, sync and complete-uninstall snapshots while the pilot is in use, record nine fixed paths: `CLAUDE.md`, all seven known module filenames (delegation, verification, tracking, memory, writer, prompts, skills) and the ledger, including the ones that do not exist yet. This is the snapshot scope, not a list of installed or owned files: the pilot installs only the modules it needs, and the ledger owns only what it installed. The delegation module is no longer installed; an owned copy from an earlier release is retired on the next install or sync, and a modified one stays. The verification module holds the review lifecycle; after a downgrade, the older release's next install or sync puts that text back in the core and retires the module if it is unmodified. Codex behaves the same.
 
 Restoring one of these snapshots with `gentle-ai restore` or the **Backups** screen puts each of the nine paths back as it was:
 

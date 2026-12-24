@@ -119,7 +119,8 @@ func reconstructCodexInstalledGuidance(t *testing.T, home, core string) string {
 			t.Fatalf("%s carries section %q %d times, want 1", modulePath, title, strings.Count(module, heading))
 		}
 		body := strings.SplitN(module, heading, 2)[1]
-		if next := strings.Index(body, "\n## "); next >= 0 {
+		// The review lifecycle has its own sections and runs to the end.
+		if next := strings.Index(body, "\n## "); next >= 0 && filepath.Base(modulePath) != "orchestrator-verification.md" {
 			body = body[:next]
 		}
 		reconstructed = strings.Replace(reconstructed, line, body, 1)

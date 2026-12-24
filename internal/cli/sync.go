@@ -851,9 +851,6 @@ func syncBackupTargetsScoped(homeDir, workspaceDir string, scope InstallScope, s
 				paths[filepath.Join(dir, name)] = struct{}{}
 			}
 		}
-		if path := reviewassets.ReviewExecutionContractPath(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter), adapter); path != "" {
-			paths[path] = struct{}{}
-		}
 		if adapter.Agent() == model.AgentPi {
 			paths[adapter.SystemPromptFile(componentInjectionDirScoped(homeDir, workspaceDir, scope, adapter))] = struct{}{}
 		}
