@@ -2344,21 +2344,34 @@ func TestInjectOpenCode_MalformedJSON_DoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestInjectClaude_MalformedJSON_DoesNotPanic(t *testing.T) {
-	home := t.TempDir()
-
-	settingsDir := filepath.Join(home, ".claude")
-	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
-	}
-	malformed := `{ "outputStyle": "Gentleman", invalid`
-	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), []byte(malformed), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-
-	_, err := Inject(home, claudeAdapter(), model.PersonaNeutral)
-	if err != nil {
-		t.Fatalf("Inject(neutral) with malformed settings.json must not error, got: %v", err)
+// A persona that has to write its settings refuses settings it cannot parse: it
+// names the file and keeps it byte for byte (#5975).
+func TestInjectRefusesMalformedSettings(t *testing.T) {
+	for _, tc := range []struct {
+		adapter agents.Adapter
+		persona model.PersonaID
+	}{
+		{claudeAdapter(), model.PersonaNeutral},
+		{claudeAdapter(), model.PersonaGentleman},
+		{opencodeAdapter(), model.PersonaGentleman},
+	} {
+		t.Run(string(tc.adapter.Agent())+"/"+string(tc.persona), func(t *testing.T) {
+			home := t.TempDir()
+			settingsPath := tc.adapter.SettingsPath(home)
+			if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			malformed := `{ "outputStyle": "Gentleman", invalid`
+			if err := os.WriteFile(settingsPath, []byte(malformed), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Inject(home, tc.adapter, tc.persona); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", settingsPath)) {
+				t.Fatalf("Inject() error = %v, want a refusal naming %q", err, settingsPath)
+			}
+			if content, err := os.ReadFile(settingsPath); err != nil || string(content) != malformed {
+				t.Fatalf("malformed settings changed: %q, %v", content, err)
+			}
+		})
 	}
 }
 
@@ -3297,73 +3310,6 @@ func TestWrapSteeringFileAddsKiroFrontmatter(t *testing.T) {
 			t.Fatalf("wrapSteeringFile() missing %q; got:\n%s", want, got)
 		}
 	}
-}
-
-func TestMergeJSONFileToleratingMalformed(t *testing.T) {
-	home := t.TempDir()
-
-	t.Run("merges valid json", func(t *testing.T) {
-		path := filepath.Join(home, "valid.json")
-		if err := os.WriteFile(path, []byte(`{"permissions":{"allow":["Read"]}}`), 0o644); err != nil {
-			t.Fatalf("WriteFile(valid): %v", err)
-		}
-
-		result, err := mergeJSONFileToleratingMalformed(path, []byte(`{"outputStyle":"Neutral"}`), false)
-		if err != nil {
-			t.Fatalf("mergeJSONFileToleratingMalformed(valid) error = %v", err)
-		}
-		if !result.Changed {
-			t.Fatal("mergeJSONFileToleratingMalformed(valid) changed = false")
-		}
-
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("ReadFile(valid): %v", err)
-		}
-		text := string(raw)
-		if !strings.Contains(text, `"outputStyle": "Neutral"`) {
-			t.Fatalf("merged JSON missing outputStyle; got:\n%s", text)
-		}
-		if !strings.Contains(text, `"permissions"`) {
-			t.Fatalf("merged JSON lost existing permissions; got:\n%s", text)
-		}
-	})
-
-	t.Run("ignores malformed overlay to avoid data loss", func(t *testing.T) {
-		path := filepath.Join(home, "malformed-overlay.json")
-		original := `{"outputStyle":"Gentleman"}`
-		if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
-			t.Fatalf("WriteFile(malformed overlay): %v", err)
-		}
-
-		result, err := mergeJSONFileToleratingMalformed(path, []byte(`{"outputStyle":"Neutral"`), false)
-		if err != nil {
-			t.Fatalf("mergeJSONFileToleratingMalformed(malformed overlay) error = %v", err)
-		}
-		if result.Changed {
-			t.Fatal("mergeJSONFileToleratingMalformed(malformed overlay) changed = true")
-		}
-
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("ReadFile(malformed overlay): %v", err)
-		}
-		if string(raw) != original {
-			t.Fatalf("JSON was modified after malformed overlay; got %q, want %q", string(raw), original)
-		}
-	})
-
-	t.Run("returns non-json read errors", func(t *testing.T) {
-		originalReadFile := osReadFile
-		t.Cleanup(func() { osReadFile = originalReadFile })
-		osReadFile = func(string) ([]byte, error) {
-			return nil, fmt.Errorf("permission denied")
-		}
-
-		if _, err := mergeJSONFileToleratingMalformed(filepath.Join(home, "denied.json"), []byte(`{}`), false); err == nil {
-			t.Fatal("mergeJSONFileToleratingMalformed(non-json error) error = nil")
-		}
-	})
 }
 
 func TestRemoveJSONKeyIfValueScenarios(t *testing.T) {
