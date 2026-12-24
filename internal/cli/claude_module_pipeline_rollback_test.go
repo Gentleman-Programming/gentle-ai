@@ -182,9 +182,9 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 			// step genuinely republishes the core with the current contract.
 			prior := func(agent model.AgentID) (string, error) {
 				contract, err := routingReviewContract(agent)
-				// The core carries the contract only up to the entry rule, so
-				// the prior revision must differ inside that section.
-				return strings.Replace(contract, "## Entry rule\n", "## Entry rule\n\nPrior contract revision.\n", 1), err
+				// The core carries the contract up to the entry rule and the
+				// verification module the rest, so the prior revision differs in both.
+				return strings.Replace(contract, "## Entry rule\n", "## Entry rule\n\nPrior contract revision.\n", 1) + "\nPrior contract revision.\n", err
 			}
 			options := agentguidance.RoutingOptions{ClaudeGlobalModules: true, ReviewContract: prior}
 			if _, err := agentguidance.InjectRoutingWithOptions(home, model.AgentClaudeCode, options); err != nil {
@@ -213,8 +213,10 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 				t.Fatalf("routing step must succeed before the later failure: %#v", result.Apply.Steps)
 			}
 			// Both writers really ran: the hooks merged into the user settings
-			// and the core was republished with the current contract.
-			for _, path := range []string{settings, paths[0]} {
+			// and the core and the verification module were republished with the
+			// current contract.
+			verification := filepath.Join(home, ".claude", "gentle-ai", "orchestrator", "orchestrator-verification.md")
+			for _, path := range []string{settings, paths[0], verification} {
 				if !slices.Contains(changed, path) {
 					t.Fatalf("routing step reported %v; want a write to %q before the later failure", changed, path)
 				}
