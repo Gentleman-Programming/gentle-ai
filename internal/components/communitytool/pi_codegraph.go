@@ -350,9 +350,9 @@ func piChildTakesGuidance(tools []string, parseable bool) bool {
 	return !parseable || slices.Contains(tools, "bash")
 }
 
-// releasePiChildrenWithoutShell runs before the reconciliation, which sets up the
-// children it uncovers. It cleans hidden copies too, since the Pi package updates
-// them. A file it cannot use or write stays: earlier releases synced next to it.
+// releasePiChildrenWithoutShell cleans hidden copies too, since the Pi package
+// updates them. A file it cannot use or write stays: earlier releases synced next
+// to it.
 func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	children, err := piagent.CodeGraphChildCandidates(options.HomeDir, options.WorkspaceDir)
 	if err != nil {
@@ -378,39 +378,27 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 	return nil
 }
 
-// releasePiChildGuidance takes back what earlier releases wrote into a child
-// that has no shell. An untouched overlay returns to its before-image. In any
-// other file only guidance text a release shipped is removed.
+// releasePiChildGuidance removes the guidance a release shipped from a child that
+// has no shell. An overlay stays and stays owned, so uninstall still takes it
+// back: removing it here would uncover a child that sync may not be able to use.
 func releasePiChildGuidance(path string, body []byte, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	owned, exists := children[path]
-	restored := string(body)
-	if exists && !owned.Adopted && owned.AfterHash == hashPiBytes(body) {
-		if owned.Before == nil {
-			if err := journal.capture(path); err != nil {
-				return err
-			}
-			if err := os.Remove(path); err != nil {
-				return err
-			}
-			changed[path] = struct{}{}
-			journal.released[path] = nil
-			delete(children, path)
-			return nil
-		}
-		restored = *owned.Before
+	untouched := exists && !owned.Adopted && owned.AfterHash == hashPiBytes(body)
+	clean := stripReleasedPiGuidance(string(body))
+	if untouched && !owned.Overlay && owned.Before != nil {
+		clean = stripReleasedPiGuidance(*owned.Before) // the exact bytes the package shipped
 	}
-	// The before-image can be a child that does take guidance; keep it whole.
-	if tools, parseable, malformed := piChildTools(restored); !malformed && !piChildTakesGuidance(tools, parseable) {
-		restored = stripReleasedPiGuidance(restored)
-	}
-	if restored != string(body) {
-		if err := journal.write(path, []byte(restored)); err != nil {
+	if clean != string(body) {
+		if err := journal.write(path, []byte(clean)); err != nil {
 			return err
 		}
 		changed[path] = struct{}{}
-		journal.released[path] = &restored
 	}
-	delete(children, path)
+	if untouched && owned.Overlay {
+		children[path] = owned.withAfter(clean)
+	} else {
+		delete(children, path)
+	}
 	return nil
 }
 
@@ -891,12 +879,12 @@ func PiCodeGraphPaths(homeDir, workspaceDir string) []string {
 	}
 	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir)
 	journal := newPiJournal(piCodeGraphAllowedRoots(paths, workspaceDir)...)
-	// Sync also writes hidden copies and those it uncovers, but none behind a link.
+	// Sync also cleans hidden copies, but none behind a link.
 	for _, child := range candidates {
 		if dir, err := os.Lstat(filepath.Dir(child.Target)); err == nil && !dir.IsDir() || journal.validate(child.Target) != nil {
 			continue
 		}
-		if _, err := os.ReadFile(child.Target); err == nil || os.IsNotExist(err) {
+		if _, err := os.ReadFile(child.Target); err == nil {
 			result = append(result, child.Target)
 		}
 	}
@@ -1110,15 +1098,11 @@ type piJournalFile struct {
 }
 type piJournal struct {
 	before map[string]*piJournalFile
-	// released holds what this run left at each path it stopped owning, nil when
-	// it deleted the file. If the path is owned again, that is the content to
-	// restore on uninstall. Rollback still uses before.
-	released map[string]*string
-	roots    []string
+	roots  []string
 }
 
 func newPiJournal(roots ...string) *piJournal {
-	return &piJournal{before: map[string]*piJournalFile{}, released: map[string]*string{}, roots: roots}
+	return &piJournal{before: map[string]*piJournalFile{}, roots: roots}
 }
 func (j *piJournal) write(path string, data []byte) error {
 	if err := j.validate(path); err != nil {
@@ -1169,8 +1153,8 @@ func (j *piJournal) capture(path string) error {
 }
 func (j *piJournal) ownedFile(path, after string, overlay, adopted bool) piCodeGraphOwnedFile {
 	before := j.before[path]
-	snapshot, released := j.released[path]
-	if before != nil && !released {
+	var snapshot *string
+	if before != nil {
 		value := string(*before.data)
 		snapshot = &value
 	}
