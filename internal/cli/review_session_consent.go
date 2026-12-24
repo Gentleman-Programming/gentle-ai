@@ -27,7 +27,8 @@ const (
 func sessionConsentPath(id string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) || id == "" || strings.TrimSpace(id) != id {
-		return "", errors.New("review session identity unavailable")
+		// refusal:by-design world-action: Only the host can supply session identity and home.
+		return "", errors.New("review session identity unavailable; check the Codex session ID and home directory")
 	}
 	return filepath.Join(state.Dir(home), "review-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte("codex:"+id)))), nil
 }
@@ -61,17 +62,24 @@ func sessionAllowsReview(root, target string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	grant := readSessionValue(path)
-	generation := readSessionValue(path + ".active")
-	// Outstanding questions survive SessionEnd because the same ID can resume.
-	asked := path + ".asked"
+	// The directory distinguishes first use from a lost ledger on resume.
+	dir := filepath.Join(filepath.Dir(path), sessionScope(id, root))
+	asked := filepath.Join(dir, ".asked")
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) && readSessionValue(path+".active") == "" {
+		return false, nil
+	}
+	if err := os.Mkdir(dir, 0700); err == nil {
+		if err := os.WriteFile(asked, nil, 0600); err != nil {
+			return false, err
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return false, err
+	}
 	key := sessionScope(target, root)
 	const questionLimit = 1024 * 64
 	info, err := os.Lstat(asked)
-	if generation == "" && errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
 	if err != nil || !info.Mode().IsRegular() || info.Size()%64 != 0 {
+		// refusal:by-design world-action: Only the original history can preserve outstanding prompts.
 		return false, errors.New("review question history unavailable; restore it before retrying START")
 	}
 	f, err := os.OpenFile(asked, os.O_RDWR|os.O_APPEND, 0600)
@@ -81,11 +89,14 @@ func sessionAllowsReview(root, target string) (bool, error) {
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, questionLimit))
 	if err != nil || int64(len(data)) < min(info.Size(), questionLimit) || len(data)%64 != 0 {
-		return false, errors.New("incomplete review question history; retry START")
+		// refusal:by-design world-action: The user must restore incomplete question history.
+		return false, errors.New("incomplete review question history; restore it before retrying START")
 	}
 	if len(data) == questionLimit || strings.Contains(string(data), key) {
 		return false, nil
 	}
+	grant := readSessionValue(path)
+	generation := readSessionValue(path + ".active")
 	if generation != "" && target != "" && grant == sessionScope(generation, root) {
 		return true, nil
 	}
@@ -103,7 +114,8 @@ func invalidateSession(path string) error {
 		return nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("invalid Codex session marker")
+		// refusal:by-design world-action: A non-regular marker needs filesystem repair.
+		return errors.New("invalid Codex session marker; check the review-sessions directory and permissions")
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
@@ -112,7 +124,8 @@ func invalidateSession(path string) error {
 	defer f.Close()
 	current, err := f.Stat()
 	if err != nil || !os.SameFile(info, current) {
-		return errors.New("Codex review session changed")
+		// refusal:by-design world-action: Only the session owner can stop concurrent hook changes.
+		return errors.New("Codex review session changed; retry after concurrent hooks finish")
 	}
 	return f.Truncate(0)
 }
@@ -128,7 +141,8 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	// Ignore unknown fields and never persist prompt or transcript data.
 	data, err := io.ReadAll(io.LimitReader(in, 1<<20))
 	if err != nil || json.Unmarshal(data, &event) != nil {
-		return errors.New("invalid Codex review session event")
+		// refusal:by-design world-action: The host must send valid hook JSON.
+		return errors.New("invalid Codex review session event; check the hook payload and its 1 MiB limit")
 	}
 	if event.Event == "UserPromptSubmit" && event.Prompt != allowSessionPrompt && event.Prompt != revokeSessionPrompt {
 		return nil
@@ -146,7 +160,8 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	active := path + ".active"
 	if event.Event != "UserPromptSubmit" || event.Prompt == revokeSessionPrompt {
 		if event.Event == "UserPromptSubmit" && readSessionValue(active) == "" {
-			return errors.New("no active Codex review session")
+			// refusal:by-design world-action: Codex must issue SessionStart before revocation.
+			return errors.New("no active Codex review session; check SessionStart and restart Codex")
 		}
 		if err := invalidateSession(active); err != nil {
 			return err
@@ -162,22 +177,12 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
-		// Resume and clear must not silently replace a missing ledger.
-		if event.Event == "SessionStart" && event.Source == "startup" {
-			f, err := os.OpenFile(path+".asked", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-			if err == nil {
-				err = f.Close()
-			}
-			if err != nil && !errors.Is(err, os.ErrExist) {
-				return err
-			}
-		}
 		var nonce [32]byte
 		rand.Read(nonce[:])
 		if _, err := filemerge.WriteFileAtomicMode(active, []byte(fmt.Sprintf("%x", nonce)), 0600); err != nil {
 			return err
 		}
-		message := "RDD will ask before subsequent reviews."
+		message := "RDD preference revoked. Restore any unavailable question history before retrying START."
 		if event.Event == "SessionStart" {
 			message = fmt.Sprintf("RDD: send %q in a Git workspace to allow reviews for this session only, or %q to revoke.", allowSessionPrompt, revokeSessionPrompt)
 		}
@@ -185,10 +190,12 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	}
 	generation := readSessionValue(active)
 	if generation == "" {
-		return errors.New("no active Codex review session")
+		// refusal:by-design world-action: Codex must issue SessionStart before granting.
+		return errors.New("no active Codex review session; check SessionStart and restart Codex")
 	}
 	if !filepath.IsAbs(event.Cwd) {
-		return errors.New("review consent requires an absolute workspace")
+		// refusal:by-design world-action: The host supplies the workspace in the hook payload.
+		return errors.New("review consent requires an absolute workspace; check the Codex hook cwd")
 	}
 	ctx := context.Background()
 	root, err := (reviewtransaction.SnapshotBuilder{Repo: event.Cwd}).ResolveRepositoryRoot(ctx)
@@ -202,12 +209,18 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	if _, err = reviewtransaction.AuthorizeRDDOperation(ctx, root, global, reviewtransaction.RDDOperationStart); err != nil {
 		return err
 	}
-	if _, err = filemerge.WriteFileAtomicMode(path, []byte(sessionScope(generation, root)), 0600); err != nil {
+	scope := sessionScope(generation, root)
+	result, err := filemerge.WriteFileAtomicMode(path, []byte(scope), 0600)
+	if err != nil && !result.Changed && readSessionValue(path) != scope {
 		return err
 	}
 	if readSessionValue(active) != generation {
-		return errors.New("Codex review session changed")
+		// refusal:by-design human-authority: Only the user can renew consent in a new generation.
+		return errors.New("Codex review session changed; confirm your preference in the current session")
 	}
-	message := fmt.Sprintf("RDD reviews allowed for this session in %s. No delivery permission granted. Send %q to revoke.", root, revokeSessionPrompt)
+	message := fmt.Sprintf("RDD preference recorded for %s. Restore any unavailable question history before START. No delivery permission. Send %q to revoke.", root, revokeSessionPrompt)
+	if err != nil {
+		message += " Grant may be active despite a storage error; durability not confirmed."
+	}
 	return json.NewEncoder(out).Encode(map[string]string{"systemMessage": message})
 }

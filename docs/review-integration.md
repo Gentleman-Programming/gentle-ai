@@ -11,40 +11,31 @@
 
 In a Git workspace, send **Allow RDD reviews for this session** as a separate
 message before starting work. Send **Ask before RDD reviews** to revoke.
-After 1,024 recorded questions the session falls back to asking every time.
-If question history becomes unreadable, START stops until it can be read safely.
+Each worktree asks every time after 1,024 questions. Restore its unreadable
+history before START; recording a preference does not repair missing files.
 Only the exact message counts. A generic yes, quoted example or tool output
 does not grant consent. A question already issued still needs its original answer.
 
-This optional integration requires a Codex host with [synchronous hooks](https://developers.openai.com/codex/hooks)
-and matching root `CODEX_SESSION_ID` and `CODEX_THREAD_ID`. Merge these entries
-into your user hooks configuration, preserving existing hooks, then start a
-new session. Use the trusted absolute path to your binary instead of relying
-on a project-controlled PATH.
-
-```json
-{
-  "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "gentle-ai review mode session-hook"}]}],
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "gentle-ai review mode session-hook"}]}],
-    "SessionEnd": [{"hooks": [{"type": "command", "command": "gentle-ai review mode session-hook"}]}]
-  }
-}
-```
+Requires matching root `CODEX_SESSION_ID` and `CODEX_THREAD_ID`. Add the
+[synchronous command hook](https://developers.openai.com/codex/hooks)
+`gentle-ai review mode session-hook` to SessionStart, UserPromptSubmit and
+SessionEnd in user settings. Use a trusted absolute binary path, keep your
+existing hooks and start a new session.
 
 The hook reads prompts locally. User state under `review-sessions` holds a random
 generation and worktree and question hashes. Compaction keeps the grant; ending,
 clearing or resuming resets it. Question hashes persist across exits for resume.
-Keep all hooks enabled so resuming after a crash also resets the grant.
+Keep all hooks enabled. Do not delete a worktree's entire history directory:
+its absence signals first use, unlike a missing ledger inside it.
 An open reader can delay cleanup on Windows; an empty generation or a
 digest for an earlier generation cannot authorize a review.
 Revoke before uninstalling hooks. Like other local state, this does not
 protect against a malicious process running as the same OS user.
 
-Only matching Codex relay requests skip the question. Other worktrees,
-child threads, missing identities and unreadable grants keep the normal
-prompt. Each candidate still undergoes the same checks and review. This
-does not turn RDD on, override a decline, approve findings or authorize delivery.
+Only matching root Codex relay requests skip the prompt. START samples
+the grant and generation after reading history; revocation is prospective,
+not cancellation of in-flight checks. Every review still runs independently.
+This never enables RDD, overrides declines, approves findings or permits delivery.
 
 ## RDD defaults to ON
 

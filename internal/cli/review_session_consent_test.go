@@ -3,9 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,12 +18,18 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	const other = "01946670-04b7-7c6b-a14f-123456789abd"
 	t.Setenv("CODEX_SESSION_ID", session)
 	t.Setenv("CODEX_THREAD_ID", session)
-	hook := func(event, source, prompt string) {
+	check := func(err error) {
 		t.Helper()
-		in, _ := json.Marshal(map[string]string{"hook_event_name": event, "session_id": session, "source": source, "prompt": prompt, "cwd": repo})
-		if err := runSessionHook(bytes.NewReader(in), io.Discard); err != nil {
+		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	hook := func(event, source, prompt string) string {
+		t.Helper()
+		var out bytes.Buffer
+		in, _ := json.Marshal(map[string]string{"hook_event_name": event, "session_id": session, "source": source, "prompt": prompt, "cwd": repo})
+		check(runSessionHook(bytes.NewReader(in), &out))
+		return out.String()
 	}
 	relay := func(dir, name, agent string) []string {
 		return boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", agent, "--cwd", dir, "--lineage", "review-session-" + name, "--consent", "relay"})
@@ -49,23 +55,24 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	ask(repo, "before", "codex")
 	path, _ := sessionConsentPath(session)
 	// Losing access must neither authorize START nor issue an untracked question.
-	asked := path + ".asked"
-	if err := os.Rename(asked, asked+".offline"); err != nil {
-		t.Fatal(err)
-	}
+	asked := filepath.Join(filepath.Dir(path), sessionScope(session, repo), ".asked")
+	check(os.Rename(asked, asked+".offline"))
 	for attempt := range 2 {
 		if attempt == 1 {
 			hook("SessionStart", "resume", "")
-			hook("UserPromptSubmit", "", allow)
+			if msg := hook("UserPromptSubmit", "", allow); !strings.Contains(msg, "history") {
+				t.Errorf("missing recovery prerequisite: %s", msg)
+			}
 		}
 		var failure bytes.Buffer
 		if err := RunReview(relay(repo, "before", "codex"), &failure); err == nil || bytes.Contains(failure.Bytes(), []byte(reviewConsentActionRequired)) {
 			t.Fatalf("unavailable question history must stop START: %v %s", err, failure.String())
 		}
 	}
-	if err := os.Rename(asked+".offline", asked); err != nil {
-		t.Fatal(err)
-	}
+	second := initReviewCLIRepo(t)
+	writeReviewStartCandidate(t, second, "scripts/next.sh", "echo next\n", 0o644)
+	ask(second, "repo", "codex")
+	check(os.Rename(asked+".offline", asked))
 	ask(repo, "before", "codex")
 	decline := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-decline", "--consent", "declined"})
 	var declined ReviewFacadeStartResult
@@ -91,20 +98,14 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	t.Setenv("CODEX_THREAD_ID", session)
 	t.Setenv("CODEX_SESSION_ID", session)
 	ask(repo, "runtime", "claude-code")
-	second := initReviewCLIRepo(t)
-	writeReviewStartCandidate(t, second, "scripts/next.sh", "echo next\n", 0o644)
-	ask(second, "repo", "codex")
 	// Simulate a slow grant writer completing after revocation or shutdown.
 	finishLate := func(event, source, prompt string) {
 		t.Helper()
 		stale, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		check(err)
 		hook(event, source, prompt)
-		if err := os.WriteFile(path, stale, 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeReviewStartCandidate(t, repo, "scripts/"+event+".sh", "echo fresh\n", 0o644)
+		check(os.WriteFile(path, stale, 0600))
 	}
 	finishLate("UserPromptSubmit", "", "Ask before RDD reviews")
 	ask(repo, "revoked", "codex")
@@ -114,9 +115,7 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	hook("UserPromptSubmit", "", allow)
 	// Hold the generation open exactly as a concurrent grant reader can.
 	reader, err := os.Open(path + ".active")
-	if err != nil {
-		t.Fatal(err)
-	}
+	check(err)
 	defer reader.Close()
 	finishLate("SessionEnd", "", "")
 	reader.Close()
@@ -125,9 +124,7 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	hook("UserPromptSubmit", "", allow)
 	args := relay(repo, "off", "codex")
 	var result bytes.Buffer
-	if err := RunReviewMode([]string{"disable", "--cwd", repo, "--json"}, &result); err != nil {
-		t.Fatal(err)
-	}
+	check(RunReviewMode([]string{"disable", "--cwd", repo, "--json"}, &result))
 	result.Reset()
 	if err := RunReview(args, &result); err == nil || bytes.Contains(result.Bytes(), []byte(reviewConsentActionRequired)) {
 		t.Fatalf("disabled RDD must refuse before consent: %v %s", err, result.String())
