@@ -186,14 +186,34 @@ func TestPiCodeGraphRefreshCleansShadowedChildren(t *testing.T) {
 	if got := string(mustReadPiFile(t, global)); got != clean {
 		t.Errorf("shadowed child = %.120q, want %q", got, clean)
 	}
-	if _, err := os.Stat(overlay); !os.IsNotExist(err) {
-		t.Errorf("shadowed overlay is still there: %v", err)
+	if _, err := os.Stat(overlay); !os.IsNotExist(err) || len(readPiManifestForTest(t, home).Children) != 0 {
+		t.Errorf("shadowed overlay or its ownership is still there: %v", err)
 	}
 	if got := string(mustReadPiFile(t, outside)); got != guided {
 		t.Errorf("sync wrote through a link: %.120q", got)
 	}
-	if owned := readPiManifestForTest(t, home).Children; len(owned) != 0 {
-		t.Errorf("ownership left behind: %v", owned)
+}
+
+// Earlier releases completed a sync next to an old child they could not write.
+func TestPiCodeGraphRefreshSkipsAnOldChildItCannotRemove(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".pi", "agent", "subagents")
+	overlay := filepath.Join(dir, "explore.md")
+	guided := oldPiChildForTest("---\ntools: read\n---\nwork\n")
+	writePiFile(t, overlay, guided)
+	writePiManifestForTest(t, home, piCodeGraphManifest{Children: map[string]piCodeGraphOwnedFile{overlay: (piCodeGraphOwnedFile{Overlay: true}).withAfter(guided)}})
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600) == nil {
+		t.Skip("this user can write to a read-only directory")
+	}
+	if _, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piProbeForTest}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustReadPiFile(t, overlay)); got != guided || len(readPiManifestForTest(t, home).Children) != 1 {
+		t.Fatalf("sync changed or forgot the overlay it could not remove: %.80q", got)
 	}
 }
 

@@ -352,7 +352,8 @@ func piChildTakesGuidance(tools []string, parseable bool) bool {
 
 // releasePiChildrenWithoutShell runs before the children are reconciled, because
 // removing an overlay can uncover the package child it hid. It covers hidden
-// files too: the Pi package updates every copy it recognizes.
+// files too: the Pi package updates every copy it recognizes. A file it cannot
+// use or write stays as it was: earlier releases synced next to it.
 func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	children, err := piagent.CodeGraphChildCandidates(options.HomeDir, options.WorkspaceDir)
 	if err != nil {
@@ -360,11 +361,7 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 	}
 	agentDir := piagent.CodeGraphPaths(options.HomeDir).AgentDir
 	for _, child := range children {
-		if legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) {
-			continue
-		}
-		// The reconciliation reports the effective children it cannot use.
-		if journal.validate(child.Target) != nil {
+		if child.PackageOwned || legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) || journal.validate(child.Target) != nil {
 			continue
 		}
 		body, err := os.ReadFile(child.Target)
@@ -376,7 +373,10 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 			continue
 		}
 		if err := releasePiChildGuidance(child.Target, body, owned, journal, changed); err != nil {
-			return err
+			if now, readErr := os.ReadFile(child.Target); readErr != nil || string(now) != string(body) {
+				return err
+			}
+			delete(journal.before, child.Target) // nothing to roll back
 		}
 	}
 	return nil
@@ -388,16 +388,19 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 // matter: the Pi package stops updating an agent it does not recognize.
 func releasePiChildGuidance(path string, body []byte, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	owned, exists := children[path]
-	delete(children, path)
 	restored := string(body)
 	if exists && !owned.Adopted && owned.AfterHash == hashPiBytes(body) {
 		if owned.Before == nil {
 			if err := journal.capture(path); err != nil {
 				return err
 			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
 			changed[path] = struct{}{}
 			journal.released[path] = nil
-			return os.Remove(path)
+			delete(children, path)
+			return nil
 		}
 		restored = *owned.Before
 	}
@@ -405,12 +408,15 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 	if tools, parseable, malformed := piChildTools(restored); !malformed && !piChildTakesGuidance(tools, parseable) {
 		restored = stripReleasedPiGuidance(restored)
 	}
-	if restored == string(body) {
-		return nil
+	if restored != string(body) {
+		if err := journal.write(path, []byte(restored)); err != nil {
+			return err
+		}
+		changed[path] = struct{}{}
+		journal.released[path] = &restored
 	}
-	changed[path] = struct{}{}
-	journal.released[path] = &restored
-	return journal.write(path, []byte(restored))
+	delete(children, path)
+	return nil
 }
 
 // stripReleasedPiGuidance undoes the guidance block renderPiChild appends, blank
