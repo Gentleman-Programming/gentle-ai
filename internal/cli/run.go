@@ -2517,12 +2517,12 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 	}
 	specs := opencodeagents.Parity(agent)
 	agentsOverlay := make(map[string]any, len(specs))
+	// Use the merge's view of the config. For malformed input, leave recovery or
+	// refusal to the existing JSON/JSONC merge policy.
+	root, _ := filemerge.UnmarshalJSONObject(raw)
+	agents, _ := root["agent"].(map[string]any)
 	for _, spec := range specs {
 		if spec.Name == "gentle-ai-worker" {
-			// Use the merge's view of the config. For malformed input, leave
-			// recovery or refusal to the existing JSON/JSONC merge policy.
-			root, _ := filemerge.UnmarshalJSONObject(raw)
-			agents, _ := root["agent"].(map[string]any)
 			if existing, present := agents[spec.Name]; present {
 				entry, ok := existing.(map[string]any)
 				if !ok {
@@ -2549,6 +2549,17 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 		entry, err := opencodeagents.Entry(spec)
 		if err != nil {
 			return false, err
+		}
+		if existing, ok := agents[spec.Name].(map[string]any); ok && spec.Name == "gentle-ai-explore" {
+			// The merge never loosens a deny. Releases through v5.3.1 wrote one for
+			// the explorer's shell; lift it only while the entry is still theirs.
+			owned, err := opencodeagents.Shape(spec.Name, existing)
+			if err != nil {
+				return false, err
+			}
+			if owned {
+				entry["permission"] = map[string]any{"__replace__": spec.Permission}
+			}
 		}
 		agentsOverlay[spec.Name] = entry
 	}
