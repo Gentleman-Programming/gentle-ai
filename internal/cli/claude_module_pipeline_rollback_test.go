@@ -194,6 +194,12 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 			if err != nil || len(paths) != 9 {
 				t.Fatalf("ClaudeGlobalModulePaths() = %v, %v; want the nine pilot paths", paths, err)
 			}
+			verification := filepath.Join(home, ".claude", "gentle-ai", "orchestrator", "orchestrator-verification.md")
+			for _, path := range []string{paths[0], verification} {
+				if !strings.Contains(readTextFile(t, path), "Prior contract revision.") {
+					t.Fatalf("seeded %q does not differ from the current contract", path)
+				}
+			}
 			settings := claudeHomeSettingsPath(home)
 			userSettings := "{\n  \"permissions\": {\"allow\": [\"Bash(ls:*)\"]},\n  \"hooks\": {\"Stop\": [{\"matcher\": \"\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo user\"}]}]}\n}\n"
 			mustWriteFile(t, settings, []byte(userSettings))
@@ -213,10 +219,8 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 				t.Fatalf("routing step must succeed before the later failure: %#v", result.Apply.Steps)
 			}
 			// Both writers really ran: the hooks merged into the user settings
-			// and the core and the verification module were republished with the
-			// current contract.
-			verification := filepath.Join(home, ".claude", "gentle-ai", "orchestrator", "orchestrator-verification.md")
-			for _, path := range []string{settings, paths[0], verification} {
+			// and the core was republished with the current contract.
+			for _, path := range []string{settings, paths[0]} {
 				if !slices.Contains(changed, path) {
 					t.Fatalf("routing step reported %v; want a write to %q before the later failure", changed, path)
 				}
