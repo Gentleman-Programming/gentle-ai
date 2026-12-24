@@ -32,11 +32,10 @@ on a project-controlled PATH.
 }
 ```
 
-The hook reads the prompt locally but stores only a random session generation
-and hashes of the worktree and previously prompted targets under
-`review-sessions` in user state. Compaction keeps
-the preference. Ending, clearing or resuming resets it. A crash may leave a
-file behind; keep all three hooks enabled so a resume clears it before reuse.
+The hook reads prompts locally. User state under `review-sessions` holds a random
+generation and worktree and question hashes. Compaction keeps the grant; ending,
+clearing or resuming resets it. Question hashes persist across exits for resume.
+Keep all hooks enabled so resuming after a crash also resets the grant.
 An open reader can delay cleanup on Windows; an empty generation or a
 digest for an earlier generation cannot authorize a review.
 Revoke before uninstalling hooks. Like other local state, this does not

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,21 +20,17 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	t.Setenv("CODEX_THREAD_ID", session)
 	hook := func(event, source, prompt string) {
 		t.Helper()
-		var in, out bytes.Buffer
-		if err := json.NewEncoder(&in).Encode(map[string]string{"hook_event_name": event, "session_id": session, "source": source, "prompt": prompt, "cwd": repo}); err != nil {
-			t.Fatal(err)
-		}
-		if err := runSessionHook(&in, &out); err != nil {
+		in, _ := json.Marshal(map[string]string{"hook_event_name": event, "session_id": session, "source": source, "prompt": prompt, "cwd": repo})
+		if err := runSessionHook(bytes.NewReader(in), io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
-	start := func(dir, name, agent string) []byte {
-		t.Helper()
-		return runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", agent, "--cwd", dir, "--lineage", "review-session-" + name, "--consent", "relay"})).Bytes()
+	relay := func(dir, name, agent string) []string {
+		return boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", agent, "--cwd", dir, "--lineage", "review-session-" + name, "--consent", "relay"})
 	}
 	ask := func(dir, name, agent string) {
 		t.Helper()
-		q := decodeConsentQuestion(t, start(dir, name, agent))
+		q := decodeConsentQuestion(t, runConsentRelayStart(t, relay(dir, name, agent)).Bytes())
 		if q.Action != reviewConsentActionRequired || len(q.Choices) != 2 {
 			t.Fatalf("wanted a candidate question: %#v", q)
 		}
@@ -46,19 +43,25 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	hook("UserPromptSubmit", "", allow)
 	// A session grant cannot retroactively answer an outstanding question.
 	ask(repo, "before", "codex")
-	path, err := sessionConsentPath(session)
-	if err != nil {
-		t.Fatal(err)
-	}
+	hook("SessionEnd", "", "")
+	hook("SessionStart", "resume", "")
+	hook("UserPromptSubmit", "", allow)
+	ask(repo, "before", "codex")
+	path, _ := sessionConsentPath(session)
 	// Losing access must neither authorize START nor issue an untracked question.
 	asked := path + ".asked"
 	if err := os.Rename(asked, asked+".offline"); err != nil {
 		t.Fatal(err)
 	}
-	unavailable := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-before", "--consent", "relay"})
-	var failure bytes.Buffer
-	if err := RunReview(unavailable, &failure); err == nil || bytes.Contains(failure.Bytes(), []byte(reviewConsentActionRequired)) {
-		t.Fatalf("unavailable question history must stop START: %v %s", err, failure.String())
+	for attempt := range 2 {
+		if attempt == 1 {
+			hook("SessionStart", "resume", "")
+			hook("UserPromptSubmit", "", allow)
+		}
+		var failure bytes.Buffer
+		if err := RunReview(relay(repo, "before", "codex"), &failure); err == nil || bytes.Contains(failure.Bytes(), []byte(reviewConsentActionRequired)) {
+			t.Fatalf("unavailable question history must stop START: %v %s", err, failure.String())
+		}
 	}
 	if err := os.Rename(asked+".offline", asked); err != nil {
 		t.Fatal(err)
@@ -72,7 +75,7 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	}
 	for _, name := range []string{"one", "two"} {
 		writeReviewStartCandidate(t, repo, "scripts/"+name+".sh", "echo "+name+"\n", 0o644)
-		s := decodeNegotiatedReviewStart(t, start(repo, name, "codex"))
+		s := decodeNegotiatedReviewStart(t, runConsentRelayStart(t, relay(repo, name, "codex")).Bytes())
 		if s.Action != "created" || s.LineageID != "review-session-"+name || len(s.SelectedLenses) != 4 {
 			t.Fatalf("missing independent review: %#v", s)
 		}
@@ -120,7 +123,7 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	ask(repo, "ended", "codex")
 	hook("SessionStart", "startup", "")
 	hook("UserPromptSubmit", "", allow)
-	args := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-off", "--consent", "relay"})
+	args := relay(repo, "off", "codex")
 	var result bytes.Buffer
 	if err := RunReviewMode([]string{"disable", "--cwd", repo, "--json"}, &result); err != nil {
 		t.Fatal(err)

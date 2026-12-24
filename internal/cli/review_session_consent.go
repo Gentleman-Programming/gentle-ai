@@ -63,8 +63,7 @@ func sessionAllowsReview(root, target string) (bool, error) {
 	}
 	grant := readSessionValue(path)
 	generation := readSessionValue(path + ".active")
-	// An opt-in is prospective. Remember only question fingerprints, never
-	// answers. Keep them across revocation and compaction until session end.
+	// Outstanding questions survive SessionEnd because the same ID can resume.
 	asked := path + ".asked"
 	key := sessionScope(target, root)
 	const questionLimit = 1024 * 64
@@ -157,20 +156,19 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	}
 	if event.Event == "SessionEnd" || (event.Event == "SessionStart" && event.Source != "startup" && event.Source != "resume" && event.Source != "clear") {
 		_ = os.Remove(active)
-		_ = os.Remove(path + ".asked")
 		return nil
 	}
 	if event.Event == "SessionStart" || event.Prompt == revokeSessionPrompt {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
-		if event.Event == "SessionStart" {
-			// Only session initialization may create the question history.
-			if f, err := os.OpenFile(path+".asked", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
-				if err := f.Close(); err != nil {
-					return err
-				}
-			} else if !errors.Is(err, os.ErrExist) {
+		// Resume and clear must not silently replace a missing ledger.
+		if event.Event == "SessionStart" && event.Source == "startup" {
+			f, err := os.OpenFile(path+".asked", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err == nil {
+				err = f.Close()
+			}
+			if err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
 		}
