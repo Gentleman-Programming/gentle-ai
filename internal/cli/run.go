@@ -4648,9 +4648,9 @@ func routingGuidanceOptions(homeDir, workspaceDir string, adapter agents.Adapter
 }
 
 // scopedRoutingGuidanceOptions extends routingGuidanceOptions with global-only
-// module delivery. Codex uses modules by default in global install and sync,
-// while workspace Codex stays monolithic. Claude continues its explicit pilot
-// opt-in and any installed pilot. The Claude ledger is always looked up, so a
+// module delivery. Codex and Claude use modules by default in global install
+// and sync, workspace guidance stays monolithic, and claudeModules, the former
+// Claude opt-in, changes nothing. The Claude ledger is always looked up, so a
 // ledger that cannot be inspected is an error with or without the opt-in.
 //
 // The routing step and the install/sync snapshot planner both resolve through
@@ -4671,11 +4671,10 @@ func scopedRoutingGuidanceOptions(homeDir, workspaceDir string, scope InstallSco
 	if adapter.Agent() != model.AgentClaudeCode {
 		return options, nil
 	}
-	pilot, err := agentguidance.ClaudeGlobalModulePaths(homeDir)
-	if err != nil {
+	if _, err := agentguidance.ClaudeGlobalModulePaths(homeDir); err != nil {
 		return agentguidance.RoutingOptions{}, fmt.Errorf("detect installed Claude module pilot: %w", err)
 	}
-	options.ClaudeGlobalModules = claudeModules || len(pilot) > 0
+	options.ClaudeGlobalModules = true
 	return options, nil
 }
 

@@ -14,9 +14,9 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
 
-// #5256 T2c B: --claude-orchestrator-modules is the explicit first-install
-// opt-in for the user-global Claude module pilot. It is install-only, off by
-// default, and accepted only for a global install that selects Claude.
+// --claude-orchestrator-modules was the opt-in for the global Claude modules
+// (#5256), now the default. It is still accepted, only for a global install
+// that selects Claude, and adds nothing.
 
 const claudeModulesFlag = "--claude-orchestrator-modules"
 
@@ -122,21 +122,17 @@ func TestClaudeModuleOptInRejectsWorkspaceAndNonClaudeBeforeWriting(t *testing.T
 	})
 }
 
-func TestClaudeModuleOptInDefaultsToMonolithAndDryRunWritesNothing(t *testing.T) {
-	t.Run("default install", func(t *testing.T) {
+func TestClaudeModulesInstallByDefaultAndDryRunWritesNothing(t *testing.T) {
+	for _, args := range [][]string{claudeInstallArgs(), claudeInstallArgs(claudeModulesFlag + "=false")} {
 		home := installTestHome(t)
-		if _, err := RunInstall(claudeInstallArgs(), system.DetectionResult{}); err != nil {
+		if _, err := RunInstall(args, system.DetectionResult{}); err != nil {
 			t.Fatalf("RunInstall() error = %v", err)
 		}
 		paths := plannedClaudeModulePaths(t, home)
-		files := pilotFileBytes(t, paths)
-		for _, path := range paths {
-			// Only the monolithic core exists; no module or ledger.
-			if want, got := path == paths[0], files[path] != absentPilotFile; got != want {
-				t.Errorf("default install: %s present = %v, want %v", path, got, want)
-			}
+		if installed, err := agentguidance.ClaudeGlobalModulePaths(home); err != nil || !slices.Equal(installed, paths) {
+			t.Errorf("RunInstall(%q) installed %v, %v; want %v", args, installed, err, paths)
 		}
-	})
+	}
 
 	t.Run("dry run", func(t *testing.T) {
 		home := installTestHome(t)

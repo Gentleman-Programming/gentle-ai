@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,10 +77,10 @@ type RoutingOptions struct {
 	CodexCarrilModelAssignments map[string]string
 	ClaudeModelAssignments      map[string]model.ClaudeModelAlias
 	ClaudePhaseAssignments      map[string]model.ClaudePhaseAssignment
-	// ClaudeGlobalModules opts the user-global Claude install into a core
-	// CLAUDE.md plus on-demand modules under its config directory. Only a
-	// caller installing the global scope may set it; every other agent and
-	// the default keep the monolithic delivery.
+	// ClaudeGlobalModules selects a user-global CLAUDE.md core plus on-demand
+	// modules under its config directory. CLI install and sync always set it
+	// for global Claude; workspace guidance remains monolithic, and so does a
+	// home without a module ledger where the modules cannot be installed.
 	ClaudeGlobalModules bool
 	// CodexGlobalModules selects a user-global AGENTS.md core plus on-demand
 	// modules. CLI install and sync enable it by default only for global Codex;
@@ -179,10 +180,33 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 	case deliveryJinjaModule:
 		return injectJinjaModule(targetDir, delivery, agent, merge)
 	case deliveryOrchestratorModules:
-		return commitOrchestratorCoreAt(filepath.Dir(delivery.paths[0]), delivery.paths[0], merge, modules)
-	default:
-		return injectPromptSection(delivery, merge)
+		result, err := commitOrchestratorCoreAt(filepath.Dir(delivery.paths[0]), delivery.paths[0], merge, modules)
+		if err == nil || result.Changed || !keepsFullTextWithoutModules(targetDir, agent) {
+			return result, err
+		}
+		// What only the attempt can show: a user file with other bytes at a
+		// module path, or a directory that cannot be written.
+		delivery.modulesBlocked = err
+		orchestrator, err = RenderOrchestratorWithSource(agent, options.ReviewContract, options.OrchestratorCapability) // read by merge
+		if err != nil {
+			return Result{}, err
+		}
 	}
+	if delivery.modulesBlocked != nil {
+		log.Printf("orchestrator modules not installed, keeping the full orchestrator in %s: %v", delivery.paths[0], delivery.modulesBlocked)
+	}
+	return injectPromptSection(delivery, merge)
+}
+
+// keepsFullTextWithoutModules reports whether agent keeps the full orchestrator
+// when its modules cannot be installed: Claude homes that never had them used
+// to install fine. With a module ledger it fails closed, as Codex does.
+func keepsFullTextWithoutModules(targetDir string, agent model.AgentID) bool {
+	if agent != model.AgentClaudeCode {
+		return false
+	}
+	_, _, installed, err := globalModuleLedger(targetDir, agent)
+	return err == nil && !installed
 }
 
 // RoutingPathsWithOptions reports the exact filesystem paths
@@ -245,6 +269,8 @@ type routingDelivery struct {
 	// template must be restored before the module is worth writing.
 	bootstrapper templateBootstrapper
 	paths        []string
+	// modulesBlocked is why requested modules are not delivered.
+	modulesBlocked error
 }
 
 // resolveRoutingDelivery selects the delivery strategy and its target paths.
@@ -300,7 +326,20 @@ func resolveRoutingDelivery(targetDir string, agent model.AgentID, options Routi
 		if !filepath.IsAbs(corePath) || filepath.Dir(corePath) != configDir {
 			return routingDelivery{}, fmt.Errorf("%w: %s global module core %q is outside config dir %q", ErrInvalidTarget, agent, corePath, configDir)
 		}
-		return routingDelivery{kind: deliveryOrchestratorModules, adapter: adapter, paths: orchestratorCorePathsFor(configDir, filepath.Base(corePath))}, nil
+		paths := orchestratorCorePathsFor(configDir, filepath.Base(corePath))
+		// The core must be able to name the module directory, and install and
+		// sync read these paths for their snapshot first. The removal plan
+		// writes nothing and rejects any path they cannot read.
+		if keepsFullTextWithoutModules(targetDir, agent) {
+			err := validateOrchestratorModuleDir(filepath.Dir(paths[1]))
+			if err == nil {
+				_, err = prepareOrchestratorModuleRemoval(configDir)
+			}
+			if err != nil {
+				return routingDelivery{kind: deliveryPromptSection, adapter: adapter, paths: []string{corePath}, modulesBlocked: err}, nil
+			}
+		}
+		return routingDelivery{kind: deliveryOrchestratorModules, adapter: adapter, paths: paths}, nil
 
 	default:
 		promptPath := adapter.SystemPromptFile(targetDir)
