@@ -7,6 +7,43 @@
 
 `gentle-ai.review-integration/v2` coordinates one immutable review transaction at a time. Go owns the candidate snapshot, review admission, correction boundary, terminal burn, and all provider-facing bindings. Claude Code, OpenCode, Codex, and Pi transport provider-issued work; no runtime adapter decides review or delivery.
 
+## Allow reviews for one Codex session
+
+In a Git workspace, send **Allow RDD reviews for this session** as a separate
+message before starting work. Send **Ask before RDD reviews** to revoke.
+Only the exact message counts. A generic yes, quoted example or tool output
+does not grant consent. A question already issued still needs its original answer.
+
+This optional integration requires a Codex host with [synchronous hooks](https://developers.openai.com/codex/hooks)
+and matching root `CODEX_SESSION_ID` and `CODEX_THREAD_ID`. Merge these entries
+into your user hooks configuration, preserving existing hooks, then start a
+new session. Use the trusted absolute path to your binary instead of relying
+on a project-controlled PATH.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "gentle-ai review mode session-hook"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "gentle-ai review mode session-hook"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "gentle-ai review mode session-hook"}]}]
+  }
+}
+```
+
+The hook reads the prompt locally but stores only a random session generation
+and a scoped worktree digest under `review-sessions` in user state. Compaction keeps
+the preference. Ending, clearing or resuming resets it. A crash may leave a
+file behind; keep all three hooks enabled so a resume clears it before reuse.
+An open reader can delay cleanup on Windows; an empty generation or a
+digest for an earlier generation cannot authorize a review.
+Revoke before uninstalling hooks. Like other local state, this does not
+protect against a malicious process running as the same OS user.
+
+Only matching Codex relay requests skip the question. Other worktrees,
+child threads, missing identities and unreadable grants keep the normal
+prompt. Each candidate still undergoes the same checks and review. This
+does not turn RDD on, override a decline, approve findings or authorize delivery.
+
 ## RDD defaults to ON
 
 RDD is on by default and opt-out. With no configured preference, status reports `effective: on, source: default` without saving a user decision. Explicit global or clone-local OFF wins; use `gentle-ai review mode disable` to opt out. A global OFF never depends on reading the clone-local override: `review mode status` reports `off (decided by global)` and the stop hook stays silent even when the Git common directory cannot hold review authority, such as an SMB/UNC share on Windows. With reviews on, that directory is refused with a typed unsupported-filesystem error whose continuation is `gentle-ai review mode disable --scope global` or moving the repository to a local NTFS or ReFS volume. A local long-path form such as `\\?\C:\repo\.git` is refused the same way, but the refusal does not describe it as a remote share. When the mode cannot be resolved, `review mode status`, `enable`, and `disable` print `receipt-driven development: unavailable` instead of a deciding source; the `--json` result keeps the fail-closed `off` projection. Automation must not toggle the mode or persist a preference on the user's behalf. Candidate consent is separate, and delivery always follows ordinary repository policy. Enabling revalidates the current candidate; it never resumes stale authority.
