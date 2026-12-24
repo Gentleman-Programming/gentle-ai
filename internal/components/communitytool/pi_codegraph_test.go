@@ -102,19 +102,18 @@ func TestPiCodeGraphReconcileInjectsToolsAndGuidanceOnlyWhereTheyCanBeFollowed(t
 // it back to the bytes the Pi package shipped, or that package no longer
 // recognizes the agent and never updates it again.
 func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T) {
-	const original = "---\ntools: read\n---\nwork\n"
+	original := "---\ntools: read\n---\nwork\n"
 	block := piCodeGraphGuidanceMarker + "\n" + CodeGraphGuidanceMarkdown() + "\n" + piCodeGraphEndMarker + "\n"
 	installed := oldPiChildForTest(original)
 	unknown := strings.Replace(installed, "## CodeGraph", "## My CodeGraph", 1)
-	before := original
 	for _, tc := range []struct {
 		name, file, body, want string
 		owned                  *piCodeGraphOwnedFile
 	}{
-		{name: "owned", body: installed, want: original, owned: &piCodeGraphOwnedFile{Before: &before}},
+		{name: "owned", body: installed, want: original, owned: &piCodeGraphOwnedFile{Before: &original}},
 		{name: "owned overlay", body: installed, owned: &piCodeGraphOwnedFile{Overlay: true}},
 		{name: "not owned", body: installed, want: original},
-		{name: "edited around", body: "---\ntools: read\n---\nmine\n\n" + block + "more\n", want: "---\ntools: read\n---\nmine\nmore\n", owned: &piCodeGraphOwnedFile{Before: &before}},
+		{name: "edited around", body: "---\ntools: read\n---\nmine\n\n" + block + "more\n", want: "---\ntools: read\n---\nmine\nmore\n", owned: &piCodeGraphOwnedFile{Before: &original}},
 		{name: "unknown text", body: unknown, want: unknown},
 		{name: "retired agent", file: "agents/sdd-design.md", body: installed, want: installed},
 		{name: "joined lines", body: original + block, want: original + block},
@@ -780,11 +779,13 @@ func TestPiCodeGraphPathsExcludesUnsafeManifestPaths(t *testing.T) {
 		t.Fatalf("agent directory = %q, want isolated path %q", paths.AgentDir, want)
 	}
 	outside := filepath.Join(t.TempDir(), "outside.json")
-	escapedDir := filepath.Join(paths.AgentDir, "escaped")
+	escapedDir := filepath.Join(paths.AgentDir, "subagents")
 	escaped := filepath.Join(escapedDir, "child.md")
 	if err := os.MkdirAll(paths.AgentDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writePiFile(t, filepath.Join(paths.AgentDir, "agents", "child.md"), "hides the package child\n")
+	writePiFile(t, filepath.Join(paths.AgentDir, "node_modules", "pkg", "agents", "child.md"), "work\n")
 	if err := os.Symlink(filepath.Dir(outside), escapedDir); err != nil {
 		t.Fatal(err)
 	}

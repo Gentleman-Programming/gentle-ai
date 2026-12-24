@@ -350,10 +350,9 @@ func piChildTakesGuidance(tools []string, parseable bool) bool {
 	return !parseable || slices.Contains(tools, "bash")
 }
 
-// releasePiChildrenWithoutShell runs before the children are reconciled, because
-// removing an overlay can uncover the package child it hid. It covers hidden
-// files too: the Pi package updates every copy it recognizes. A file it cannot
-// use or write stays as it was: earlier releases synced next to it.
+// releasePiChildrenWithoutShell runs before the reconciliation, which sets up the
+// children it uncovers. It cleans hidden copies too, since the Pi package updates
+// them. A file it cannot use or write stays: earlier releases synced next to it.
 func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	children, err := piagent.CodeGraphChildCandidates(options.HomeDir, options.WorkspaceDir)
 	if err != nil {
@@ -891,7 +890,7 @@ func PiCodeGraphPaths(homeDir, workspaceDir string) []string {
 	}
 	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir)
 	for _, child := range candidates { // sync also writes hidden copies and those it uncovers
-		if info, err := os.Lstat(child.Target); err == nil && !info.Mode().IsRegular() {
+		if newPiJournal(piCodeGraphAllowedRoots(paths, workspaceDir)...).validate(child.Target) != nil {
 			continue
 		}
 		if _, err := os.ReadFile(child.Target); err == nil || os.IsNotExist(err) {

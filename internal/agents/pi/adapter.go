@@ -191,8 +191,7 @@ func EffectiveCodeGraphMCPPath(homeDir, workspaceDir string) (string, error) {
 	return effective, nil
 }
 
-// CodeGraphChildCandidates lists every child file Pi can see, also those that a
-// later one with the same name hides, from lowest to highest precedence.
+// CodeGraphChildCandidates lists every child file, hidden ones too, by precedence.
 func CodeGraphChildCandidates(homeDir, workspaceDir string) ([]CodeGraphChild, error) {
 	paths := CodeGraphPaths(homeDir)
 	dirs := []string{
