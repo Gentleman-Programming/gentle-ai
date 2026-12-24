@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
@@ -181,7 +182,9 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 			// step genuinely republishes the core with the current contract.
 			prior := func(agent model.AgentID) (string, error) {
 				contract, err := routingReviewContract(agent)
-				return contract + "\nPrior contract revision.\n", err
+				// The core carries the contract up to the entry rule and the
+				// verification module the rest, so the prior revision differs in both.
+				return strings.Replace(contract, "## Entry rule\n", "## Entry rule\n\nPrior contract revision.\n", 1) + "\nPrior contract revision.\n", err
 			}
 			options := agentguidance.RoutingOptions{ClaudeGlobalModules: true, ReviewContract: prior}
 			if _, err := agentguidance.InjectRoutingWithOptions(home, model.AgentClaudeCode, options); err != nil {
@@ -190,6 +193,12 @@ func TestClaudeModulePipelineRollbackRestoresPilotAndUserSettingsAfterLaterFailu
 			paths, err := agentguidance.ClaudeGlobalModulePaths(home)
 			if err != nil || len(paths) != 9 {
 				t.Fatalf("ClaudeGlobalModulePaths() = %v, %v; want the nine pilot paths", paths, err)
+			}
+			verification := filepath.Join(home, ".claude", "gentle-ai", "orchestrator", "orchestrator-verification.md")
+			for _, path := range []string{paths[0], verification} {
+				if !strings.Contains(readTextFile(t, path), "Prior contract revision.") {
+					t.Fatalf("seeded %q does not differ from the current contract", path)
+				}
 			}
 			settings := claudeHomeSettingsPath(home)
 			userSettings := "{\n  \"permissions\": {\"allow\": [\"Bash(ls:*)\"]},\n  \"hooks\": {\"Stop\": [{\"matcher\": \"\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo user\"}]}]}\n}\n"

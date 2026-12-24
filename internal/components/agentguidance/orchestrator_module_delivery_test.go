@@ -237,3 +237,62 @@ func TestOrchestratorCoreTransactionReportsRetiredModule(t *testing.T) {
 		}
 	}
 }
+
+// Installations from releases without the review module hold a writer and
+// skills ledger and the whole contract in the core. They gain the module on
+// the next run; a file the user owns at its path stops the run and survives.
+func TestReviewModuleUpgradesInstallationWithoutIt(t *testing.T) {
+	for agent, options := range map[model.AgentID]RoutingOptions{model.AgentClaudeCode: claudeModuleOptions, model.AgentCodex: codexModuleOptions} {
+		for _, foreign := range []bool{false, true} {
+			t.Run(string(agent)+map[bool]string{false: "/absent", true: "/foreign file"}[foreign], func(t *testing.T) {
+				home := t.TempDir()
+				paths, err := RoutingPathsWithOptions(home, agent, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				corePath, ledger := paths[0], paths[len(paths)-1]
+				moduleDir := filepath.Dir(ledger)
+				bundle, err := buildOrchestratorModules(agent, fakeModuleContract, moduleDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				monolith, err := RenderOrchestratorWithSource(agent, fakeModuleContract, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				older := func(existing string) string { return injectOrchestratorSection(existing, monolith) }
+				if _, err := commitOrchestratorCoreAt(filepath.Dir(corePath), corePath, older, bundle.modules[1:]); err != nil {
+					t.Fatal(err)
+				}
+				review := filepath.Join(moduleDir, "orchestrator-verification.md")
+				refuses := func(content string) {
+					t.Helper()
+					writeModuleTestFile(t, review, content, 0o644)
+					before := snapshotModuleTree(t, home)
+					_, err := InjectRoutingWithOptions(home, agent, options)
+					if err == nil || !strings.Contains(err.Error(), review+" is modified or not owned") {
+						t.Fatalf("inject over a user file = %v; want a refusal naming %s", err, review)
+					}
+					if !reflect.DeepEqual(snapshotModuleTree(t, home), before) {
+						t.Fatal("refused inject changed the tree")
+					}
+				}
+				if foreign {
+					refuses("user file\n")
+					return
+				}
+				if _, err := InjectRoutingWithOptions(home, agent, options); err != nil {
+					t.Fatal(err)
+				}
+				assertModuleFile(t, review, bundle.modules[0].content, 0o644)
+				assertModuleFile(t, ledger, moduleLedgerJSON(moduleHashes(bundle.modules)), 0o644)
+				refuses("user edit\n")
+				result, err := retireGlobalModules(home, agent, fakeModuleContract)
+				if err != nil || slices.Contains(result.Files, review) {
+					t.Fatalf("retire = %+v, %v; want the edited review module kept", result, err)
+				}
+				assertModuleFile(t, review, "user edit\n", 0o644)
+			})
+		}
+	}
+}

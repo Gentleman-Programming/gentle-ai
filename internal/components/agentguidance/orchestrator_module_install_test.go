@@ -20,7 +20,8 @@ import (
 
 func moduleInstallFixture(t *testing.T) (base, configDir, dir string, modules []orchestratorModule) {
 	t.Helper()
-	modules = buildClaudeTestModules(t).modules
+	// The installer needs two modules; the review module, first, is left out.
+	modules = buildClaudeTestModules(t).modules[1:]
 	// harness-continuity S8 retired the delegation module (the Key Learnings
 	// ritual was its only fragment): the Claude bundle is writer plus skills.
 	if len(modules) != 2 || modules[0].name != "writer" || modules[1].name != "skills" {
