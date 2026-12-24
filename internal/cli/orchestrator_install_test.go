@@ -70,13 +70,13 @@ func installedGuidance(t *testing.T, home string, agent model.AgentID) (string, 
 	return paths[0], settings.Agent[opencodedefault.ManagedAgent].Prompt
 }
 
-// reconstructCodexInstalledGuidance resolves every installed Codex core
+// reconstructInstalledGuidance resolves every installed Claude or Codex core
 // pointer through the exact module path and section it names. It fails on an
 // unreachable pointer, a missing or duplicate section, or an installed module
 // that the core never references.
-func reconstructCodexInstalledGuidance(t *testing.T, home, core string) string {
+func reconstructInstalledGuidance(t *testing.T, home, core string, modulePaths func(string) ([]string, error)) string {
 	t.Helper()
-	paths, err := agentguidance.CodexGlobalModulePaths(home)
+	paths, err := modulePaths(home)
 	if err != nil || len(paths) < 3 {
 		t.Fatalf("CodexGlobalModulePaths() = %v, %v", paths, err)
 	}
@@ -207,7 +207,9 @@ func TestInstallAndSyncDeliverOrchestratorOnceForEveryRuntime(t *testing.T) {
 			}
 			guidance := prompt
 			if agent == model.AgentCodex {
-				guidance = reconstructCodexInstalledGuidance(t, home, prompt)
+				guidance = reconstructInstalledGuidance(t, home, prompt, agentguidance.CodexGlobalModulePaths)
+			} else if agent == model.AgentClaudeCode {
+				guidance = reconstructInstalledGuidance(t, home, prompt, agentguidance.ClaudeGlobalModulePaths)
 			}
 			if got := strings.Count(guidance, strings.TrimSpace(rendered)); got != 1 {
 				t.Fatalf("installed prompt carries the orchestrator %d times, want 1:\n%s", got, prompt)

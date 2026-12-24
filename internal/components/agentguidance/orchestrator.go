@@ -213,7 +213,7 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 	}
 
 	rdd := model.SupportsReceiptDrivenDevelopment(agent)
-	content, err = expandSharedOrchestratorSections(content, rdd, annotate)
+	content, err = expandSharedOrchestratorSections(content, rdd, annotate && agent != model.AgentClaudeCode)
 	if err != nil {
 		return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
 	}

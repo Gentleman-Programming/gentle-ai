@@ -26,9 +26,14 @@ func fakeModuleContract(model.AgentID) (string, error) { return testModuleContra
 
 func buildClaudeTestModules(t *testing.T) orchestratorModuleBundle {
 	t.Helper()
-	bundle, err := buildOrchestratorModules(model.AgentClaudeCode, fakeModuleContract, testModuleDir)
+	return buildTestModules(t, model.AgentClaudeCode)
+}
+
+func buildTestModules(t *testing.T, agent model.AgentID) orchestratorModuleBundle {
+	t.Helper()
+	bundle, err := buildOrchestratorModules(agent, fakeModuleContract, testModuleDir)
 	if err != nil {
-		t.Fatalf("buildOrchestratorModules(claude) error = %v", err)
+		t.Fatalf("buildOrchestratorModules(%s) error = %v", agent, err)
 	}
 	return bundle
 }
@@ -69,13 +74,13 @@ func TestBuildOrchestratorModulesReconstructsPublicRender(t *testing.T) {
 	t.Logf("core: %d bytes; public: %d bytes; fake contract: %d bytes", len(bundle.core), len(public), len(testModuleContract))
 	// harness-continuity S8 retired delegation.key-learnings, the generic
 	// Key Learnings ritual, and with it the delegation module.
-	wantIDs := []string{"verification.review-lifecycle", "writer.edit-surfaces", "skills.discovery", "skills.registry"}
+	wantIDs := []string{"verification.review-lifecycle"}
 	if !reflect.DeepEqual(ids, wantIDs) {
 		t.Fatalf("fragment order = %q, want %q", ids, wantIDs)
 	}
 	// Modules without a relevant body (delegation, tracking, memory, prompts)
 	// are not built.
-	if want := []string{"verification", "writer", "skills"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"verification"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("modules = %q, want %q", names, want)
 	}
 
@@ -88,7 +93,7 @@ func TestBuildOrchestratorModulesReconstructsPublicRender(t *testing.T) {
 		}
 	}
 	for file, want := range map[string]int{
-		"orchestrator-delegation.md": 0, "orchestrator-verification.md": 1, "orchestrator-writer.md": 1, "orchestrator-skills.md": 2,
+		"orchestrator-delegation.md": 0, "orchestrator-verification.md": 1, "orchestrator-writer.md": 0, "orchestrator-skills.md": 0,
 	} {
 		if got := strings.Count(bundle.core, "read `"+testModuleDir+"/"+file+"`"); got != want {
 			t.Errorf("core references %s %d times, want %d", file, got, want)
@@ -136,11 +141,7 @@ func TestBuildOrchestratorModulesRejectsUnsplittableReviewContract(t *testing.T)
 }
 
 func TestOrchestratorModulesCarryCanonicalBodies(t *testing.T) {
-	bundle := buildClaudeTestModules(t)
-	shared, err := assets.Read(sharedOrchestratorSectionsAsset)
-	if err != nil {
-		t.Fatal(err)
-	}
+	bundle := buildTestModules(t, model.AgentCodex)
 	modules := map[string]orchestratorModule{}
 	for _, module := range bundle.modules {
 		modules[module.name] = module
@@ -154,12 +155,6 @@ func TestOrchestratorModulesCarryCanonicalBodies(t *testing.T) {
 			t.Errorf("%s body appears %d times in %s, want 1", fragment.id, strings.Count(module.content, fragment.body), module.file)
 		}
 	}
-	for _, fragment := range bundle.fragments {
-		if fragment.id == "skills.registry" && fragment.body != sharedOrchestratorSection(shared, "Skill Registry Protocol")+"\n" {
-			t.Error("skills.registry body is not the canonical Skill Registry Protocol section")
-		}
-	}
-
 	writer := modules["writer"].content
 	if !strings.HasPrefix(writer, "# Gentle AI Orchestrator — Writer Module\n") {
 		t.Errorf("writer module heading = %q", strings.SplitN(writer, "\n", 2)[0])
@@ -173,14 +168,9 @@ func TestOrchestratorModulesCarryCanonicalBodies(t *testing.T) {
 
 // gentle-ai#6067 (GS-03): every writer launch carries its edit surfaces and a
 // rejected launch is never repeated unchanged; the two sentences Gentle Shell
-// removed as redundant stay out of the writer module.
+// removed as redundant stay out. Claude keeps this text in its core.
 func TestWriterModuleCarriesEditSurfacesOnEveryLaunch(t *testing.T) {
-	var writer string
-	for _, module := range buildClaudeTestModules(t).modules {
-		if module.name == "writer" {
-			writer = module.content
-		}
-	}
+	writer := buildClaudeTestModules(t).core
 	for _, want := range []string{
 		"Every new writer launch carries the section (a continuation inherits it); after a rejected launch, repair what the rejection names once, never relaunch the same prompt unchanged.",
 		"A bounded writer refuses to write outside the exact allowed edit surfaces and stops for interaction when they are missing. The parent owns that input.",
@@ -212,18 +202,14 @@ func TestOrchestratorModuleCoreKeepsAuthorityAndSafety(t *testing.T) {
 		"#### 1. Inline Direct", "Inline evidence uses one parallel batch", "#### 2. Simple Delegation",
 		"### Allowed edit surfaces (MANDATORY)", "### Delivery strategy",
 		"### Safety", "Ask before destructive git operations", "### Skill Registry Protocol",
+		"Before launching a bounded writer through", "Discovery order:", "The parent resolves skills once per session",
 	} {
 		if strings.Count(core, required) != 1 {
 			t.Errorf("core carries %q %d times, want 1", required, strings.Count(core, required))
 		}
 	}
-	for _, moved := range []string{
-		"Before launching a bounded writer through", "Discovery order:",
-		"The parent resolves skills once per session", "## Atomic lifecycle",
-	} {
-		if strings.Contains(core, moved) {
-			t.Errorf("core still carries module text %q", moved)
-		}
+	if strings.Contains(core, "## Atomic lifecycle") {
+		t.Error("core still carries the review lifecycle")
 	}
 }
 

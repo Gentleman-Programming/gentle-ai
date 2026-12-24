@@ -1697,6 +1697,8 @@ func TestRunSyncRefreshesPersistedVisualComponents(t *testing.T) {
 		filepath.Join(home, ".claude", "agents", ".gentle-ai-native-agent-ownership.json"),
 		filepath.Join(home, ".claude", "settings.json"),
 		filepath.Join(home, ".claude", "CLAUDE.md"),
+		filepath.Join(home, ".claude", "gentle-ai", "orchestrator", "orchestrator-verification.md"),
+		filepath.Join(home, ".claude", "gentle-ai", "orchestrator", ".gentle-ai-orchestrator-module-ownership.json"),
 		filepath.Join(home, ".config", "opencode", "opencode.json"),
 		filepath.Join(home, ".config", "opencode", ".gentle-ai-default-agent.json"),
 		filepath.Join(home, ".config", "opencode", "plugins", "model-variants.ts"),
