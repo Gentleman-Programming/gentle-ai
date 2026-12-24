@@ -363,10 +363,7 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 		if child.PackageOwned || legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) || journal.validate(child.Target) != nil {
 			continue
 		}
-		body, err := os.ReadFile(child.Target)
-		if err != nil {
-			continue
-		}
+		body, _ := os.ReadFile(child.Target) // an unreadable file proves nothing about its tools
 		tools, parseable, malformed := piChildTools(string(body))
 		if malformed || piChildTakesGuidance(tools, parseable) {
 			continue
@@ -831,9 +828,10 @@ func inspectPiCodeGraph(homeDir, workspaceDir string) (AgentStatusKind, string, 
 		if legacyassets.IsRetiredPiAgentPath(paths.AgentDir, child.Target) {
 			continue
 		}
-		path := child.Target
 		source, _ := os.ReadFile(child.Source)
-		if tools, parseable, _ := piChildTools(string(source)); !piChildTakesGuidance(tools, parseable) {
+		sourceTools, sourceParseable, _ := piChildTools(string(source))
+		path, guided := child.Target, piChildTakesGuidance(sourceTools, sourceParseable)
+		if !guided {
 			path = child.Source // sync gives a package child without a shell no overlay
 		}
 		body, err := os.ReadFile(path)
@@ -852,7 +850,7 @@ func inspectPiCodeGraph(homeDir, workspaceDir string) (AgentStatusKind, string, 
 		if classification != PiChildCompatible && strings.Contains(string(body), piCodeGraphToolMarker) {
 			return AgentStatusMissing, fmt.Sprintf("Pi child %q has stale CodeGraph tools without bash support", child.Name), reports
 		}
-		reports = append(reports, PiCodeGraphChild{Name: child.Name, Source: child.Source, Target: child.Target, Tools: tools, Classification: classification, Guidance: piChildTakesGuidance(tools, parseable)})
+		reports = append(reports, PiCodeGraphChild{Name: child.Name, Source: child.Source, Target: child.Target, Tools: tools, Classification: classification, Guidance: guided})
 	}
 	status, reason := inspectPiCodeGraphCapability(paths.MCPConfig, reports)
 	return status, reason, reports

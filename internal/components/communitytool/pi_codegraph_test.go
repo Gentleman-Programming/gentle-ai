@@ -212,7 +212,8 @@ func TestPiCodeGraphPackageChildOverAUserFile(t *testing.T) {
 			writePiFile(t, target, tc.user)
 		}
 		writePiFile(t, filepath.Join(workspace, ".pi", "agents", "vendor", "node_modules", "pkg", "agents", "explore.md"), "---\ntools: "+tc.tools+"\n---\npackaged\n")
-		if _, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true}); err != nil {
+		options := PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true}
+		if _, err := ReconcilePiCodeGraph(options); err != nil {
 			t.Fatal(err)
 		}
 		if configured, reason := PiCodeGraphConfigured(home, workspace); !configured {
@@ -223,6 +224,11 @@ func TestPiCodeGraphPackageChildOverAUserFile(t *testing.T) {
 		}
 		if got, err := os.ReadFile(target); os.IsNotExist(err) != (tc.user == "") || string(got) != tc.user {
 			t.Errorf("%q: after uninstall = %q, %v", tc, got, err)
+		}
+		_, err := ReconcilePiCodeGraph(options)
+		writePiFile(t, target, "---\ntools: read\n---\nreplaced by hand\n")
+		if configured, _ := PiCodeGraphConfigured(home, workspace); err != nil || configured == (tc.tools == "bash") {
+			t.Errorf("%q: status with the overlay replaced = %v, %v", tc, configured, err)
 		}
 	}
 }

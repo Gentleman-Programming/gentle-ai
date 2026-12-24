@@ -207,11 +207,11 @@ func CodeGraphChildCandidates(homeDir, workspaceDir string) ([]CodeGraphChild, e
 	}
 	children := []CodeGraphChild{}
 	for _, dir := range dirs {
-		sources, err := piChildFiles(dir)
+		candidates, err := piChildFiles(dir)
 		if err != nil {
 			return nil, err
 		}
-		for _, source := range sources {
+		for _, source := range candidates {
 			name := normalizeCodeGraphChildIdentity(strings.TrimSuffix(filepath.Base(source), ".md"))
 			packageOwned := strings.Contains(filepath.ToSlash(source), "/node_modules/")
 			target := source
