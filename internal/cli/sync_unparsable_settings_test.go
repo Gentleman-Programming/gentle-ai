@@ -82,9 +82,7 @@ func TestRunSyncRefusesUnparsableSettings(t *testing.T) {
 				if after[settingsPath] != tc.content {
 					t.Errorf("%s = %q, want its exact bytes %q", tc.path, after[settingsPath], tc.content)
 				}
-				// The neutral persona skips a broken file, so there the refusal comes
-				// from a later step and the GGA runtime is already on disk.
-				if persona != "neutral" && !maps.Equal(before, after) {
+				if !maps.Equal(before, after) {
 					t.Errorf("refused sync left %d files, want the %d it found, unchanged", len(after), len(before))
 				}
 			})
