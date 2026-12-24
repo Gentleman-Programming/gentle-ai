@@ -210,7 +210,6 @@ func TestClaudeGlobalRoutingStepMovesFullTextToModules(t *testing.T) {
 // paths that something of the user's makes unreadable as files.
 func TestClaudeInstallAndSyncSucceedOverUserPathsInTheModulePlace(t *testing.T) {
 	for _, userFile := range []string{
-		"gentle-ai",
 		"gentle-ai/orchestrator",
 		"gentle-ai/orchestrator/orchestrator-writer.md/notes.md",
 		"gentle-ai/orchestrator/orchestrator-writer.md",

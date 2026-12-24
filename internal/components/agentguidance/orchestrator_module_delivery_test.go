@@ -228,6 +228,17 @@ func TestClaudeModuleDeliveryLeavesDefaultAndOtherAgentsMonolithic(t *testing.T)
 // it keeps the full orchestrator, says why, and leaves the user's files alone.
 func TestClaudeModuleDeliveryKeepsFullTextWhenModulesCannotBeInstalled(t *testing.T) {
 	const module = "orchestrator/orchestrator-verification.md"
+	readOnly := func(sub string) func(t *testing.T, owned string) {
+		return func(t *testing.T, owned string) {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("needs POSIX permissions enforced for the current user")
+			}
+			dir := filepath.Join(owned, sub)
+			if err := errors.Join(os.MkdirAll(dir, 0o755), os.Chmod(dir, 0o555)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for name, seed := range map[string]func(t *testing.T, owned string){
 		// A home path holding a character no module pointer can quote.
 		"`": nil, "\n": nil, "\r": nil,
@@ -235,14 +246,8 @@ func TestClaudeModuleDeliveryKeepsFullTextWhenModulesCannotBeInstalled(t *testin
 		"file at a module path": func(t *testing.T, owned string) {
 			writeModuleTestFile(t, filepath.Join(owned, module), "user file\n", 0o644)
 		},
-		"read-only directory": func(t *testing.T, owned string) {
-			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-				t.Skip("needs POSIX permissions enforced for the current user")
-			}
-			if err := os.Mkdir(owned, 0o555); err != nil {
-				t.Fatal(err)
-			}
-		},
+		"read-only directory":        readOnly(""),
+		"read-only module directory": readOnly("orchestrator"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

@@ -77,10 +77,10 @@ type RoutingOptions struct {
 	CodexCarrilModelAssignments map[string]string
 	ClaudeModelAssignments      map[string]model.ClaudeModelAlias
 	ClaudePhaseAssignments      map[string]model.ClaudePhaseAssignment
-	// ClaudeGlobalModules selects a user-global CLAUDE.md core plus on-demand
-	// modules under its config directory. CLI install and sync always set it
-	// for global Claude; workspace guidance remains monolithic, and so does a
-	// home without a module ledger where the modules cannot be installed.
+	// ClaudeGlobalModules opts the user-global Claude install into a core
+	// CLAUDE.md plus on-demand modules under its config directory. Only a
+	// caller installing the global scope may set it; every other agent and
+	// the default keep the monolithic delivery.
 	ClaudeGlobalModules bool
 	// CodexGlobalModules selects a user-global AGENTS.md core plus on-demand
 	// modules. CLI install and sync enable it by default only for global Codex;
@@ -329,11 +329,15 @@ func resolveRoutingDelivery(targetDir string, agent model.AgentID, options Routi
 		paths := orchestratorCorePathsFor(configDir, filepath.Base(corePath))
 		// The core must be able to name the module directory, and install and
 		// sync read these paths for their snapshot first. The removal plan
-		// writes nothing and rejects any path they cannot read.
-		if keepsFullTextWithoutModules(targetDir, agent) {
-			err := validateOrchestratorModuleDir(filepath.Dir(paths[1]))
+		// writes nothing and rejects any path they cannot read. Every module and
+		// the ledger go into moduleDir, which the atomic writer would leave 0755.
+		if moduleDir := filepath.Dir(paths[1]); keepsFullTextWithoutModules(targetDir, agent) {
+			err := validateOrchestratorModuleDir(moduleDir)
 			if err == nil {
 				_, err = prepareOrchestratorModuleRemoval(configDir)
+			}
+			if info, statErr := os.Stat(moduleDir); err == nil && statErr == nil && info.Mode().Perm()&0o200 == 0 {
+				err = fmt.Errorf("orchestrator module directory %s is read-only", moduleDir)
 			}
 			if err != nil {
 				return routingDelivery{kind: deliveryPromptSection, adapter: adapter, paths: []string{corePath}, modulesBlocked: err}, nil
