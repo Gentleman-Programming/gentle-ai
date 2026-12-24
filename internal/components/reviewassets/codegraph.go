@@ -10,10 +10,11 @@ import (
 
 // codeGraphShellTools lists the declared tools that can run the shell commands
 // the shared CodeGraph guidance orders: Claude Code names `Bash` (also scoped,
-// as in `Bash(git:*)`), and Kiro's `@builtin` grants its built-in toolset,
-// which includes shell execution.
+// as in `Bash(git:*)`), Kiro names `shell`, and Kiro's `@builtin` grants its
+// built-in toolset, which includes shell execution.
 var codeGraphShellTools = map[string]struct{}{
 	"bash":     {},
+	"shell":    {},
 	"@builtin": {},
 }
 

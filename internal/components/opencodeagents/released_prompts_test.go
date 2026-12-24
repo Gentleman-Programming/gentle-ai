@@ -29,6 +29,9 @@ const releasedVerifyMethod = "3f85280bdaf8097b0382da5eebe25be3d2e1507f8a71da2099
 // with the same method as v4.5.0.
 const releasedV5Verifier = "024316ad6a3856cf7790771e8d71715d4dd17f69b89d95829b8803c4f4f333bd"
 
+// releasedV5Explorer pins the explorer template v5.0.0 through v5.3.1 shipped.
+const releasedV5Explorer = "8ee6f119ccfe80c5a1bcf84e26ee05911f4dd94dab091037526a38d0d5f46d0e"
+
 // releasedFixture reads one byte-pinned release fixture.
 func releasedFixture(t *testing.T, version, name, sum string) string {
 	t.Helper()
@@ -56,6 +59,9 @@ func releasedEntry(t *testing.T, spec Spec) map[string]any {
 		t.Fatal(err)
 	}
 	entry["prompt"] = prompt
+	if spec.Name == "gentle-ai-explore" {
+		entry["permission"] = releasedExplorePermission()
+	}
 	return entry
 }
 
@@ -110,6 +116,42 @@ func TestShapeRecognizesTheV5Verifier(t *testing.T) {
 		entry["prompt"] = tc.prompt
 		if got, err := Shape("gentle-ai-verify", entry); err != nil || got != tc.want {
 			t.Errorf("%s v5.3.1 verifier: owned = %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// releasedExplorePermission is what every release through v5.3.1 gave the
+// explorer: no shell.
+func releasedExplorePermission() map[string]any {
+	return map[string]any{"write": "deny", "edit": "deny", "bash": "deny", "task": "deny"}
+}
+
+// TestShapeRecognizesTheV5Explorer: the unmodified explorer v5.0.0 through
+// v5.3.1 installed is still ours. The shell deny belongs to the released prompt
+// only: next to the current prompt it is the user's choice.
+func TestShapeRecognizesTheV5Explorer(t *testing.T) {
+	entry, err := Entry(parity[0]) // gentle-ai-explore
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, denied := entry["permission"].(map[string]any)["bash"]; denied {
+		t.Fatal("the explorer still denies its shell")
+	}
+	released := releasedFixture(t, "v5.3.1", "gentle-ai-explore.md", releasedV5Explorer)
+	current := entry["prompt"].(string)
+	for _, tc := range []struct {
+		name, prompt string
+		permission   map[string]any
+		want         bool
+	}{
+		{"unmodified", released, releasedExplorePermission(), true},
+		{"edited word", strings.Replace(released, "You", "We", 1), releasedExplorePermission(), false},
+		{"edited permission", released, map[string]any{"bash": "deny"}, false},
+		{"current prompt with a shell deny", current, releasedExplorePermission(), false},
+	} {
+		entry["prompt"], entry["permission"] = tc.prompt, tc.permission
+		if got, err := Shape("gentle-ai-explore", entry); err != nil || got != tc.want {
+			t.Errorf("%s v5.3.1 explorer: owned = %v, %v; want %v", tc.name, got, err, tc.want)
 		}
 	}
 }
