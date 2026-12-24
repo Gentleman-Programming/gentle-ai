@@ -24,6 +24,8 @@ COMMANDS
                Rescan disk skills and update the shared index only when bytes change
   skill-registry list [--json] [--cwd <project>]
                List the same disk skill winners without writing
+  skill-registry load <path> [--cwd <project>]
+               Install a curated registry verbatim; normal refresh preserves it (--force regenerates)
   review start [--cwd <repo>] [--base-ref <ref>] [--focus <risk|resilience|readability|reliability>] [--locale <en|es>]
   review capture-result --lineage <id> --target <id> --lens <lens> --order <n> --input <review.json>
                Admit one reviewer result; the final capture closes and burns its review
