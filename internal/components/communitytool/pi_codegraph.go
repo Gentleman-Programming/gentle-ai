@@ -395,7 +395,7 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 	}
 	if !owned.Overlay {
 		delete(children, path)
-	} else if stripReleasedPiGuidance(owned.After) == clean {
+	} else if strings.TrimRight(stripReleasedPiGuidance(owned.After), "\n") == strings.TrimRight(clean, "\n") {
 		children[path] = owned.withAfter(clean)
 	}
 	return nil

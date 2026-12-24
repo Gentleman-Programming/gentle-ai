@@ -250,7 +250,7 @@ func TestPiCodeGraphOverlayWithoutShellKeepsHidingWhatItHid(t *testing.T) {
 		"replaced malformed":   {before: &malformed},
 		"replaced conflicting": {before: &conflict},
 		"replaced with shell":  {before: &withShell},
-		"cleaned by hand":      {before: &withShell, body: clean},
+		"cleaned by hand":      {before: &withShell, body: strings.TrimSpace(clean)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -270,8 +270,8 @@ func TestPiCodeGraphOverlayWithoutShellKeepsHidingWhatItHid(t *testing.T) {
 				if result, err := ReconcilePiCodeGraph(options); err != nil || result.Changed != changed {
 					t.Fatalf("sync = %v, %v, want changed %v", result.Files, err, changed)
 				}
-				if got := string(mustReadPiFile(t, overlay)); got != clean {
-					t.Fatalf("overlay = %.120q, want %q", got, clean)
+				if got := string(mustReadPiFile(t, overlay)); got != cmp.Or(tc.body, clean) {
+					t.Fatalf("overlay = %.120q, want no guidance", got)
 				}
 			}
 			if _, err := UninstallPiCodeGraph(home); err != nil {
