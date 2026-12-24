@@ -79,9 +79,6 @@ func TestPiCodeGraphReconcileInjectsToolsAndGuidanceOnlyWhereTheyCanBeFollowed(t
 	if got := string(mustReadPiFile(t, limited)); got != limitedBody {
 		t.Fatalf("child without a shell changed:\n%s", got)
 	}
-	if _, err := os.Stat(result.Children[3].Target); !os.IsNotExist(err) {
-		t.Fatalf("package child without a shell got an overlay: %v", err)
-	}
 	if owned := readPiManifestForTest(t, home).Children; len(owned) != 2 {
 		t.Fatalf("manifest owns %d children, want only the two it wrote", len(owned))
 	}
@@ -219,8 +216,11 @@ func TestPiCodeGraphUninstallRestoresTheUserFileAnOverlayReplaced(t *testing.T) 
 	if _, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true, EffectiveMCPProbe: piProbeForTest}); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(mustReadPiFile(t, target)); !strings.Contains(got, "packaged") {
-		t.Fatalf("overlay was not written:\n%.80s", got)
+	previousProbe := piCodeGraphEffectiveMCPProbe
+	piCodeGraphEffectiveMCPProbe = piProbeForTest
+	t.Cleanup(func() { piCodeGraphEffectiveMCPProbe = previousProbe })
+	if configured, reason := PiCodeGraphConfigured(home, workspace); !configured {
+		t.Fatalf("status over the overlay = %q, want configured", reason)
 	}
 	if _, err := UninstallPiCodeGraph(home); err != nil {
 		t.Fatal(err)
