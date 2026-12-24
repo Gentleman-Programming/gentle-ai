@@ -55,6 +55,8 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	ask(repo, "before", "codex")
 	const allow = "Allow RDD reviews for this session"
 	hook("UserPromptSubmit", "", allow)
+	// A session grant cannot retroactively answer an outstanding question.
+	ask(repo, "before", "codex")
 	decline := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-decline", "--consent", "declined"})
 	var declined ReviewFacadeStartResult
 	decodeStrictReviewJSON(t, runConsentRelayStart(t, decline).Bytes(), &declined)

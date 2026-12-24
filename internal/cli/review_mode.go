@@ -854,8 +854,11 @@ func authorizeReviewStart(
 	}
 	// Only replace the relay question. All mode, preparation, explicit
 	// decline and downstream live-snapshot checks still apply.
-	if negotiated && runtimeAgent == "codex" && consent == reviewConsentModeRelay && sessionAllowsReview(repo) {
-		return request, nil
+	if negotiated && runtimeAgent == "codex" && consent == reviewConsentModeRelay && assessment.Level != reviewtransaction.RiskLow {
+		allowed, err := sessionAllowsReview(repo, request.Binding.TargetIdentity)
+		if err != nil || allowed {
+			return request, err
+		}
 	}
 	if err := authorizeReviewStartConsent(ctx, repo, assessment, consent, negotiated); err != nil {
 		return reviewtransaction.CompactAtomicStartRequest{}, err

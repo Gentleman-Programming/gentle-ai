@@ -50,20 +50,49 @@ func sessionScope(generation, root string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("review-start:"+generation+":"+root)))
 }
 
-func sessionAllowsReview(root string) bool {
+func sessionAllowsReview(root, target string) (bool, error) {
 	id := os.Getenv("CODEX_SESSION_ID")
 	// A delegated tool process can inherit the parent session but runs in
 	// its own thread. An unknown or inconsistent host must still ask.
 	if id == "" || id != os.Getenv("CODEX_THREAD_ID") {
-		return false
+		return false, nil
 	}
 	path, err := sessionConsentPath(id)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	grant := readSessionValue(path)
 	generation := readSessionValue(path + ".active")
-	return generation != "" && grant == sessionScope(generation, root)
+	if generation == "" || target == "" {
+		return false, nil
+	}
+	// An opt-in is prospective. Remember only question fingerprints, never
+	// answers. Keep them across revocation and compaction until session end.
+	asked := path + ".asked"
+	key := sessionScope(target, root)
+	const questionLimit = 1024 * 64
+	if info, err := os.Lstat(asked); err == nil && (!info.Mode().IsRegular() || info.Size() >= questionLimit) {
+		// Fail closed rather than evicting a question that still needs an answer.
+		return false, nil
+	}
+	if grant == sessionScope(generation, root) {
+		f, err := os.Open(asked)
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		if err != nil {
+			return false, nil
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, questionLimit))
+		return err == nil && len(data) < questionLimit && len(data)%64 == 0 && !strings.Contains(string(data), key), nil
+	}
+	f, err := os.OpenFile(asked, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return false, err
+	}
+	_, err = io.WriteString(f, key)
+	return false, errors.Join(err, f.Close())
 }
 
 // Invalidate before cleanup. Windows may deny rename or removal while a
@@ -127,6 +156,7 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	}
 	if event.Event == "SessionEnd" || (event.Event == "SessionStart" && event.Source != "startup" && event.Source != "resume" && event.Source != "clear") {
 		_ = os.Remove(active)
+		_ = os.Remove(path + ".asked")
 		return nil
 	}
 	if event.Event == "SessionStart" || event.Prompt == revokeSessionPrompt {

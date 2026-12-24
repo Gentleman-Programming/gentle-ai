@@ -11,6 +11,7 @@
 
 In a Git workspace, send **Allow RDD reviews for this session** as a separate
 message before starting work. Send **Ask before RDD reviews** to revoke.
+After 1,024 recorded questions the session falls back to asking every time.
 Only the exact message counts. A generic yes, quoted example or tool output
 does not grant consent. A question already issued still needs its original answer.
 
@@ -31,7 +32,8 @@ on a project-controlled PATH.
 ```
 
 The hook reads the prompt locally but stores only a random session generation
-and a scoped worktree digest under `review-sessions` in user state. Compaction keeps
+and hashes of the worktree and previously prompted targets under
+`review-sessions` in user state. Compaction keeps
 the preference. Ending, clearing or resuming resets it. A crash may leave a
 file behind; keep all three hooks enabled so a resume clears it before reuse.
 An open reader can delay cleanup on Windows; an empty generation or a
