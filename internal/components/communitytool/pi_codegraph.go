@@ -384,8 +384,7 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 
 // releasePiChildGuidance takes back what earlier releases wrote into a child
 // that has no shell. An untouched overlay returns to its before-image. In any
-// other file only guidance text a release shipped is removed. The original bytes
-// matter: the Pi package stops updating an agent it does not recognize.
+// other file only guidance text a release shipped is removed.
 func releasePiChildGuidance(path string, body []byte, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	owned, exists := children[path]
 	restored := string(body)
@@ -889,6 +888,15 @@ func PiCodeGraphPaths(homeDir, workspaceDir string) []string {
 	}
 	for _, child := range children {
 		result = append(result, child.Target)
+	}
+	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir) // read without error above
+	for _, child := range candidates {                                       // sync also edits hidden copies it can read
+		if info, err := os.Lstat(child.Source); err != nil || child.PackageOwned || !info.Mode().IsRegular() {
+			continue
+		}
+		if _, err := os.ReadFile(child.Source); err == nil {
+			result = append(result, child.Source)
+		}
 	}
 	slices.Sort(result)
 	return slices.Compact(result)

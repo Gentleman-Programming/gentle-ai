@@ -43,8 +43,7 @@ func TestPiCodeGraphReconcileInjectsToolsAndGuidanceOnlyWhereTheyCanBeFollowed(t
 	const limitedBody = "---\ntools: read\n---\nwork\n"
 	writePiFile(t, limited, limitedBody)
 	writePiFile(t, filepath.Join(home, ".pi", "agent", "subagents", "open.md"), "work\n")
-	packaged := filepath.Join(home, ".pi", "agent", "node_modules", "pkg", "agents", "packaged.md")
-	writePiFile(t, packaged, limitedBody)
+	writePiFile(t, filepath.Join(home, ".pi", "agent", "node_modules", "pkg", "agents", "packaged.md"), limitedBody)
 
 	probeCalls := 0
 	result, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true, EffectiveMCPProbe: func(path string) (PiCodeGraphMCPProbeResult, error) {
@@ -83,15 +82,8 @@ func TestPiCodeGraphReconcileInjectsToolsAndGuidanceOnlyWhereTheyCanBeFollowed(t
 	if _, err := os.Stat(result.Children[3].Target); !os.IsNotExist(err) {
 		t.Fatalf("package child without a shell got an overlay: %v", err)
 	}
-	owned := readPiManifestForTest(t, home).Children
-	if len(owned) != 2 {
+	if owned := readPiManifestForTest(t, home).Children; len(owned) != 2 {
 		t.Fatalf("manifest owns %d children, want only the two it wrote", len(owned))
-	}
-	previousProbe := piCodeGraphEffectiveMCPProbe
-	piCodeGraphEffectiveMCPProbe = piProbeForTest
-	t.Cleanup(func() { piCodeGraphEffectiveMCPProbe = previousProbe })
-	if configured, reason := PiCodeGraphConfigured(home, workspace); !configured {
-		t.Fatalf("status after sync = %q, want configured", reason)
 	}
 	var mcp map[string]any
 	data, _ := os.ReadFile(filepath.Join(home, ".pi", "agent", "mcp.json"))
@@ -138,10 +130,6 @@ func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T)
 				manifest.Children[path] = tc.owned.withAfter(installed)
 			}
 			writePiManifestForTest(t, home, manifest)
-			if configured, reason := PiCodeGraphConfigured(home, ""); !configured {
-				t.Fatalf("status before sync = %q, want configured", reason)
-			}
-
 			if _, _, err := RefreshPiCodeGraphIfConfigured(home, ""); err != nil {
 				t.Fatal(err)
 			}
@@ -153,6 +141,9 @@ func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T)
 			}
 			if result, _, err := RefreshPiCodeGraphIfConfigured(home, ""); err != nil || result.Changed {
 				t.Fatalf("second refresh = %#v, %v, want no change", result, err)
+			}
+			if configured, reason := PiCodeGraphConfigured(home, ""); !configured {
+				t.Fatalf("status after sync = %q, want configured", reason)
 			}
 		})
 	}
@@ -175,8 +166,10 @@ func TestPiCodeGraphRefreshCleansShadowedChildren(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "linked.md")
 	writePiFile(t, outside, guided)
 	writePiFile(t, filepath.Join(agentDir, "subagents", "linked.md"), clean)
-	if err := os.Symlink(outside, filepath.Join(agentDir, "agents", "linked.md")); err != nil {
-		t.Logf("symlinks unavailable: %v", err)
+	linked := filepath.Join(agentDir, "agents", "linked.md")
+	_ = os.Symlink(outside, linked)
+	if paths := PiCodeGraphPaths(home, workspace); !slices.Contains(paths, global) || slices.Contains(paths, linked) {
+		t.Errorf("backup paths = %v, want the hidden file sync edits and not the link", paths)
 	}
 
 	options := PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true, EffectiveMCPProbe: piProbeForTest}
