@@ -889,13 +889,13 @@ func PiCodeGraphPaths(homeDir, workspaceDir string) []string {
 	for _, child := range children {
 		result = append(result, child.Target)
 	}
-	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir) // read without error above
-	for _, child := range candidates {                                       // sync also edits hidden copies it can read
-		if info, err := os.Lstat(child.Source); err != nil || child.PackageOwned || !info.Mode().IsRegular() {
+	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir)
+	for _, child := range candidates { // sync also writes hidden copies and those it uncovers
+		if info, err := os.Lstat(child.Target); err == nil && !info.Mode().IsRegular() {
 			continue
 		}
-		if _, err := os.ReadFile(child.Source); err == nil {
-			result = append(result, child.Source)
+		if _, err := os.ReadFile(child.Target); err == nil || os.IsNotExist(err) {
+			result = append(result, child.Target)
 		}
 	}
 	slices.Sort(result)
