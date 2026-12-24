@@ -831,10 +831,12 @@ func inspectPiCodeGraph(homeDir, workspaceDir string) (AgentStatusKind, string, 
 		if legacyassets.IsRetiredPiAgentPath(paths.AgentDir, child.Target) {
 			continue
 		}
-		body, err := os.ReadFile(child.Target)
-		if os.IsNotExist(err) { // a package child without a shell has no overlay
-			body, err = os.ReadFile(child.Source)
+		path := child.Target
+		source, _ := os.ReadFile(child.Source)
+		if tools, parseable, _ := piChildTools(string(source)); !piChildTakesGuidance(tools, parseable) {
+			path = child.Source // sync gives a package child without a shell no overlay
 		}
+		body, err := os.ReadFile(path)
 		if err != nil {
 			return AgentStatusMissing, fmt.Sprintf("cannot read Pi child %q: %v", child.Name, err), reports
 		}
