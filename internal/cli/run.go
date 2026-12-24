@@ -4652,6 +4652,7 @@ func routingGuidanceOptions(homeDir, workspaceDir string, adapter agents.Adapter
 // and sync, workspace guidance stays monolithic, and claudeModules, the former
 // Claude opt-in, changes nothing. The Claude ledger is always looked up, so a
 // ledger that cannot be inspected is an error with or without the opt-in.
+// OpenCode's review skill is delivered in the same scope.
 //
 // The routing step and the install/sync snapshot planner both resolve through
 // here, so the snapshot covers the core, every module and the ledger. After a
@@ -4666,6 +4667,10 @@ func scopedRoutingGuidanceOptions(homeDir, workspaceDir string, scope InstallSco
 	}
 	if adapter.Agent() == model.AgentCodex {
 		options.CodexGlobalModules = true
+		return options, nil
+	}
+	if adapter.Agent() == model.AgentOpenCode {
+		options.OpenCodeReviewSkill = true
 		return options, nil
 	}
 	if adapter.Agent() != model.AgentClaudeCode {

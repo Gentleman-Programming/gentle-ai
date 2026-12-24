@@ -210,6 +210,11 @@ func TestInstallAndSyncDeliverOrchestratorOnceForEveryRuntime(t *testing.T) {
 				guidance = reconstructInstalledGuidance(t, home, prompt, agentguidance.CodexGlobalModulePaths)
 			} else if agent == model.AgentClaudeCode {
 				guidance = reconstructInstalledGuidance(t, home, prompt, agentguidance.ClaudeGlobalModulePaths)
+			} else if agent == model.AgentOpenCode {
+				_, before, _ := strings.Cut(prompt, "On demand: before you run")
+				pointer, _, _ := strings.Cut(before, "\n")
+				_, lifecycle, _ := strings.Cut(readTextFile(t, filepath.Join(filepath.Dir(path), "skills", "gentle-ai-review", "SKILL.md")), "# Gentle AI review lifecycle\n\n")
+				guidance = strings.Replace(prompt, "On demand: before you run"+pointer+"\n", lifecycle, 1)
 			}
 			if got := strings.Count(guidance, strings.TrimSpace(rendered)); got != 1 {
 				t.Fatalf("installed prompt carries the orchestrator %d times, want 1:\n%s", got, prompt)

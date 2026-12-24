@@ -86,6 +86,10 @@ type RoutingOptions struct {
 	// modules. CLI install and sync enable it by default only for global Codex;
 	// workspace Codex guidance remains monolithic.
 	CodexGlobalModules bool
+	// OpenCodeReviewSkill moves the review lifecycle to a native OpenCode skill
+	// when the settings document is the user-global one. Only a caller
+	// installing the global scope may set it.
+	OpenCodeReviewSkill bool
 }
 
 // InjectRoutingWithOptions installs the organic routing guidance for one
@@ -148,6 +152,7 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 	// every critical policy, and the modules it points at.
 	var orchestrator string
 	var modules []orchestratorModule
+	var skillWrite filemerge.WriteResult
 	switch {
 	case delivery.kind == deliveryOrchestratorModules:
 		// Pointers name the absolute directory of the planned module paths.
@@ -156,6 +161,19 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 			return Result{}, err
 		}
 		orchestrator, modules = bundle.core, bundle.modules
+	case delivery.kind == deliveryOrchestratorPrompt && len(delivery.paths) > 1:
+		core, skill, err := buildOpenCodeReviewSkill(options.ReviewContract)
+		if err != nil {
+			return Result{}, err
+		}
+		// The skill first: a prompt must never point at one that is not there.
+		skillWrite, err = filemerge.WriteFileAtomic(delivery.paths[1], []byte(skill), 0o644)
+		if err == nil {
+			orchestrator = core
+			break
+		}
+		delivery.paths, delivery.modulesBlocked = delivery.paths[:1], err
+		fallthrough
 	case agent != model.AgentPi:
 		orchestrator, err = RenderOrchestratorWithSource(agent, options.ReviewContract, options.OrchestratorCapability)
 		if err != nil {
@@ -176,7 +194,12 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 
 	switch delivery.kind {
 	case deliveryOrchestratorPrompt:
-		return injectOrchestratorPrompt(delivery, agent, merge)
+		if delivery.modulesBlocked != nil {
+			log.Printf("OpenCode review skill not installed, keeping the full review contract in %s: %v", delivery.paths[0], delivery.modulesBlocked)
+		}
+		result, err := injectOrchestratorPrompt(delivery, agent, merge)
+		result.Changed = result.Changed || skillWrite.Changed
+		return result, err
 	case deliveryJinjaModule:
 		return injectJinjaModule(targetDir, delivery, agent, merge)
 	case deliveryOrchestratorModules:
@@ -253,6 +276,8 @@ type routingDeliveryKind int
 const (
 	deliveryPromptSection routingDeliveryKind = iota
 	deliveryJinjaModule
+	// deliveryOrchestratorPrompt paths are the settings document and, when its
+	// prompt points at it, the OpenCode review skill.
 	deliveryOrchestratorPrompt
 	// deliveryOrchestratorModules is a user-global core plus modules; its paths
 	// are the core, every known module name and the ledger.
@@ -298,7 +323,17 @@ func resolveRoutingDelivery(targetDir string, agent model.AgentID, options Routi
 		if strings.TrimSpace(settingsPath) == "" {
 			return routingDelivery{}, fmt.Errorf("%w: adapter %q exposes no settings path", ErrInvalidTarget, agent)
 		}
-		return routingDelivery{kind: deliveryOrchestratorPrompt, adapter: adapter, paths: []string{settingsPath}}, nil
+		delivery := routingDelivery{kind: deliveryOrchestratorPrompt, adapter: adapter, paths: []string{settingsPath}}
+		// Any other settings document keeps the full text: a project's can reach
+		// people who do not have the skill.
+		if agent == model.AgentOpenCode && options.OpenCodeReviewSkill && filepath.Dir(settingsPath) == adapter.GlobalConfigDir(targetDir) {
+			skillPath, err := OpenCodeReviewSkillPath(targetDir)
+			if err == nil {
+				delivery.paths = append(delivery.paths, skillPath)
+			}
+			delivery.modulesBlocked = err
+		}
+		return delivery, nil
 
 	case adapter.SystemPromptStrategy() == model.StrategyJinjaModules:
 		bootstrapper, ok := adapter.(templateBootstrapper)
@@ -509,7 +544,7 @@ func injectOrchestratorPrompt(delivery routingDelivery, agent model.AgentID, mer
 		return Result{}, err
 	}
 
-	return Result{Changed: writeResult.Changed, Files: []string{settingsPath}}, nil
+	return Result{Changed: writeResult.Changed, Files: delivery.paths}, nil
 }
 
 // managedOrchestratorPrompt reads the current prompt of the managed

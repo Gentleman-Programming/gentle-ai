@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -23,5 +24,16 @@ func TestCodexModulePathsAreIncludedInUpgradeBackup(t *testing.T) {
 		if !slices.Contains(got, path) {
 			t.Errorf("upgrade backup is missing Codex module path %q", path)
 		}
+	}
+}
+
+func TestOpenCodeReviewSkillIsIncludedInUpgradeBackup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OPENCODE_CONFIG_DIR", "")
+	if err := state.Write(home, state.InstallState{InstalledAgents: []string{string(model.AgentOpenCode)}, SelectionConfigured: true}); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, ".config", "opencode", "skills", "gentle-ai-review", "SKILL.md"); !slices.Contains(configPathsForBackup(home), want) {
+		t.Errorf("upgrade backup is missing %q", want)
 	}
 }

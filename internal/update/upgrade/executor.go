@@ -324,6 +324,10 @@ func managedAgentBackupPaths(homeDir string, adapter agents.Adapter, diagnostics
 		// settings path, which honors an absolute OPENCODE_CONFIG_DIR; the
 		// snapshot must resolve it the same way.
 		add(opencodedefault.OwnershipPath(opencode.EffectiveSettingsPath(homeDir, "")))
+		// It also writes the review skill, unless something of the user is there.
+		if path, err := agentguidance.OpenCodeReviewSkillPath(homeDir); err == nil {
+			add(path)
+		}
 		add(
 			filepath.Join(homeDir, ".config", "opencode", "tui-plugins", "gentle-logo.tsx"),
 			filepath.Join(homeDir, ".config", "opencode", "tui.json"),
