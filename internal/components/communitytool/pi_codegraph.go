@@ -889,8 +889,10 @@ func PiCodeGraphPaths(homeDir, workspaceDir string) []string {
 		result = append(result, child.Target)
 	}
 	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir)
-	for _, child := range candidates { // sync also writes hidden copies and those it uncovers
-		if newPiJournal(piCodeGraphAllowedRoots(paths, workspaceDir)...).validate(child.Target) != nil {
+	journal := newPiJournal(piCodeGraphAllowedRoots(paths, workspaceDir)...)
+	// Sync also writes hidden copies and those it uncovers, but none behind a link.
+	for _, child := range candidates {
+		if dir, err := os.Lstat(filepath.Dir(child.Target)); err == nil && !dir.IsDir() || journal.validate(child.Target) != nil {
 			continue
 		}
 		if _, err := os.ReadFile(child.Target); err == nil || os.IsNotExist(err) {
