@@ -363,9 +363,9 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 		if child.PackageOwned || legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) || journal.validate(child.Target) != nil {
 			continue
 		}
-		body, _ := os.ReadFile(child.Target) // an unreadable file proves nothing about its tools
+		body, err := os.ReadFile(child.Target)
 		tools, parseable, malformed := piChildTools(string(body))
-		if malformed || piChildTakesGuidance(tools, parseable) {
+		if err != nil || malformed || piChildTakesGuidance(tools, parseable) {
 			continue
 		}
 		if err := releasePiChildGuidance(child.Target, body, owned, journal, changed); err != nil {
