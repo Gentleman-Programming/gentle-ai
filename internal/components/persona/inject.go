@@ -766,11 +766,12 @@ func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames
 		}
 	}
 
-	merge := filemerge.MergeJSONObjects
+	var merged []byte
 	if preservesJSONComments(path, baseJSON) {
-		merge = filemerge.MergeOpenCodeJSONCObjects
+		merged, err = filemerge.MergeOpenCodeJSONCObjects(baseJSON, overlay)
+	} else {
+		merged, err = filemerge.MergeJSONObjectsForPath(path, baseJSON, overlay)
 	}
-	merged, err := merge(baseJSON, overlay)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}

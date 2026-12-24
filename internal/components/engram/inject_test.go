@@ -1663,45 +1663,36 @@ func TestInjectCursorMergesEngramToSettings(t *testing.T) {
 	}
 }
 
-func TestInjectCursorWithMalformedMCPJsonRecovery(t *testing.T) {
-	// Real Windows users may have a ~/.cursor/mcp.json that starts with non-JSON
-	// content (e.g. "allow: all" or just "a"). The installer should recover by
-	// treating the broken file as {} and proceeding with the overlay merge.
-	home := t.TempDir()
-
+// A file Engram cannot parse belongs to the user: it is refused by name and
+// kept byte for byte, not replaced by the managed entry (#5975).
+func TestInjectRefusesMalformedUserFile(t *testing.T) {
 	cursorAdapter, err := agents.NewAdapter("cursor")
 	if err != nil {
 		t.Fatalf("NewAdapter(cursor) error = %v", err)
 	}
+	home := t.TempDir()
+	for _, tc := range []struct {
+		adapter agents.Adapter
+		path    string
+	}{
+		{cursorAdapter, cursorAdapter.MCPConfigPath(home, "engram")},
+		{opencodeAdapter(), opencodeAdapter().SettingsPath(home)},
+	} {
+		t.Run(string(tc.adapter.Agent()), func(t *testing.T) {
+			if err := os.MkdirAll(filepath.Dir(tc.path), 0o755); err != nil {
+				t.Fatalf("MkdirAll error = %v", err)
+			}
+			if err := os.WriteFile(tc.path, []byte("allow: all"), 0o644); err != nil {
+				t.Fatalf("WriteFile(malformed file) error = %v", err)
+			}
 
-	// Pre-create ~/.cursor/mcp.json with invalid (non-JSON) content.
-	mcpPath := cursorAdapter.MCPConfigPath(home, "engram")
-	if err := os.MkdirAll(filepath.Dir(mcpPath), 0o755); err != nil {
-		t.Fatalf("MkdirAll error = %v", err)
-	}
-	if err := os.WriteFile(mcpPath, []byte("allow: all"), 0o644); err != nil {
-		t.Fatalf("WriteFile(malformed mcp.json) error = %v", err)
-	}
-
-	result, injectErr := Inject(home, cursorAdapter)
-	if injectErr != nil {
-		t.Fatalf("Inject(cursor) with malformed mcp.json error = %v; want nil (should recover)", injectErr)
-	}
-	if !result.Changed {
-		t.Fatalf("Inject(cursor) changed = false; want true")
-	}
-
-	content, err := os.ReadFile(mcpPath)
-	if err != nil {
-		t.Fatalf("ReadFile(mcp.json) error = %v", err)
-	}
-
-	text := string(content)
-	if !strings.Contains(text, `"mcpServers"`) {
-		t.Fatalf("mcp.json missing mcpServers key after recovery; got:\n%s", text)
-	}
-	if !strings.Contains(text, `"engram"`) {
-		t.Fatalf("mcp.json missing engram server after recovery; got:\n%s", text)
+			if _, err := Inject(home, tc.adapter); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", tc.path)) {
+				t.Fatalf("Inject() error = %v, want a refusal naming %q", err, tc.path)
+			}
+			if content, err := os.ReadFile(tc.path); err != nil || string(content) != "allow: all" {
+				t.Fatalf("malformed file changed: %q, %v", content, err)
+			}
+		})
 	}
 }
 
