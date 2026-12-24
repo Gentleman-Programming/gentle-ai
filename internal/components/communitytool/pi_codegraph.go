@@ -383,9 +383,8 @@ func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]
 // back: removing it here would uncover a child that sync may not be able to use.
 func releasePiChildGuidance(path string, body []byte, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
 	owned, exists := children[path]
-	untouched := exists && !owned.Adopted && owned.AfterHash == hashPiBytes(body)
 	clean := stripReleasedPiGuidance(string(body))
-	if untouched && !owned.Overlay && owned.Before != nil {
+	if exists && !owned.Adopted && !owned.Overlay && owned.Before != nil && owned.AfterHash == hashPiBytes(body) {
 		clean = stripReleasedPiGuidance(*owned.Before) // the exact bytes the package shipped
 	}
 	if clean != string(body) {
@@ -394,10 +393,10 @@ func releasePiChildGuidance(path string, body []byte, children map[string]piCode
 		}
 		changed[path] = struct{}{}
 	}
-	if untouched && owned.Overlay {
-		children[path] = owned.withAfter(clean)
-	} else {
+	if !owned.Overlay {
 		delete(children, path)
+	} else if stripReleasedPiGuidance(owned.After) == clean {
+		children[path] = owned.withAfter(clean)
 	}
 	return nil
 }

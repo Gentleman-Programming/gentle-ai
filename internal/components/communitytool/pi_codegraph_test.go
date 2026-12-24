@@ -2,6 +2,7 @@ package communitytool
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -240,8 +241,8 @@ func TestPiCodeGraphOverlayWithoutShellKeepsHidingWhatItHid(t *testing.T) {
 	conflict := "---\ntools: read\n---\nmine\n" + piCodeGraphToolBlock
 	withShell := "---\ntools: bash\n---\nmine\n"
 	for name, tc := range map[string]struct {
-		hidden string
-		before *string
+		hidden, body string
+		before       *string
 	}{
 		"link":                 {hidden: "link"},
 		"malformed":            {hidden: malformed},
@@ -249,6 +250,7 @@ func TestPiCodeGraphOverlayWithoutShellKeepsHidingWhatItHid(t *testing.T) {
 		"replaced malformed":   {before: &malformed},
 		"replaced conflicting": {before: &conflict},
 		"replaced with shell":  {before: &withShell},
+		"cleaned by hand":      {before: &withShell, body: clean},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -261,7 +263,7 @@ func TestPiCodeGraphOverlayWithoutShellKeepsHidingWhatItHid(t *testing.T) {
 				}
 			}
 			old := oldPiChildForTest(clean)
-			writePiFile(t, overlay, old)
+			writePiFile(t, overlay, cmp.Or(tc.body, old))
 			writePiManifestForTest(t, home, piCodeGraphManifest{Children: map[string]piCodeGraphOwnedFile{overlay: (piCodeGraphOwnedFile{Before: tc.before, Overlay: true}).withAfter(old)}})
 			options := PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piProbeForTest}
 			for _, changed := range []bool{true, false} {
