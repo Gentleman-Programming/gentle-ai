@@ -19,22 +19,11 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	t.Setenv("CODEX_THREAD_ID", session)
 	hook := func(event, source, prompt string) {
 		t.Helper()
-		f, err := os.CreateTemp(t.TempDir(), "event")
-		if err != nil {
+		var in, out bytes.Buffer
+		if err := json.NewEncoder(&in).Encode(map[string]string{"hook_event_name": event, "session_id": session, "source": source, "prompt": prompt, "cwd": repo}); err != nil {
 			t.Fatal(err)
 		}
-		defer f.Close()
-		if err = json.NewEncoder(f).Encode(map[string]string{"hook_event_name": event, "session_id": session, "source": source, "prompt": prompt, "cwd": repo}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = f.Seek(0, 0); err != nil {
-			t.Fatal(err)
-		}
-		old := os.Stdin
-		os.Stdin = f
-		defer func() { os.Stdin = old }()
-		var buf bytes.Buffer
-		if err = RunReviewMode([]string{"session-hook"}, &buf); err != nil {
+		if err := runSessionHook(&in, &out); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,6 +45,24 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	const allow = "Allow RDD reviews for this session"
 	hook("UserPromptSubmit", "", allow)
 	// A session grant cannot retroactively answer an outstanding question.
+	ask(repo, "before", "codex")
+	path, err := sessionConsentPath(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Losing access must neither authorize START nor issue an untracked question.
+	asked := path + ".asked"
+	if err := os.Rename(asked, asked+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-before", "--consent", "relay"})
+	var failure bytes.Buffer
+	if err := RunReview(unavailable, &failure); err == nil || bytes.Contains(failure.Bytes(), []byte(reviewConsentActionRequired)) {
+		t.Fatalf("unavailable question history must stop START: %v %s", err, failure.String())
+	}
+	if err := os.Rename(asked+".offline", asked); err != nil {
+		t.Fatal(err)
+	}
 	ask(repo, "before", "codex")
 	decline := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-decline", "--consent", "declined"})
 	var declined ReviewFacadeStartResult
@@ -84,46 +91,32 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	second := initReviewCLIRepo(t)
 	writeReviewStartCandidate(t, second, "scripts/next.sh", "echo next\n", 0o644)
 	ask(second, "repo", "codex")
-	path, err := sessionConsentPath(session)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Simulate a slow grant writer completing after revocation or shutdown.
-	stale, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	finishLate := func() {
+	finishLate := func(event, source, prompt string) {
 		t.Helper()
+		stale, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hook(event, source, prompt)
 		if err := os.WriteFile(path, stale, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	hook("UserPromptSubmit", "", "Ask before RDD reviews")
-	finishLate()
+	finishLate("UserPromptSubmit", "", "Ask before RDD reviews")
 	ask(repo, "revoked", "codex")
 	hook("UserPromptSubmit", "", allow)
-	stale, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hook("SessionStart", "resume", "")
-	finishLate()
+	finishLate("SessionStart", "resume", "")
 	ask(repo, "resumed", "codex")
 	hook("UserPromptSubmit", "", allow)
-	stale, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Hold the generation open exactly as a concurrent grant reader can.
 	reader, err := os.Open(path + ".active")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	hook("SessionEnd", "", "")
+	finishLate("SessionEnd", "", "")
 	reader.Close()
-	finishLate()
 	ask(repo, "ended", "codex")
 	hook("SessionStart", "startup", "")
 	hook("UserPromptSubmit", "", allow)

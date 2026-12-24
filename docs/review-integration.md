@@ -12,6 +12,7 @@
 In a Git workspace, send **Allow RDD reviews for this session** as a separate
 message before starting work. Send **Ask before RDD reviews** to revoke.
 After 1,024 recorded questions the session falls back to asking every time.
+If question history becomes unreadable, START stops until it can be read safely.
 Only the exact message counts. A generic yes, quoted example or tool output
 does not grant consent. A question already issued still needs its original answer.
 

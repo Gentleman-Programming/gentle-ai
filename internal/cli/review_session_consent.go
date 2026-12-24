@@ -63,36 +63,37 @@ func sessionAllowsReview(root, target string) (bool, error) {
 	}
 	grant := readSessionValue(path)
 	generation := readSessionValue(path + ".active")
-	if generation == "" || target == "" {
-		return false, nil
-	}
 	// An opt-in is prospective. Remember only question fingerprints, never
 	// answers. Keep them across revocation and compaction until session end.
 	asked := path + ".asked"
 	key := sessionScope(target, root)
 	const questionLimit = 1024 * 64
-	if info, err := os.Lstat(asked); err == nil && (!info.Mode().IsRegular() || info.Size() >= questionLimit) {
-		// Fail closed rather than evicting a question that still needs an answer.
+	info, err := os.Lstat(asked)
+	if generation == "" && errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if grant == sessionScope(generation, root) {
-		f, err := os.Open(asked)
-		if errors.Is(err, os.ErrNotExist) {
-			return true, nil
-		}
-		if err != nil {
-			return false, nil
-		}
-		defer f.Close()
-		data, err := io.ReadAll(io.LimitReader(f, questionLimit))
-		return err == nil && len(data) < questionLimit && len(data)%64 == 0 && !strings.Contains(string(data), key), nil
+	if err != nil || !info.Mode().IsRegular() || info.Size()%64 != 0 {
+		return false, errors.New("review question history unavailable; restore it before retrying START")
 	}
-	f, err := os.OpenFile(asked, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(asked, os.O_RDWR|os.O_APPEND, 0600)
 	if err != nil {
 		return false, err
 	}
-	_, err = io.WriteString(f, key)
-	return false, errors.Join(err, f.Close())
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, questionLimit))
+	if err != nil || int64(len(data)) < min(info.Size(), questionLimit) || len(data)%64 != 0 {
+		return false, errors.New("incomplete review question history; retry START")
+	}
+	if len(data) == questionLimit || strings.Contains(string(data), key) {
+		return false, nil
+	}
+	if generation != "" && target != "" && grant == sessionScope(generation, root) {
+		return true, nil
+	}
+	if _, err = io.WriteString(f, key); err != nil {
+		return false, err
+	}
+	return false, f.Sync()
 }
 
 // Invalidate before cleanup. Windows may deny rename or removal while a
@@ -162,6 +163,16 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	if event.Event == "SessionStart" || event.Prompt == revokeSessionPrompt {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
+		}
+		if event.Event == "SessionStart" {
+			// Only session initialization may create the question history.
+			if f, err := os.OpenFile(path+".asked", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+				if err := f.Close(); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrExist) {
+				return err
+			}
 		}
 		var nonce [32]byte
 		rand.Read(nonce[:])
