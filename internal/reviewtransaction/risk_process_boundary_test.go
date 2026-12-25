@@ -18,7 +18,7 @@ func TestProcessBoundaryInspectionIsBatchedAndBounded(t *testing.T) {
 	snapshot, _ := (SnapshotBuilder{Repo: repo}).Build(context.Background(), Target{Kind: TargetCurrentChanges, IntendedUntracked: paths})
 	original, inspections := gitCommandContext, 0
 	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if len(args) > 3 && (args[3] == "ls-tree" || args[3] == "grep" || args[3] == "show") {
+		if sub := gitSubcommandFromArgs(args); sub == "ls-tree" || sub == "grep" || sub == "show" {
 			inspections++
 		}
 		return original(ctx, name, args...)

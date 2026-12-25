@@ -2009,7 +2009,7 @@ func runGitCapturedRangeWithTimeout(ctx context.Context, repo string, extraEnv [
 	}
 	commandContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	command := gitCommandContext(commandContext, "git", append([]string{"--no-replace-objects", "-C", repo}, args...)...)
+	command := gitCommandContext(commandContext, "git", append(append([]string{"--no-replace-objects", "-C", repo}, neutralizeRepoConfigPins()...), args...)...)
 	command.Cancel = nil
 	command.WaitDelay = gitCommandWaitDelay
 	command.Env = sanitizedGitEnvironmentForRun(os.Environ(), extraEnv, isolateConfig)
@@ -2151,6 +2151,21 @@ func (output *boundedGitOutput) Bytes() []byte { return output.buffer.Bytes() }
 
 func sanitizedGitEnvironment(environment, extra []string) []string {
 	return sanitizedGitEnvironmentForRun(environment, extra, false)
+}
+
+// neutralizeRepoConfigPins returns command-line `-c` overrides that take
+// precedence over the candidate repo's local .git/config, disabling the config
+// keys that can spawn commands during a review git operation (#6053).
+// core.fsmonitor runs on ls-files/diff/status — the read-only inventory reads
+// review performs — so a candidate repo could otherwise execute an arbitrary
+// fsmonitor command. It is pinned off here. Other execution-capable keys are
+// not pinned to empty values (git would try to spawn an empty command); the
+// review's diff reads already pass --no-ext-diff/--no-textconv, and pager output
+// is captured (never a tty), so those vectors are not reached.
+func neutralizeRepoConfigPins() []string {
+	return []string{
+		"-c", "core.fsmonitor=false",
+	}
 }
 
 func sanitizedGitEnvironmentForRun(environment, extra []string, isolateConfig bool) []string {
