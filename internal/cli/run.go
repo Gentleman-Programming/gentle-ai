@@ -54,6 +54,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/planner"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/verify"
 )
 
@@ -230,7 +231,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("prepare OpenCode background activation: %w", err)
 	}
-	piBackground, err := resolvePiBackgroundCLI(flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
+	piBackground, err := resolvePiBackgroundCLI(homeDir, containsAgent(resolved.Agents, model.AgentPi), flags.PiBackgroundSubagentsSet, flags.PiBackgroundSubagents, persistedState)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -265,6 +266,11 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 
 	if input.DryRun {
 		return result, nil
+	}
+	if flags.NoTelemetry {
+		if err := telemetry.SetEnabled(homeDir, false); err != nil {
+			return result, fmt.Errorf("save telemetry opt-out: %w", err)
+		}
 	}
 	if err := validateCallerEngramRuns(resolved.OrderedComponents); err != nil {
 		return result, err
@@ -380,9 +386,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	if background.Persist != "" {
 		newState.BackgroundIntent = background.Persist
 	}
-	if piBackground.Persist != "" {
-		newState.PiBackgroundIntent = piBackground.Persist
-	}
+	newState.RecordPiBackground(piBackground.Persist)
 	writer, err := deriveManagedAssetWriter()
 	if err != nil {
 		return result, rollbackPostApplyError(orchestrator, result.Execution, fmt.Errorf("derive managed asset writer identity: %w", err))
@@ -448,9 +452,7 @@ func mergeFullInstallState(existing, fresh state.InstallState) state.InstallStat
 	if fresh.BackgroundIntent != "" {
 		merged.BackgroundIntent = fresh.BackgroundIntent
 	}
-	if fresh.PiBackgroundIntent != "" {
-		merged.PiBackgroundIntent = fresh.PiBackgroundIntent
-	}
+	merged.RecordPiBackground(fresh.PiBackgroundIntent)
 	return merged
 }
 
@@ -530,9 +532,7 @@ func mergeExplicitAgentInstallState(homeDir string, newState state.InstallState,
 	if newState.BackgroundIntent != "" {
 		merged.BackgroundIntent = newState.BackgroundIntent
 	}
-	if newState.PiBackgroundIntent != "" {
-		merged.PiBackgroundIntent = newState.PiBackgroundIntent
-	}
+	merged.RecordPiBackground(newState.PiBackgroundIntent)
 	return merged, nil
 }
 
@@ -2517,12 +2517,12 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 	}
 	specs := opencodeagents.Parity(agent)
 	agentsOverlay := make(map[string]any, len(specs))
+	// Use the merge's view of the config. For malformed input, leave recovery or
+	// refusal to the existing JSON/JSONC merge policy.
+	root, _ := filemerge.UnmarshalJSONObject(raw)
+	agents, _ := root["agent"].(map[string]any)
 	for _, spec := range specs {
 		if spec.Name == "gentle-ai-worker" {
-			// Use the merge's view of the config. For malformed input, leave
-			// recovery or refusal to the existing JSON/JSONC merge policy.
-			root, _ := filemerge.UnmarshalJSONObject(raw)
-			agents, _ := root["agent"].(map[string]any)
 			if existing, present := agents[spec.Name]; present {
 				entry, ok := existing.(map[string]any)
 				if !ok {
@@ -2549,6 +2549,17 @@ func installOpenCodeFamilyParityAgents(settingsPath string, agent model.AgentID)
 		entry, err := opencodeagents.Entry(spec)
 		if err != nil {
 			return false, err
+		}
+		if existing, ok := agents[spec.Name].(map[string]any); ok && spec.Name == "gentle-ai-explore" {
+			// The merge never loosens a deny. Releases through v5.3.1 wrote one for
+			// the explorer's shell; lift it only while the entry is still theirs.
+			owned, err := opencodeagents.Shape(spec.Name, existing)
+			if err != nil {
+				return false, err
+			}
+			if owned {
+				entry["permission"] = map[string]any{"__replace__": spec.Permission}
+			}
 		}
 		agentsOverlay[spec.Name] = entry
 	}
@@ -4597,7 +4608,9 @@ func componentPathsWithWorkspaceScoped(homeDir, workspaceDir string, scope Insta
 		}
 	}
 
-	return paths
+	// An adapter returns "" for a file its agent does not have (Conductor is
+	// detection-only). That is not a path to back up or verify (issue #6556).
+	return slices.DeleteFunc(paths, func(path string) bool { return path == "" })
 }
 
 // effectiveOpenCodeSettingsPath selects the one OpenCode settings authority for
@@ -4635,9 +4648,9 @@ func routingGuidanceOptions(homeDir, workspaceDir string, adapter agents.Adapter
 }
 
 // scopedRoutingGuidanceOptions extends routingGuidanceOptions with global-only
-// module delivery. Codex uses modules by default in global install and sync,
-// while workspace Codex stays monolithic. Claude continues its explicit pilot
-// opt-in and any installed pilot. The Claude ledger is always looked up, so a
+// module delivery. Codex and Claude use modules by default in global install
+// and sync, workspace guidance stays monolithic, and claudeModules, the former
+// Claude opt-in, changes nothing. The Claude ledger is always looked up, so a
 // ledger that cannot be inspected is an error with or without the opt-in.
 //
 // The routing step and the install/sync snapshot planner both resolve through
@@ -4658,11 +4671,10 @@ func scopedRoutingGuidanceOptions(homeDir, workspaceDir string, scope InstallSco
 	if adapter.Agent() != model.AgentClaudeCode {
 		return options, nil
 	}
-	pilot, err := agentguidance.ClaudeGlobalModulePaths(homeDir)
-	if err != nil {
+	if _, err := agentguidance.ClaudeGlobalModulePaths(homeDir); err != nil {
 		return agentguidance.RoutingOptions{}, fmt.Errorf("detect installed Claude module pilot: %w", err)
 	}
-	options.ClaudeGlobalModules = claudeModules || len(pilot) > 0
+	options.ClaudeGlobalModules = true
 	return options, nil
 }
 

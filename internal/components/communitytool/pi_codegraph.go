@@ -223,6 +223,9 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 	if err = releaseStalePiChildren(paths.AgentDir, manifest.Children, journal, changed); err != nil {
 		return result, err
 	}
+	if err = releasePiChildrenWithoutShell(options, manifest.Children, journal, changed); err != nil {
+		return result, err
+	}
 	children, err := piagent.DiscoverCodeGraphChildren(options.HomeDir, options.WorkspaceDir)
 	if err != nil {
 		return result, err
@@ -261,6 +264,11 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 			result.Children = append(result.Children, child)
 			continue
 		}
+		child.Tools, child.Guidance = tools, piChildTakesGuidance(tools, parseable)
+		if !child.Guidance {
+			result.Children = append(result.Children, child)
+			continue
+		}
 		updated, renderErr := renderPiChild(string(body), tools, child.Classification == PiChildCompatible)
 		if renderErr != nil {
 			return result, fmt.Errorf("render Pi child %q: %w", child.Name, renderErr)
@@ -281,10 +289,6 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 				return result, writeErr
 			}
 			changed[discovered.Target] = struct{}{}
-		}
-		child.Tools, child.Guidance = tools, true
-		if child.Classification == "" {
-			child.Classification = PiChildGuidanceOnly
 		}
 		if !exists {
 			adopted := !discovered.PackageOwned && updated == string(body)
@@ -337,6 +341,78 @@ func ReconcilePiCodeGraph(options PiCodeGraphOptions) (result PiCodeGraphResult,
 	slices.Sort(result.Files)
 	result.Changed = len(result.Files) > 0
 	return result, nil
+}
+
+// piChildTakesGuidance reports whether a child can follow the CodeGraph
+// guidance, which orders shell commands. Only an explicit tool list proves that
+// a child has no shell.
+func piChildTakesGuidance(tools []string, parseable bool) bool {
+	return !parseable || slices.Contains(tools, "bash")
+}
+
+// releasePiChildrenWithoutShell cleans hidden copies too, since the Pi package
+// updates them. A file it cannot use or write stays: earlier releases synced next
+// to it.
+func releasePiChildrenWithoutShell(options PiCodeGraphOptions, owned map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
+	children, err := piagent.CodeGraphChildCandidates(options.HomeDir, options.WorkspaceDir)
+	if err != nil {
+		return err
+	}
+	agentDir := piagent.CodeGraphPaths(options.HomeDir).AgentDir
+	for _, child := range children {
+		if child.PackageOwned || legacyassets.IsRetiredPiAgentPath(agentDir, child.Target) || journal.validate(child.Target) != nil {
+			continue
+		}
+		body, err := os.ReadFile(child.Target)
+		tools, parseable, malformed := piChildTools(string(body))
+		if err != nil || malformed || piChildTakesGuidance(tools, parseable) {
+			continue
+		}
+		if err := releasePiChildGuidance(child.Target, body, owned, journal, changed); err != nil {
+			if now, readErr := os.ReadFile(child.Target); readErr != nil || string(now) != string(body) {
+				return err
+			}
+			delete(journal.before, child.Target) // nothing to roll back
+		}
+	}
+	return nil
+}
+
+// releasePiChildGuidance removes the guidance a release shipped from a child that
+// has no shell. An overlay stays and stays owned, so uninstall still takes it
+// back: removing it here would uncover a child that sync may not be able to use.
+func releasePiChildGuidance(path string, body []byte, children map[string]piCodeGraphOwnedFile, journal *piJournal, changed map[string]struct{}) error {
+	owned, exists := children[path]
+	clean := stripReleasedPiGuidance(string(body))
+	if exists && !owned.Adopted && !owned.Overlay && owned.Before != nil && owned.AfterHash == hashPiBytes(body) {
+		clean = stripReleasedPiGuidance(*owned.Before) // the exact bytes the package shipped
+	}
+	if clean != string(body) {
+		if err := journal.write(path, []byte(clean)); err != nil {
+			return err
+		}
+		changed[path] = struct{}{}
+	}
+	if !owned.Overlay {
+		delete(children, path)
+	} else if strings.TrimRight(stripReleasedPiGuidance(owned.After), "\n") == strings.TrimRight(clean, "\n") {
+		children[path] = owned.withAfter(clean)
+	}
+	return nil
+}
+
+// stripReleasedPiGuidance undoes the guidance block renderPiChild appends, blank
+// line included, when its text is exactly one a release shipped.
+func stripReleasedPiGuidance(body string) string {
+	before, rest, found := strings.Cut(body, "\n\n"+piCodeGraphGuidanceMarker+"\n")
+	if !found {
+		return body
+	}
+	text, after, found := strings.Cut(rest, "\n"+piCodeGraphEndMarker+"\n")
+	if !found || !IsReleasedCodeGraphGuidance(text) {
+		return body
+	}
+	return before + "\n" + after
 }
 
 func reconcilePiMCP(path string, journal *piJournal, changed map[string]struct{}, existing *piCodeGraphOwnedFile) (*piCodeGraphOwnedFile, error) {
@@ -490,7 +566,7 @@ func verifyPiCodeGraphCapabilityWithProbe(mcpPath string, children []PiCodeGraph
 		if child.Classification == PiChildMisconfigured {
 			return PiCodeGraphMCPVerification{}, fmt.Errorf("Pi child %q is misconfigured: %s", child.Name, child.Reason)
 		}
-		if child.Classification == PiChildUnavailable {
+		if child.Classification == PiChildUnavailable || !child.Guidance {
 			continue
 		}
 		body, err := os.ReadFile(child.Target)
@@ -739,7 +815,13 @@ func inspectPiCodeGraph(homeDir, workspaceDir string) (AgentStatusKind, string, 
 		if legacyassets.IsRetiredPiAgentPath(paths.AgentDir, child.Target) {
 			continue
 		}
-		body, err := os.ReadFile(child.Target)
+		source, _ := os.ReadFile(child.Source)
+		sourceTools, sourceParseable, _ := piChildTools(string(source))
+		path, guided := child.Target, piChildTakesGuidance(sourceTools, sourceParseable)
+		if !guided {
+			path = child.Source // sync gives a package child without a shell no overlay
+		}
+		body, err := os.ReadFile(path)
 		if err != nil {
 			return AgentStatusMissing, fmt.Sprintf("cannot read Pi child %q: %v", child.Name, err), reports
 		}
@@ -755,7 +837,7 @@ func inspectPiCodeGraph(homeDir, workspaceDir string) (AgentStatusKind, string, 
 		if classification != PiChildCompatible && strings.Contains(string(body), piCodeGraphToolMarker) {
 			return AgentStatusMissing, fmt.Sprintf("Pi child %q has stale CodeGraph tools without bash support", child.Name), reports
 		}
-		reports = append(reports, PiCodeGraphChild{Name: child.Name, Source: child.Source, Target: child.Target, Tools: tools, Classification: classification})
+		reports = append(reports, PiCodeGraphChild{Name: child.Name, Source: child.Source, Target: child.Target, Tools: tools, Classification: classification, Guidance: guided})
 	}
 	status, reason := inspectPiCodeGraphCapability(paths.MCPConfig, reports)
 	return status, reason, reports
@@ -793,6 +875,17 @@ func PiCodeGraphPaths(homeDir, workspaceDir string) []string {
 	}
 	for _, child := range children {
 		result = append(result, child.Target)
+	}
+	candidates, _ := piagent.CodeGraphChildCandidates(homeDir, workspaceDir)
+	journal := newPiJournal(piCodeGraphAllowedRoots(paths, workspaceDir)...)
+	// Sync also cleans hidden copies, but none behind a link.
+	for _, child := range candidates {
+		if dir, err := os.Lstat(filepath.Dir(child.Target)); err == nil && !dir.IsDir() || journal.validate(child.Target) != nil {
+			continue
+		}
+		if _, err := os.ReadFile(child.Target); err == nil {
+			result = append(result, child.Target)
+		}
 	}
 	slices.Sort(result)
 	return slices.Compact(result)

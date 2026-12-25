@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,21 @@ const PiConfigHomeEnv = "GENTLE_PI_CONFIG_HOME"
 // and is never overwritten.
 const piBackgroundPolicySchema = "gentle-pi.background-subagents/v1"
 
+// piBackgroundDefaultOnMarker is gentle-pi's marker file recording that its
+// one-time switch of a saved off to on no longer applies; the body matches
+// gentle-pi's writer byte for byte. It lives next to the policy file.
+const piBackgroundDefaultOnMarker = "background-subagents-default-on.json"
+
+var piBackgroundDefaultOnMarkerBody = []byte("{\"schema\":\"gentle-pi.background-subagents-default-on/v1\"}\n")
+
+// writePiBackgroundPolicy publishes the policy file and
+// syncPiBackgroundMarkerDir makes a newly created marker file durable. They
+// are package-level so tests can fail a write after it published.
+var (
+	writePiBackgroundPolicy   = filemerge.WriteFileAtomic
+	syncPiBackgroundMarkerDir = filemerge.SyncDir
+)
+
 // PiBackgroundResolveInput contains already-discovered sources. The resolver
 // is pure so loading state and reading the process environment remain caller
 // responsibilities.
@@ -38,12 +54,26 @@ type PiBackgroundResolveInput struct {
 	EnvSet       bool
 	EnvValue     string
 	PriorManaged model.PiBackgroundIntent
-	Interactive  bool
+	// DefaultOnApplied is gentle-ai's persisted state flag
+	// PiBackgroundDefaultOnApplied.
+	DefaultOnApplied bool
+	// GentlePiMarkerPresent reports gentle-pi's marker file in the config
+	// home the projection writes to.
+	GentlePiMarkerPresent bool
+	// GentlePiPolicy is the value of gentle-pi's managed policy file when it
+	// decodes strictly; empty when missing, foreign, malformed or unreadable.
+	GentlePiPolicy model.PiBackgroundIntent
+	// PiSelected reports that the run projects the policy for Pi. Only such a
+	// run applies the implicit one-time switch of a saved off (and the state
+	// flag it sets); an explicit CLI or env choice is persisted regardless.
+	PiSelected  bool
+	Interactive bool
 }
 
 // PiBackgroundResolution separates the winning intent from the concrete
 // runtime outcome. Persist is non-empty only for a newly supplied on/off
-// choice; prior state is consulted by auto but is never republished here.
+// choice or the one-time switch of a saved off to on; otherwise prior state
+// is consulted by auto but is never republished here.
 type PiBackgroundResolution struct {
 	Intent         model.PiBackgroundIntent
 	Effective      model.PiBackgroundIntent
@@ -57,8 +87,17 @@ type PiBackgroundResolution struct {
 
 // ResolvePiBackground applies CLI > non-empty env > prior managed state >
 // auto. Auto consults prior on/off state; only implicit unresolved auto
-// prompts interactively, while explicit auto stays auto without enabling.
-// Unresolved non-interactive auto resolves to off.
+// prompts interactively, while explicit auto stays auto without projecting.
+// Unresolved non-interactive auto resolves to on, gentle-pi's own default,
+// without projecting a file. An explicit CLI or env on/off is persisted in any
+// run. Only a run that projects for Pi applies the one-time switch: there, a
+// prior off saved before the default became on (DefaultOnApplied state
+// flag unset) is switched to on once and persisted; an explicit CLI or env
+// choice in the same run still wins. When gentle-pi's marker file exists, its
+// switch already ran, so gentle-ai adopts gentle-pi's current policy: on when
+// the policy file says on, otherwise (off, missing, foreign, malformed or
+// unreadable) the prior off is kept. Either way it is persisted, which sets
+// the state flag.
 func ResolvePiBackground(input PiBackgroundResolveInput) (PiBackgroundResolution, error) {
 	cliValue, err := parsePiBackgroundIntent("explicit CLI", string(input.CLIValue), input.CLISet)
 	if err != nil {
@@ -71,6 +110,11 @@ func ResolvePiBackground(input PiBackgroundResolveInput) (PiBackgroundResolution
 	prior, err := parsePiBackgroundIntent("prior managed state", string(input.PriorManaged), input.PriorManaged != "")
 	if err != nil {
 		return PiBackgroundResolution{}, err
+	}
+
+	unrecordedOff := input.PiSelected && prior == model.PiBackgroundOff && !input.DefaultOnApplied
+	if unrecordedOff && (!input.GentlePiMarkerPresent || input.GentlePiPolicy == model.PiBackgroundOn) {
+		prior = model.PiBackgroundOn
 	}
 
 	selected := model.PiBackgroundAuto
@@ -106,8 +150,11 @@ func ResolvePiBackground(input PiBackgroundResolveInput) (PiBackgroundResolution
 			result.Effective = model.PiBackgroundAuto
 			result.NeedsPrompt = true
 		} else {
-			result.Effective = model.PiBackgroundOff
+			result.Effective = model.PiBackgroundOn
 		}
+	}
+	if unrecordedOff && result.Persist == "" {
+		result.Persist = prior
 	}
 	return result, nil
 }
@@ -123,29 +170,89 @@ func parsePiBackgroundIntent(source, raw string, present bool) (model.PiBackgrou
 	return parsed, nil
 }
 
-func resolvePiBackgroundCLI(set bool, raw string, persisted state.InstallState) (PiBackgroundResolution, error) {
+func resolvePiBackgroundCLI(homeDir string, piSelected bool, set bool, raw string, persisted state.InstallState) (PiBackgroundResolution, error) {
 	envValue, envSet := os.LookupEnv(PiBackgroundSubagentsEnv)
+	gentlePi := readGentlePiBackground(homeDir)
 	return ResolvePiBackground(PiBackgroundResolveInput{
-		CLISet:       set,
-		CLIValue:     model.PiBackgroundIntent(raw),
-		EnvSet:       envSet,
-		EnvValue:     envValue,
-		PriorManaged: persisted.PiBackgroundIntent,
-		Interactive:  false,
+		CLISet:                set,
+		CLIValue:              model.PiBackgroundIntent(raw),
+		EnvSet:                envSet,
+		EnvValue:              envValue,
+		PriorManaged:          persisted.PiBackgroundIntent,
+		DefaultOnApplied:      persisted.PiBackgroundDefaultOnApplied,
+		GentlePiMarkerPresent: gentlePi.markerPresent,
+		GentlePiPolicy:        gentlePi.policy,
+		PiSelected:            piSelected,
+		Interactive:           false,
 	})
+}
+
+// gentlePiMarkerPath is gentle-pi's marker file next to a policy file path.
+// The reader and the projection writer both use it so they never diverge.
+func gentlePiMarkerPath(policyPath string) string {
+	return filepath.Join(filepath.Dir(policyPath), piBackgroundDefaultOnMarker)
+}
+
+// gentlePiBackground is what gentle-pi has on disk in the config home the
+// projection writes to.
+type gentlePiBackground struct {
+	markerPresent bool
+	policy        model.PiBackgroundIntent
+}
+
+// readGentlePiBackground reports gentle-pi's marker file and its current
+// policy. A marker entry that cannot be inspected counts as present, so an off
+// is never switched on unverified. The policy is read only with a marker and
+// only when it decodes as strictly as gentle-pi decodes it (exactly schema and
+// policy, schema v1, policy on or off); anything else reads as empty.
+func readGentlePiBackground(homeDir string) gentlePiBackground {
+	policyPath := piBackgroundPolicyPath(homeDir)
+	if _, err := os.Lstat(gentlePiMarkerPath(policyPath)); os.IsNotExist(err) {
+		return gentlePiBackground{}
+	}
+	result := gentlePiBackground{markerPresent: true}
+	raw, err := os.ReadFile(policyPath)
+	if err != nil {
+		return result
+	}
+	// Exact map keys: decoding into a struct would match "POLICY" or "Schema"
+	// case-insensitively, which gentle-pi rejects as malformed.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 {
+		return result
+	}
+	var schema, policy string
+	if json.Unmarshal(fields["schema"], &schema) != nil || json.Unmarshal(fields["policy"], &policy) != nil || schema != piBackgroundPolicySchema {
+		return result
+	}
+	if intent := model.PiBackgroundIntent(policy); intent == model.PiBackgroundOn || intent == model.PiBackgroundOff {
+		result.policy = intent
+	}
+	return result
 }
 
 // ResolvePiBackgroundInteractive resolves the TUI's environment and persisted
 // sources with interactive auto behavior. CLI flags are absent from the TUI
 // flow, so a missing prior and missing environment decision is the only case
-// that requests the TUI choice screen.
-func ResolvePiBackgroundInteractive(prior model.PiBackgroundIntent) (PiBackgroundResolution, error) {
+// that requests the TUI choice screen. The TUI resolves only for selections
+// that include Pi, so the run always projects for Pi.
+func ResolvePiBackgroundInteractive(prior model.PiBackgroundIntent, defaultOnApplied bool) (PiBackgroundResolution, error) {
 	envValue, envSet := os.LookupEnv(PiBackgroundSubagentsEnv)
+	// Without a home the projection has nowhere to write either; treat the
+	// marker file as present so an off is never switched on unverified.
+	gentlePi := gentlePiBackground{markerPresent: true}
+	if homeDir, err := osUserHomeDir(); err == nil {
+		gentlePi = readGentlePiBackground(homeDir)
+	}
 	return ResolvePiBackground(PiBackgroundResolveInput{
-		EnvSet:       envSet,
-		EnvValue:     envValue,
-		PriorManaged: prior,
-		Interactive:  true,
+		EnvSet:                envSet,
+		EnvValue:              envValue,
+		PriorManaged:          prior,
+		DefaultOnApplied:      defaultOnApplied,
+		GentlePiMarkerPresent: gentlePi.markerPresent,
+		GentlePiPolicy:        gentlePi.policy,
+		PiSelected:            true,
+		Interactive:           true,
 	})
 }
 
@@ -173,11 +280,12 @@ type piBackgroundProjectionPlan struct {
 	path   string
 	policy model.PiBackgroundIntent
 
-	applied     bool
-	changed     bool
-	priorExists bool
-	prior       []byte
-	skipReason  string
+	applied       bool
+	changed       bool
+	priorExists   bool
+	prior         []byte
+	skipReason    string
+	markerCreated bool
 }
 
 // preparePiBackgroundProjection returns nil when there is nothing to project:
@@ -196,7 +304,10 @@ func preparePiBackgroundProjection(homeDir string, resolution *PiBackgroundResol
 
 // Apply snapshots any existing managed file and writes the resolved policy.
 // A pre-existing file is only replaced when it carries the managed schema
-// marker; deactivation writes policy off instead of deleting user files.
+// field; deactivation writes policy off instead of deleting user files.
+// Like gentle-pi's own writer, it first writes gentle-pi's marker file so
+// gentle-pi's one-time switch never flips a projected off. A failed policy
+// write removes a marker file it created before returning the error.
 func (p *piBackgroundProjectionPlan) Apply() error {
 	desired, err := json.MarshalIndent(map[string]string{
 		"schema": piBackgroundPolicySchema,
@@ -219,10 +330,6 @@ func (p *piBackgroundProjectionPlan) Apply() error {
 			return nil
 		}
 		p.prior, p.priorExists = existing, true
-		if bytes.Equal(existing, desired) {
-			p.applied = true
-			return nil
-		}
 	} else if !os.IsNotExist(readErr) {
 		return fmt.Errorf("read managed Pi background policy %q: %w", p.path, readErr)
 	}
@@ -230,38 +337,108 @@ func (p *piBackgroundProjectionPlan) Apply() error {
 	if err := os.MkdirAll(filepath.Dir(p.path), 0o755); err != nil {
 		return fmt.Errorf("create managed Pi background policy directory: %w", err)
 	}
-	if _, err := filemerge.WriteFileAtomic(p.path, desired, 0o644); err != nil {
-		return fmt.Errorf("write managed Pi background policy %q: %w", p.path, err)
+	if err := p.recordDefaultOnMarker(); err != nil {
+		return err
+	}
+	if p.priorExists && bytes.Equal(existing, desired) {
+		p.applied = true
+		return nil
+	}
+	result, err := writePiBackgroundPolicy(p.path, desired, 0o644)
+	if err != nil {
+		writeErr := fmt.Errorf("write managed Pi background policy %q: %w", p.path, err)
+		// A write can publish and then fail. Undo the published policy before
+		// the marker file, so no published off is left without its marker.
+		p.applied, p.changed = result.Changed, result.Changed
+		if undoErr := p.Rollback(); undoErr != nil {
+			return errors.Join(writeErr, undoErr)
+		}
+		return writeErr
 	}
 	p.applied, p.changed = true, true
 	return nil
 }
 
-// Rollback restores the pre-Apply file bytes, or removes the file when this
-// plan created it. A refused or convergent Apply leaves nothing to undo.
-func (p *piBackgroundProjectionPlan) Rollback() error {
-	if !p.applied || !p.changed {
+// recordDefaultOnMarker claims gentle-pi's marker file with an exclusive
+// create. An existing entry is not this plan's and is never removed by it;
+// markerCreated is set only when this plan created the file. A marker created
+// here that then fails to write or become durable is removed before returning.
+func (p *piBackgroundProjectionPlan) recordDefaultOnMarker() error {
+	path := gentlePiMarkerPath(p.path)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
 		return nil
 	}
-	if !p.priorExists {
-		if err := os.Remove(p.path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove projected Pi background policy %q: %w", p.path, err)
+	if err != nil {
+		return fmt.Errorf("create gentle-pi default-on marker %q: %w", path, err)
+	}
+	p.markerCreated = true
+	_, err = file.Write(piBackgroundDefaultOnMarkerBody)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = syncPiBackgroundMarkerDir(filepath.Dir(path))
+	}
+	if err != nil {
+		writeErr := fmt.Errorf("write gentle-pi default-on marker %q: %w", path, err)
+		if removeErr := p.removeCreatedMarker(); removeErr != nil {
+			return errors.Join(writeErr, removeErr)
 		}
-		return nil
-	}
-	if _, err := filemerge.WriteFileAtomic(p.path, p.prior, 0o644); err != nil {
-		return fmt.Errorf("restore prior Pi background policy %q: %w", p.path, err)
+		return writeErr
 	}
 	return nil
 }
 
-// ChangedPaths reports the policy file when Apply actually rewrote it, so
-// sync can surface the change alongside other managed assets.
-func (p *piBackgroundProjectionPlan) ChangedPaths() []string {
-	if p == nil || !p.changed {
+// removeCreatedMarker removes gentle-pi's marker file only when this plan
+// created it.
+func (p *piBackgroundProjectionPlan) removeCreatedMarker() error {
+	if !p.markerCreated {
 		return nil
 	}
-	return []string{p.path}
+	path := gentlePiMarkerPath(p.path)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove gentle-pi default-on marker %q: %w", path, err)
+	}
+	p.markerCreated = false
+	return nil
+}
+
+// Rollback restores the pre-Apply file bytes, or removes the file when this
+// plan created it, then removes a marker file this plan created. A refused
+// Apply leaves nothing to undo, and a completed Rollback leaves nothing more.
+func (p *piBackgroundProjectionPlan) Rollback() error {
+	if p.applied && p.changed {
+		if !p.priorExists {
+			if err := os.Remove(p.path); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove projected Pi background policy %q: %w", p.path, err)
+			}
+		} else if _, err := filemerge.WriteFileAtomic(p.path, p.prior, 0o644); err != nil {
+			return fmt.Errorf("restore prior Pi background policy %q: %w", p.path, err)
+		}
+		p.changed = false
+	}
+	return p.removeCreatedMarker()
+}
+
+// ChangedPaths reports the policy file when Apply actually rewrote it and
+// gentle-pi's marker file when Apply created it, so sync can surface the
+// change alongside other managed assets.
+func (p *piBackgroundProjectionPlan) ChangedPaths() []string {
+	if p == nil {
+		return nil
+	}
+	var paths []string
+	if p.changed {
+		paths = append(paths, p.path)
+	}
+	if p.markerCreated {
+		paths = append(paths, gentlePiMarkerPath(p.path))
+	}
+	return paths
 }
 
 // piBackgroundProjectionStep is the pipeline seam for the projection. It

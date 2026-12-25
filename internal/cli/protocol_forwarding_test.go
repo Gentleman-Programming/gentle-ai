@@ -171,11 +171,11 @@ func TestRunInstallForwardsProtocolSlimForClaudeCodeWhenSupported(t *testing.T) 
 	}
 }
 
-// TestRunInstallSafestWinsAcrossSharedSlug asserts the Per-slug forwarding
-// semantics from design.md: Gemini CLI and Antigravity share the gemini-cli
-// slug, and neither ever verifies slim, so the forwarded flag for that slug
-// MUST be --protocol=full even when the probe reports support.
-func TestRunInstallSafestWinsAcrossSharedSlug(t *testing.T) {
+// TestRunInstallForwardsProtocolFullForGeminiCLI asserts the Per-slug
+// forwarding semantics from design.md: Gemini CLI never verifies slim, so the
+// forwarded flag MUST be --protocol=full even when the probe reports support.
+// Antigravity has no setup slug and must not add a second setup run.
+func TestRunInstallForwardsProtocolFullForGeminiCLI(t *testing.T) {
 	home := t.TempDir()
 	restoreHome := osUserHomeDir
 	restoreCommand := runCommand
@@ -244,10 +244,10 @@ func TestRunInstallSafestWinsAcrossSharedSlug(t *testing.T) {
 		}
 	}
 	if setupCount != 1 {
-		t.Fatalf("engram setup gemini-cli count = %d, want 1 (deduped per-slug)", setupCount)
+		t.Fatalf("engram setup gemini-cli count = %d, want 1", setupCount)
 	}
 	if !foundFull {
-		t.Fatalf("expected 'engram setup gemini-cli --protocol=full' (safest-wins, neither adapter is slim), got commands: %v", recorder.get())
+		t.Fatalf("expected 'engram setup gemini-cli --protocol=full' (Gemini CLI is not slim), got commands: %v", recorder.get())
 	}
 }
 

@@ -650,12 +650,12 @@ var processSpawnLine = regexp.MustCompile(`(?i)` + processBoundaryPattern)
 // probeShebang reads only the bytes that identify a first-line shebang.
 // cat-file --batch emits whole blobs, so stop this read at the prefix rather
 // than transferring the rest of the blob to find the next batch record.
-func probeShebang(ctx context.Context, repo string, blob treeBlob) (bool, error) {
+func probeShebang(ctx context.Context, repo string, isolation []string, blob treeBlob) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, LocalGitCommandTimeout)
 	defer cancel()
 	command := gitCommandContext(ctx, "git", "--no-replace-objects", "-C", repo, "cat-file", "blob", blob.oid)
 	command.Cancel = nil
-	command.Env = sanitizedGitEnvironmentForRun(command.Environ(), []string{"GIT_NO_LAZY_FETCH=1"}, true)
+	command.Env = sanitizedGitEnvironmentForRun(command.Environ(), isolation, true)
 	command.WaitDelay = gitCommandWaitDelay
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -808,11 +808,20 @@ func (builder SnapshotBuilder) processBoundaryRiskReasons(ctx context.Context, s
 	if err != nil {
 		return nil, err
 	}
+	if len(blobs) == 0 {
+		return canonicalRiskReasons(reasons), nil
+	}
+	isolation, cleanup, err := isolatedImmutableTreeGit(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	isolation = append(isolation, "GIT_NO_LAZY_FETCH=1")
 	for _, blob := range blobs {
 		if blob.size < 2 {
 			continue
 		}
-		shebang, err := probeShebang(ctx, repo, blob)
+		shebang, err := probeShebang(ctx, repo, isolation, blob)
 		if err != nil {
 			return nil, fmt.Errorf("probe interpreter directive for %q: %w", blob.path, err)
 		}

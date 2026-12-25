@@ -1769,7 +1769,7 @@ func nativeOpenCodeEngramOverlay(path string, overlay []byte) ([]byte, error) {
 	}
 	root, err := filemerge.UnmarshalJSONObject(data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse OpenCode settings %q; fix their syntax or move the file away, then retry: %w", path, err)
 	}
 	mcp, _ := root["mcp"].(map[string]any)
 	if _, native := mcp["servers"]; !native && !opencode.NativeConfig(root) {

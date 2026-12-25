@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodeagents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
@@ -131,6 +132,55 @@ func TestOpenCodeInstallParityAgentsAreIdempotent(t *testing.T) {
 	}
 	if string(first) != string(second) {
 		t.Fatalf("re-running parity agent install changed opencode.json:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+}
+
+// The merge never loosens a deny, so an upgrade has to lift the shell deny
+// earlier releases wrote for the explorer. It does so only while the entry is
+// still exactly the released one; any edit makes the restriction the user's.
+func TestOpenCodeExplorerUpgradeGrantsShellOnlyToTheReleasedEntry(t *testing.T) {
+	released, err := os.ReadFile(filepath.FromSlash("../components/opencodeagents/testdata/v5.3.1/gentle-ai-explore.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, file, description string
+		bash                    any
+	}{
+		{"released", "opencode.json", "Read-only exploration and mapping for generic ODD work.", nil},
+		{"released JSONC", "opencode.jsonc", "Read-only exploration and mapping for generic ODD work.", nil},
+		{"edited", "opencode.json", "my explorer", "deny"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tc.file)
+			raw, err := json.Marshal(map[string]any{"agent": map[string]any{"gentle-ai-explore": map[string]any{
+				"mode": "subagent", "hidden": false, "description": tc.description, "prompt": string(released), "model": "user/model",
+				"permission": map[string]any{"write": "deny", "edit": "deny", "bash": "deny", "task": "deny"},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 { // the second run must keep the result
+				if _, err := installOpenCodeODDParityAgents(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if raw, err = os.ReadFile(path); err != nil {
+				t.Fatal(err)
+			}
+			root, err := filemerge.UnmarshalJSONObject(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := root["agent"].(map[string]any)["gentle-ai-explore"].(map[string]any)
+			permission := entry["permission"].(map[string]any)
+			if permission["bash"] != tc.bash || permission["edit"] != "deny" || permission["write"] != "deny" || entry["model"] != "user/model" {
+				t.Fatalf("explorer = %#v, want bash %v and the rest unchanged", entry, tc.bash)
+			}
+		})
 	}
 }
 

@@ -58,7 +58,7 @@ runtime watchdog.
 | Real product or scope decision | Only the human can choose the outcome. |
 | Explicit user stop, including a quoted "stop", tracked or not | The human owns the objective. |
 | Denied action or missing consent | The prohibition binds the work it applies to. |
-| Exhausted correction, native, or user limit | The budget for that work is spent. |
+| No new hypothesis for a returning finding, or an exhausted native or user limit | Another attempt would repeat the last one, or the budget is spent. |
 | A failure with no permitted route left | Only the affected work ends incomplete; independent authorized work continues. |
 | Destructive action, publishing, another repository | Separate authorization is still required. |
 
@@ -94,11 +94,11 @@ abandoning runnable work or presenting an unverified outcome as final.
   existing authority; the continuity rule never reopens them.
 - The generic "Needs your decision" terminal phrase is retired from the close
   gate, from Native Checking, and from the Delegated Verification Gate's
-  correction bounds: blockers still open after the bounded correction leave the
-  unit `status: partial`, naming any genuine human decision, while independent
-  authorized work continues.
-- Worker, setup, recheck, native, and user budgets stay separate; changed state
-  earns a fresh check, not a budget reset.
+  correction bounds: a blocker that returns with no new hypothesis leaves the
+  unit `status: partial`, logging the attempts and the next step, while
+  independent authorized work continues.
+- Worker, setup, native, and user limits stay separate; changed state earns a
+  fresh check, not a reset.
 - A worker keeps correcting a failing check while each attempt names a cause
   from the output and makes a change to address it. It stops with `status: partial`
   when the same cause fails again after a real fix and there is no new hypothesis,

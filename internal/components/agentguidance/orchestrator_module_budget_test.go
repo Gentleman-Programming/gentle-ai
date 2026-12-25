@@ -30,8 +30,7 @@ var claudeModuleFiles = map[string]struct {
 	bytes  int
 	sha256 string
 }{
-	"orchestrator-writer.md": {3378, "9b7c108058e805e3ad22f851534ef9f0f8fcd0c6130ac59593e07fb394abed7b"},
-	"orchestrator-skills.md": {3318, "e5913d0bc74413681e29a4a94f7d0de1f4c8e2d5c5a4af7e391625529f340bf1"},
+	"orchestrator-verification.md": {17839, "53da10a3a476b957947a1b53d7daadf99fd12bb61f7289ed7e416db78c755ad7"},
 }
 
 // TestOrchestratorModuleBudgetClaudeGlobal measures the real user-global
@@ -117,9 +116,6 @@ func TestOrchestratorModuleBudgetClaudeGlobal(t *testing.T) {
 	}
 
 	core := read(files[0])
-	if got := strings.Count(core, contract); got != 1 {
-		t.Fatalf("pilot core carries the review contract %d times, want 1", got)
-	}
 	allLoaded := len(core)
 	installed := map[string]bool{}
 	for _, module := range files[1 : len(files)-1] {

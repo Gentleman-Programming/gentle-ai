@@ -36,15 +36,22 @@ var orchestratorModuleNames = []string{"delegation", "verification", "tracking",
 // module; reason is the trigger the core pointer states.
 type orchestratorFragmentSpec struct{ id, title, reason string }
 
-// orchestratorFragmentSpecs are the fragments the shared Markdown marks.
-// Authority, safety, consent and the native review contract stay in the core,
-// and so do the Delegated Verification Gate and Simple Delegation routing:
-// RDD/consent fallback, prelaunch verification, mandatory delegation and
-// incident handling must apply before a pointer could fire.
+// reviewLifecycleFragment is the only fragment the shared Markdown does not
+// mark: markReviewLifecycle marks it in the rendered review contract.
+const reviewLifecycleFragment = "verification.review-lifecycle"
+
+// orchestratorFragmentSpecs are the fragments an annotated render marks.
+// Authority, safety and blocking prompts stay in the core, and so do the
+// review entry rule, the Delegated Verification Gate and Simple Delegation
+// routing: the decision to review, prelaunch verification, mandatory
+// delegation and incident handling must apply before a pointer could fire. The
+// rest of the review contract, its consent relay included, applies only once a
+// review lifecycle operation is next, which its pointer names, and without the
+// module no review starts (#5349).
 var orchestratorFragmentSpecs = []orchestratorFragmentSpec{
+	{id: reviewLifecycleFragment, title: "Review lifecycle, to the end of the file", reason: "you are about to run any review lifecycle operation (inspect, status, start, capture, acknowledge, recover, abandon), resume a review, or continue one after a compaction (if the file is missing, do not start a review and tell the user to run `gentle-ai sync`)"},
 	{id: "writer.edit-surfaces", title: "Allowed edit surfaces", reason: "you prepare a bounded writer or adjudicate its edit-surface request (relay only human-owned scope)"},
 	{id: "skills.discovery", title: "Intent-Driven Skill Discovery", reason: "a request is skill-shaped or names a known workflow"},
-	{id: "skills.registry", title: "Skill Registry Protocol", reason: "you resolve skills before a first delegation or a subagent reports skill_resolution"},
 }
 
 type orchestratorModule struct{ name, file, content string }
@@ -76,13 +83,9 @@ func buildOrchestratorModules(agent model.AgentID, source ReviewContractSource, 
 		return orchestratorModuleBundle{}, err
 	}
 	specs := orchestratorFragmentSpecs
-	if agent == model.AgentCodex {
-		// Codex embeds the shared routing section but not Claude's separate
-		// Skill Registry Protocol section. Split the same shared fragments that
-		// are actually part of its public render; reconstruction remains exact.
-		specs = slices.DeleteFunc(slices.Clone(specs), func(spec orchestratorFragmentSpec) bool {
-			return spec.id == "skills.registry"
-		})
+	if agent == model.AgentClaudeCode {
+		// Measured: Claude opened the writer or skills module in 0 of 11 sessions (#5349).
+		specs = specs[:1] // the review lifecycle; renderOrchestrator marks no other
 	}
 	return splitOrchestratorModules(annotated, specs, moduleDir)
 }

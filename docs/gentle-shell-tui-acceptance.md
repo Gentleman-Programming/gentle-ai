@@ -52,7 +52,7 @@ defect shows up as FAIL.
 |---|---|---|
 | A | Fresh defaults: Gentleman, all recommended ON, Stable, Separate | install completes; files below match; `gentle-shell --version` |
 | B | Manage on A: Neutral, Strict TDD OFF, Context7 OFF, then Apply preferences | "Apply changes to installation", then "Preferences updated."; canonical bytes, `schema` kept; the Context7 entry keeps `url` and `exposure` |
-| C | Manage on A: CodeGraph OFF (component change) | "Update installation" leads to an install plan, and the install completes without CodeGraph |
+| C | Manage on A: CodeGraph OFF with the installed Node runtime active | Update pauses for that PID. After normal exit, Enter rechecks and updates without CodeGraph. Pressing `r` opens a session on the new installation in the same terminal. At the empty `type, or / for commands` prompt, Ctrl+D closes the session and the installer exits successfully. |
 | D | Manage on A: SDK Main preview, then Check for updates and Update now, then back to Stable | `main_sdk` and `config/update-channel.json` follow the channel; the registry channel matches; launch works |
 | E | Manage on A: Uninstall (keep backup), then reinstall | backup is `<target>.removed-<ts>`; target, launcher and registry entry are gone; reinstall passes A's checks |
 | F | Fresh: Custom persona, all toggles OFF, Main preview, Separate | no `persona.json`; OFF policies; `rdd_mode` off; Context7 disabled but complete; `main_sdk` present |

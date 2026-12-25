@@ -280,6 +280,14 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 		}
 	}()
 	if _, statErr := os.Lstat(req.Destination); statErr == nil && userReconfigureTarget() == req.Destination {
+		release, lockErr := userSessionLock(req.Destination, true)
+		if lockErr != nil {
+			return result, lockErr
+		}
+		defer userReleaseOperationLock(release, &err)
+		if err := userCheckShellProcesses(req.Destination); err != nil {
+			return result, err
+		}
 		// A reconfigure that only changes the SDK update channel swaps the
 		// installed SDK declaration in place; components, preferences,
 		// runtimes and the supervisor stay untouched. Any other reconfigure
@@ -1363,8 +1371,10 @@ func userLaunchCommand(ctx context.Context, root string, manifest userManifest, 
 	// the program identity says so (Gentleman-Programming/gentle-shell#3419). The service env
 	// below is replaced here, so the entry belongs to this list. Stock `pi` and
 	// `gentle-shell` share this launch (one binding, hash-verified on reread), so both carry
-	// the identity by design; the PNPM launcher splits roles instead.
+	// the identity by design; the PNPM launcher splits roles instead. The caller's
+	// interactive-host marker is replaced away with it, so it rides here too (#6472).
 	cmd.Env = append(append(userEnvironment(root, manifest.Prefix, manifest.Agent), "GIT_OPTIONAL_LOCKS=0"), userProgramIdentityEnv()...)
+	cmd.Env = append(cmd.Env, userInteractiveHostEnvironment()...)
 	// Shared memory: only the outer entry's Engram decision, never caller env;
 	// a Separate launch without one runs with memory disabled.
 	cmd.Env = append(cmd.Env, userEngramSeparateLaunch(manifest.Mode, userEngramContextEnv(ctx))...)
@@ -1511,6 +1521,11 @@ func userLaunchPrepare(ctx context.Context, root string, manifest userManifest) 
 
 func userLaunch(ctx context.Context, root string, args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
 	userRootRiskBanner(stderr)
+	release, err := userSessionLock(root, false)
+	if err != nil {
+		return err
+	}
+	defer userReleaseOperationLock(release, &err)
 	ctx = userEngramLaunchScope(ctx, root, args)
 	manifest, err := userReadManifest(ctx, root)
 	if err != nil {

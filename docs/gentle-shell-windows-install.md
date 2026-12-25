@@ -21,6 +21,19 @@ shell profile, existing Pi or personal configuration is overwritten.
 These commands are candidate instructions, not a claim that stock native 4.0.0
 already contains this unreleased installer.
 
+## Updating while Gentle Shell is open
+
+Run the installer from a separate terminal outside the installation folder.
+If the update pauses, save your work, exit Gentle Shell normally and close
+any listed programs using its files. Move other terminals out of the folder.
+Press **Enter** to check again or **Esc** to cancel. The installer never
+stops those processes for you.
+
+If Gentle Shell was running, press **r** after a successful update to open
+one new console using the updated installation, or **Enter** to finish
+without reopening. This does not replay commands or restore individual
+sessions. If reopening fails, try `TARGET\bin\gentle-shell.cmd` manually.
+
 ## Review boundaries
 
 | Boundary | Implementation |
@@ -37,7 +50,7 @@ already contains this unreleased installer.
 
 ## Session limits
 
-Each launch runs in a Job Object with an exact budget. The default is 4 CPUs, 8 GiB committed memory and 512 processes. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or fail for lack of memory:
+Each launch runs in a Job Object with an exact budget. The default is 4 CPUs, 8 GiB committed memory and 512 processes. When Windows reports that the job hit its memory or process limit, the launcher prints the limit, its value and the flag that raises it after the session ends. Builds, test suites or emulators started by the agent share that budget, so raise it when they are slow or fail for lack of memory:
 
 ```powershell
 gentle-ai shell limits                                   # show the current budget

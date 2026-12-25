@@ -164,7 +164,7 @@ func TestReviewAssessProcessBoundaryCandidate(t *testing.T) {
 // arguments, in the exact order review assess documents (cwd, contract,
 // optional agent, next-transition, optional base-ref/committed-only pair).
 // agent and baseRef are empty when the caller omitted --agent/--base-ref.
-func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessmentNextTransition, repo, agent, baseRef string) {
+func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessmentNextTransition, repo, agent, baseRef string, options ...ReviewTransitionArgument) {
 	t.Helper()
 	if transition == nil {
 		t.Fatal("review_due=true result published no next_transition")
@@ -179,6 +179,9 @@ func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessment
 	wantNames = append(wantNames, "next-transition")
 	if baseRef != "" {
 		wantNames = append(wantNames, "base-ref", "committed-only")
+	}
+	for _, option := range options {
+		wantNames = append(wantNames, option.Name)
 	}
 	if len(transition.Arguments) != len(wantNames) {
 		t.Fatalf("next_transition arguments = %#v, want names %v", transition.Arguments, wantNames)
@@ -200,6 +203,11 @@ func assertReviewAssessNextTransition(t *testing.T, transition *ReviewAssessment
 	byName := map[string]string{}
 	for _, argument := range transition.Arguments {
 		byName[argument.Name] = argument.Value
+	}
+	for _, option := range options {
+		if byName[option.Name] != option.Value {
+			t.Fatalf("next_transition %s = %q, want %q", option.Name, byName[option.Name], option.Value)
+		}
 	}
 	if byName["cwd"] != repo {
 		t.Fatalf("next_transition cwd = %q, want repository root %q", byName["cwd"], repo)
@@ -255,6 +263,30 @@ func TestReviewAssessCommittedOnlyBaseDiffMatchesStart(t *testing.T) {
 	if assessed.Risk != wantRisk || assessed.ChangedLines != started.ChangedLines {
 		t.Fatalf("review assess (%q, %d changed lines) does not match review start's own classification (%q, %d changed lines)",
 			assessed.Risk, assessed.ChangedLines, wantRisk, started.ChangedLines)
+	}
+}
+
+// TestReviewAssessCountsAMoveAsItsAuthoredLines is issue #6331's advisory
+// number: a moved file was reported as a full delete plus a full insert.
+func TestReviewAssessCountsAMoveAsItsAuthoredLines(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	content := strings.Repeat("moved line\n", 100)
+	writeReviewStartCandidate(t, repo, "old.txt", content, 0o644)
+	runReviewCLIGit(t, repo, "commit", "-qm", "add file")
+	runReviewCLIGit(t, repo, "mv", "old.txt", "new.txt")
+	writeReviewStartCandidate(t, repo, "new.txt", content+"added line\n", 0o644)
+
+	var output bytes.Buffer
+	if err := RunReview([]string{"assess", "--cwd", repo, "--json"}, &output); err != nil {
+		t.Fatalf("review assess: %v\n%s", err, output.String())
+	}
+	var assessed ReviewAssessmentResult
+	if err := json.Unmarshal(output.Bytes(), &assessed); err != nil {
+		t.Fatal(err)
+	}
+	if assessed.ChangedLines != 1 || assessed.ChangedPaths != 2 {
+		t.Fatalf("review assess = %d lines in %d paths, want 1 line in 2 paths", assessed.ChangedLines, assessed.ChangedPaths)
 	}
 }
 

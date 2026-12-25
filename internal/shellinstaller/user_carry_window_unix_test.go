@@ -5,6 +5,7 @@ package shellinstaller
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -207,5 +208,44 @@ func TestUserCarryWindowReportsUnreadableBaselineMetadata(t *testing.T) {
 	}
 	if !strings.Contains(warn.String(), "agent/sessions/one.jsonl") {
 		t.Fatalf("unreadable baseline metadata not reported:\n%s", warn.String())
+	}
+}
+
+// A directory whose metadata cannot be read is skipped whole: if access returns
+// before the walk reaches it, its children must not be stamped and later
+// reported as removed after the carry (#6364).
+func TestUserCarryWindowSkipsChildrenOfAnUnreadableDirectory(t *testing.T) {
+	retired, stage := stateCarryRoots(t)
+	stateCarryWrite(t, filepath.Join(retired, "agent", "sessions", "one.jsonl"), "x", 0600)
+	stateCarryWrite(t, filepath.Join(retired, "agent", "sessions", "nested", "two.jsonl"), "x", 0600)
+	unreadable := filepath.Join(retired, "agent", "sessions")
+
+	original := carryEntryInfo
+	carryEntryInfo = func(path string, entry fs.DirEntry) (fs.FileInfo, error) {
+		if path == unreadable {
+			return nil, fs.ErrPermission
+		}
+		return entry.Info()
+	}
+	t.Cleanup(func() { carryEntryInfo = original })
+
+	var warn bytes.Buffer
+	window, err := userCarryOperatorState(context.Background(), retired, nil, false, stage, filepath.Join(stage, "agent"), &warn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window == nil {
+		t.Fatal("expected a carry window")
+	}
+	for rel := range window.stamps {
+		if rel == "agent/sessions" || strings.HasPrefix(rel, "agent/sessions/") {
+			t.Fatalf("stamped below an unreadable directory: %s", rel)
+		}
+	}
+	if !window.excluded["agent/sessions"] {
+		t.Fatalf("unreadable directory not excluded from the comparison: %v", window.excluded)
+	}
+	if !strings.Contains(warn.String(), "agent/sessions") {
+		t.Fatalf("unreadable directory not reported:\n%s", warn.String())
 	}
 }

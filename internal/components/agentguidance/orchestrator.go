@@ -213,7 +213,7 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 	}
 
 	rdd := model.SupportsReceiptDrivenDevelopment(agent)
-	content, err = expandSharedOrchestratorSections(content, rdd, annotate)
+	content, err = expandSharedOrchestratorSections(content, rdd, annotate && agent != model.AgentClaudeCode)
 	if err != nil {
 		return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
 	}
@@ -235,6 +235,12 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 		return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
 	}
 	if reviews {
+		if annotate {
+			contract, err = markReviewLifecycle(contract)
+			if err != nil {
+				return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
+			}
+		}
 		content = replaceSectionBody(content, reviewExecutionHeading, reviewExecutionNextHeading, contract)
 	} else {
 		content = removeSection(content, reviewExecutionHeading, reviewExecutionNextHeading)
@@ -255,6 +261,31 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 		return "", fmt.Errorf("render orchestrator for %q: malformed module fragment marker survived the render", agent)
 	}
 	return strings.TrimSpace(content) + "\n", nil
+}
+
+const reviewContractEntryRule = "## Entry rule"
+
+// markReviewLifecycle marks everything after the review contract's entry rule
+// as the verification module's fragment. The title, the preamble and the entry
+// rule stay unmarked, so the core still decides when to review; a contract
+// without both parts fails the split instead of moving or keeping the wrong one.
+func markReviewLifecycle(contract string) (string, error) {
+	contract = strings.TrimSpace(contract)
+	start := strings.Index(contract, "\n"+reviewContractEntryRule+"\n")
+	if start < 0 {
+		return "", fmt.Errorf("review contract has no %q section", reviewContractEntryRule)
+	}
+	body := contract[start+len(reviewContractEntryRule)+2:]
+	end := strings.Index(body, "\n## ")
+	if end < 0 {
+		return "", fmt.Errorf("review contract has no section after %q", reviewContractEntryRule)
+	}
+	if strings.TrimSpace(body[:end]) == "" {
+		return "", fmt.Errorf("review contract %q section is empty", reviewContractEntryRule)
+	}
+	split := len(contract) - len(body) + end + 1
+	marker := "<!-- " + orchestratorFragmentMarkerToken + reviewLifecycleFragment
+	return contract[:split] + marker + ":start -->\n" + contract[split:] + "\n" + marker + ":end -->", nil
 }
 
 // stripReceiptDrivenDevelopment turns a rendered orchestrator into its ODD-only

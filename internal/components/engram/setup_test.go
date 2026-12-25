@@ -57,7 +57,7 @@ func TestSetupAgentSlug(t *testing.T) {
 		{model.AgentClaudeCode, "claude-code", true},
 		{model.AgentGeminiCLI, "gemini-cli", true},
 		{model.AgentCodex, "codex", true},
-		{model.AgentAntigravity, "gemini-cli", true},
+		{model.AgentAntigravity, "", false},
 		{model.AgentWindsurf, "windsurf", true},
 		{model.AgentQwenCode, "", false},
 		{model.AgentCursor, "", false},

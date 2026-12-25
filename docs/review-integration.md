@@ -7,6 +7,24 @@
 
 `gentle-ai.review-integration/v2` coordinates one immutable review transaction at a time. Go owns the candidate snapshot, review admission, correction boundary, terminal burn, and all provider-facing bindings. Claude Code, OpenCode, Codex, and Pi transport provider-issued work; no runtime adapter decides review or delivery.
 
+## Allow reviews for one Codex session
+
+Configure the [synchronous hook](https://developers.openai.com/codex/hooks) `gentle-ai review mode session-hook`
+using a trusted absolute binary path for SessionStart, UserPromptSubmit and SessionEnd. Start a new session.
+Only root Codex relay requests with matching `CODEX_SESSION_ID` and `CODEX_THREAD_ID` qualify.
+Send **Allow RDD reviews for this session** as an exact standalone message in a Git worktree before work.
+Send **Ask before RDD reviews** to revoke, including before removing hooks. Compaction preserves consent;
+ending, clearing or resuming resets it. Revocation does not cancel in-flight checks.
+
+Known Codex sessions require writable `review-sessions` state even before hooks and in child threads.
+Only generations and hashes persist. Preserve the ledger and marker across resume; restore lost history.
+Ledgers are per worktree (shared for legacy sessions). Pending questions and full ledgers (1,024) still prompt.
+The grant binds to the physical worktree and Git control entry, not just the path. Missing identity
+cannot authorize a review. The exact user prompt is the decision; a hook notification is not a second
+confirmation. If output is interrupted, revoke before proceeding if you no longer want automatic reviews.
+Local state assumes a trusted OS user. Each candidate still gets independent checks; consent cannot
+enable disabled RDD, override a decline, approve findings or authorize delivery.
+
 ## RDD defaults to ON
 
 RDD is on by default and opt-out. With no configured preference, status reports `effective: on, source: default` without saving a user decision. Explicit global or clone-local OFF wins; use `gentle-ai review mode disable` to opt out. A global OFF never depends on reading the clone-local override: `review mode status` reports `off (decided by global)` and the stop hook stays silent even when the Git common directory cannot hold review authority, such as an SMB/UNC share on Windows. With reviews on, that directory is refused with a typed unsupported-filesystem error whose continuation is `gentle-ai review mode disable --scope global` or moving the repository to a local NTFS or ReFS volume. A local long-path form such as `\\?\C:\repo\.git` is refused the same way, but the refusal does not describe it as a remote share. When the mode cannot be resolved, `review mode status`, `enable`, and `disable` print `receipt-driven development: unavailable` instead of a deciding source; the `--json` result keeps the fail-closed `off` projection. Automation must not toggle the mode or persist a preference on the user's behalf. Candidate consent is separate, and delivery always follows ordinary repository policy. Enabling revalidates the current candidate; it never resumes stale authority.
@@ -118,7 +136,7 @@ START accepts the same escalation pair as `review assess`, with the same validat
 - START freezes the escalation with the authority (`agent_escalation` in the state and in its START binding) and binds it into the capture phase revision. Replaying START on the same lineage with a different escalation, or without it, is an `atomic_start_conflict`.
 - Recovery successors inherit the frozen escalation and stay `high`. A relayed consent answer repeats both flags.
 
-Without the flags, START and the persisted authority are unchanged. Authority that carries an escalation is not readable by older binaries; see the request-context compatibility note above. The `next_transition` of `review assess` is a `review status` preflight, not a START, so it does not carry the escalation: pass the same pair to START yourself.
+Without the flags, START and the persisted authority are unchanged. Authority that carries an escalation is not readable by older binaries; see the request-context compatibility note above. When an escalated `review assess` returns `next_transition`, its STATUS command already includes the item and reason. Add any lens selection to STATUS, not START. Run the fresh START exactly as returned; do not repeat the escalation on either command.
 
 #### Agent lens selection (`--lenses <r,...> --lenses-reason <text>`)
 
@@ -235,6 +253,8 @@ Each provider-issued capture input is one slot. Its reviewer prompt starts with 
 
 Reviewers inspect only provider-bound immutable trees. They never inspect the live worktree, index, `HEAD`, or another revision, and candidate bytes must not move through `/tmp`, a repository scratch file, or `GENTLE_AI_FROZEN_CANDIDATE_CONTEXT`. The one exception is the Codex refuter probe below: Go itself writes the frozen candidate tree into a fresh scratch copy it creates and removes.
 
+In `proof_refs`, an unquoted `path:line` can contain spaces (for example, `see release note (08-09-2026).md:1`). A spaced citation must match a file in the frozen base or candidate tree, including unchanged supporting files; its file name may start with an opening delimiter or contain an apostrophe (`see (draft) notes.md:1`, `see John's notes.md:1`). Other citations in the same string are still checked separately. A citation refused for that ambiguity reports reason `ambiguous_unquoted_repository_path` under `proof_path_out_of_scope`, and its diagnostic says to quote it; `unknown_or_malformed_repository_path` remains the reason for a path the frozen trees do not contain. If slash-bearing prose could be part of the path, quote the entire citation, including the line number (for example, `` For input/output see `release note (08-09-2026).md:1` ``). An ambiguous unquoted citation is rejected without consuming the lens slot.
+
 Dependency locks (`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `go.sum`, and `Cargo.lock`, including nested paths) retain their generated classification in the changed-path manifest and carry complete frozen patches as semantic evidence. Existing changed-line accounting is unchanged: text lockfile additions and deletions are still counted. Lenses, refuters, and targeted validators use the same evidence policy; other generated outputs retain metadata-only summaries. The existing 4 MiB native ceiling and any smaller runtime-context budget still apply: oversized evidence is refused, never truncated, and tool-free reviewers receive no additional tools.
 
 ### Non-lens provider roles: refuter and targeted validator
@@ -341,7 +361,7 @@ With `--json`, it prints the typed `gentle-ai.review-assessment/v1` envelope:
 
 `review_due` and `review_due_reason` turn the tier into the one consequence an orchestrator needs, in evaluation order: a consumed candidate always reports `already_reviewed` (`review_due: false`) regardless of tier; `high` risk always reports `review_due: true` with `high_risk`; `medium` always reports `review_due: false` with `under_budget`, whatever its `changed_lines` (automatic review is for high risk only; size is a reviewer prompt budget, not risk); `passive` always reports `review_due: false` with `passive`. `changed_lines` is whatever range the caller assessed — pass `--base-ref <last reviewed boundary> --committed-only` to make it the accumulated ODD slice.
 
-`next_transition` is present only when `review_due` is `true`: it is the exact, literally runnable `review status ... --next-transition` preflight continuation, built with the same argument builders and conventions `review status` itself uses, so an orchestrator executes `next_transition.command` verbatim instead of reconstructing the invocation from prose. Argument order is fixed: `--cwd`, `--contract`, the optional `--agent` the caller declared, `--next-transition`, and — only for a named base comparison — the caller's own `--base-ref` echoed verbatim plus `--committed-only`.
+`next_transition` is present only when `review_due` is `true`: it is the exact, literally runnable `review status ... --next-transition` preflight continuation, built with the same argument builders and conventions `review status` itself uses, so an orchestrator executes `next_transition.command` verbatim instead of reconstructing the invocation from prose. Argument order is fixed: `--cwd`, `--contract`, the optional `--agent` the caller declared, `--next-transition`, and — only for a named base comparison — the caller's own `--base-ref` echoed verbatim plus `--committed-only`. If supplied, `--escalate-item` and `--escalate-reason` come last, once each, in both `arguments` and `command`.
 
 Without `--json`, it prints the same information as human-readable text, including a `review due: yes/no (<reason>) -> <command>` line.
 
@@ -383,7 +403,7 @@ When a last-event closure reports `targeted_validator_rejected`, its human-reada
 | `corrupted_or_unverifiable_authority` | Terminal — the authority is unreadable or unsupported. Ask a maintainer to inspect it, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
 | `manual_intervention_required` | Terminal — the authority state is outside the negotiated lifecycle. Ask a maintainer to inspect it, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
 | `missing_authority_binding` | Terminal — a current target had no authority binding. File a bounded defect with the lineage, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
-| `native_stop_required` | Terminal — there is no in-lineage continuation. For an isolated canonical rejected-validator terminal, a maintainer can follow the [exact `review repair` disposition procedure](review-authority-threat-model.md#rejected-validator-terminal-disposition). Otherwise ask a maintainer to inspect the lineage, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. Disposition does not approve the candidate or authorize delivery. |
+| `native_stop_required` | Terminal — there is no in-lineage continuation. After a rejected correction, a changed candidate can take a fresh START, with its own consent, from STATUS with the same target selectors and no `--lineage`. For an isolated canonical rejected-validator terminal, a maintainer can follow the [exact `review repair` disposition procedure](review-authority-threat-model.md#rejected-validator-terminal-disposition). Otherwise ask a maintainer to inspect the lineage, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. Disposition does not approve the candidate or authorize delivery. |
 | `recovery_scope_unchanged` | Change B so its target identity differs, then retry the exact returned `gentle-ai review recover` invocation. |
 | `staged_workspace_overlay_recovery_unavailable` | Terminal — pass `--lineage <id>` to recover an existing lineage, or drop `--workspace-overlay` and start a fresh target; otherwise run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
 | `unachievable_lens_slot` | A host reported a selected reviewer slot unachievable under current conditions. If that was transient, re-run `gentle-ai review capture-unachievable` with the same binding and `--withdraw=true` so B re-offers the same slot. If it is not transient, reduce the B candidate scope and start a new `gentle-ai review start`, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
