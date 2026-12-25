@@ -44,7 +44,11 @@ type ReviewModeResult struct {
 // this clone's Git common directory and can only disable. Any off wins, status
 // never mutates, and enabling applies to future candidates only.
 func RunReviewMode(args []string, stdout io.Writer) error {
+	if len(args) == 1 && args[0] == "session-hook" {
+		return runSessionHook(os.Stdin, stdout)
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		_, _ = fmt.Fprintln(stdout, "Codex hook: gentle-ai review mode session-hook (SessionStart, UserPromptSubmit and SessionEnd JSON on stdin; see docs/review-integration.md)")
 		_, _ = fmt.Fprintln(stdout, "Usage: gentle-ai review mode <enable|disable|status> [--cwd <repo>] [--scope <global|clone>] [--expected-revision <revision>] [--global-only] [--json]")
 		_, _ = fmt.Fprintln(stdout, "User-owned switch. Receipt-driven development is on by default: run 'gentle-ai review mode disable' to opt out. Any off wins: a repository may disable it for this clone but can never require it, and no other clone inherits the override. status is read-only and reports both sources plus the effective mode. Enabling applies to future candidates only.")
 		_, _ = fmt.Fprintln(stdout, "--global-only reads or writes only the global HOME source, without repository resolution; it requires global scope and no --expected-revision. This is a global-source view, not a project override: clone-local off still wins in ordinary status and later review operations.")
@@ -847,6 +851,14 @@ func authorizeReviewStart(
 	request, err := prepare()
 	if err != nil {
 		return reviewtransaction.CompactAtomicStartRequest{}, err
+	}
+	// Only replace the relay question. All mode, preparation, explicit
+	// decline and downstream live-snapshot checks still apply.
+	if negotiated && runtimeAgent == "codex" && consent == reviewConsentModeRelay && assessment.Level != reviewtransaction.RiskLow {
+		allowed, err := sessionAllowsReview(repo, request.Binding.WorktreeIdentity, request.Binding.TargetIdentity)
+		if err != nil || allowed {
+			return request, err
+		}
 	}
 	if err := authorizeReviewStartConsent(ctx, repo, assessment, consent, negotiated); err != nil {
 		return reviewtransaction.CompactAtomicStartRequest{}, err

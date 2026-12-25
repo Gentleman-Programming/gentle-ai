@@ -7,6 +7,24 @@
 
 `gentle-ai.review-integration/v2` coordinates one immutable review transaction at a time. Go owns the candidate snapshot, review admission, correction boundary, terminal burn, and all provider-facing bindings. Claude Code, OpenCode, Codex, and Pi transport provider-issued work; no runtime adapter decides review or delivery.
 
+## Allow reviews for one Codex session
+
+Configure the [synchronous hook](https://developers.openai.com/codex/hooks) `gentle-ai review mode session-hook`
+using a trusted absolute binary path for SessionStart, UserPromptSubmit and SessionEnd. Start a new session.
+Only root Codex relay requests with matching `CODEX_SESSION_ID` and `CODEX_THREAD_ID` qualify.
+Send **Allow RDD reviews for this session** as an exact standalone message in a Git worktree before work.
+Send **Ask before RDD reviews** to revoke, including before removing hooks. Compaction preserves consent;
+ending, clearing or resuming resets it. Revocation does not cancel in-flight checks.
+
+Known Codex sessions require writable `review-sessions` state even before hooks and in child threads.
+Only generations and hashes persist. Preserve the ledger and marker across resume; restore lost history.
+Ledgers are per worktree (shared for legacy sessions). Pending questions and full ledgers (1,024) still prompt.
+The grant binds to the physical worktree and Git control entry, not just the path. Missing identity
+cannot authorize a review. The exact user prompt is the decision; a hook notification is not a second
+confirmation. If output is interrupted, revoke before proceeding if you no longer want automatic reviews.
+Local state assumes a trusted OS user. Each candidate still gets independent checks; consent cannot
+enable disabled RDD, override a decline, approve findings or authorize delivery.
+
 ## RDD defaults to ON
 
 RDD is on by default and opt-out. With no configured preference, status reports `effective: on, source: default` without saving a user decision. Explicit global or clone-local OFF wins; use `gentle-ai review mode disable` to opt out. A global OFF never depends on reading the clone-local override: `review mode status` reports `off (decided by global)` and the stop hook stays silent even when the Git common directory cannot hold review authority, such as an SMB/UNC share on Windows. With reviews on, that directory is refused with a typed unsupported-filesystem error whose continuation is `gentle-ai review mode disable --scope global` or moving the repository to a local NTFS or ReFS volume. A local long-path form such as `\\?\C:\repo\.git` is refused the same way, but the refusal does not describe it as a remote share. When the mode cannot be resolved, `review mode status`, `enable`, and `disable` print `receipt-driven development: unavailable` instead of a deciding source; the `--json` result keeps the fail-closed `off` projection. Automation must not toggle the mode or persist a preference on the user's behalf. Candidate consent is separate, and delivery always follows ordinary repository policy. Enabling revalidates the current candidate; it never resumes stale authority.
