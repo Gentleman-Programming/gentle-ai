@@ -1639,6 +1639,12 @@ func TestRunInstallRunsGeminiEngramSetupOnlyForGeminiCLI(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stubAntigravityHome(t, true)
+			// Keep the expected command independent of an engram installed on this host.
+			restoreProbe := probeEngramProtocolFlagCommand
+			t.Cleanup(func() { probeEngramProtocolFlagCommand = restoreProbe })
+			probeEngramProtocolFlagCommand = func(context.Context, string) (string, error) {
+				return "Usage: engram setup <slug>", nil
+			}
 			recorder := &commandRecorder{}
 			runCommand = recorder.record
 
