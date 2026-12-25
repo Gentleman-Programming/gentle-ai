@@ -37,24 +37,6 @@ func readFile(path string) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
-// readOwnership loads the record of skill id; without one, Files is nil.
-// Entries another release recorded are accepted, so a name is not a safe path.
-func readOwnership(skillDir string, id model.SkillID, read ReadFunc) (managedownership.Ledger, error) {
-	path := ledgerPath(skillDir, id)
-	data, exists, err := read(path)
-	if err == nil && !exists {
-		return managedownership.Ledger{}, nil
-	}
-	var ledger managedownership.Ledger
-	if err == nil {
-		ledger, err = managedownership.Decode[managedownership.Ledger](data, func(string) bool { return true })
-	}
-	if err != nil {
-		return ledger, fmt.Errorf("read skill ownership record %q: %w; no skill was changed in %q. If you edited that skill, back it up; then move the record away and rerun the command", path, err, skillDir)
-	}
-	return ledger, nil
-}
-
 func encodeOwnership(ledger managedownership.Ledger) (string, error) {
 	encoded, err := json.MarshalIndent(ledger, "", "  ")
 	if err != nil {
@@ -72,71 +54,82 @@ func contentHash(content string) string {
 func normalizeEOL(content string) string { return strings.ReplaceAll(content, "\r\n", "\n") }
 
 // ManagedFiles lists the files of skill id that uninstall may remove from
-// skillDir: the embedded ones, those the record still proves, which a later
-// release may have stopped shipping, and the record itself. For a skill
-// install and sync keep as the user's it lists nothing and reports userOwned.
+// skillDir: those it ships, those it recorded and may have stopped shipping,
+// and the record itself. For a skill install and sync keep as the user's it
+// lists nothing and reports userOwned.
 func ManagedFiles(skillDir string, id model.SkillID) (paths []string, userOwned bool, err error) {
 	files, _, err := directoryAssets(skillDir, []model.SkillID{id}, "")
 	if err != nil {
 		return nil, false, err
 	}
-	ledger, err := readOwnership(skillDir, id, readFile)
-	if err != nil {
-		return nil, false, err
-	}
-	userOwned, err = isUserSkill(skillDir, id, files, ledger, readFile)
+	managed, userOwned, err := readOwnership(skillDir, id, files, readFile)
 	if err != nil || userOwned {
 		return nil, userOwned, err
 	}
 	paths = append(paths, ledgerPath(skillDir, id))
-	for _, file := range files {
-		paths = append(paths, file.destination)
-	}
-	for name, hash := range ledger.Files {
-		relative, ok := strings.CutPrefix(name, string(id)+"/")
-		if relative = filepath.FromSlash(relative); !ok || !filepath.IsLocal(relative) {
-			continue
-		}
-		path := filepath.Join(skillDir, string(id), relative)
-		data, exists, err := readFile(path)
-		if err != nil {
-			return nil, false, fmt.Errorf("read recorded skill file %q: %w", path, err)
-		}
-		if exists && contentHash(string(data)) == hash {
-			paths = append(paths, path)
-		}
+	for name := range managed.Files {
+		paths = append(paths, filepath.Join(skillDir, filepath.FromSlash(name)))
 	}
 	slices.Sort(paths)
-	return slices.Compact(paths), false, nil
+	return paths, false, nil
 }
 
-// isUserSkill is the one ownership decision for every skills directory. A skill
-// is Gentle AI's when each managed file present holds the recorded bytes or
-// the bytes about to be written. Without a record it predates them, and is
-// recognized by the author its SKILL.md names.
-func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledger managedownership.Ledger, read ReadFunc) (bool, error) {
-	var found, differs, managedAuthor bool
-	for _, file := range files {
-		data, exists, err := read(file.destination)
+// readOwnership is the one ownership decision for every skills directory. A
+// skill is Gentle AI's when every file it ships or has recorded, if present,
+// holds the recorded bytes or the bytes about to be written. Without a record
+// it predates them, and is recognized by the author its SKILL.md names; a
+// record that cannot be decoded proves nothing. For a skill that is Gentle
+// AI's, managed is the record to keep once files are written.
+func readOwnership(skillDir string, id model.SkillID, files []directoryAsset, read ReadFunc) (managed managedownership.Ledger, userOwned bool, err error) {
+	path := ledgerPath(skillDir, id)
+	data, recorded, err := read(path)
+	if err != nil {
+		return managed, false, fmt.Errorf("read skill ownership record %q: %w", path, err)
+	}
+	var ledger managedownership.Ledger
+	if recorded {
+		ledger, err = managedownership.Decode[managedownership.Ledger](data, func(string) bool { return true })
 		if err != nil {
-			return false, fmt.Errorf("read installed skill file %q: %w", file.destination, err)
+			return managed, true, nil
+		}
+	}
+	managed = managedownership.Ledger{Version: managedownership.Version, Files: map[string]string{}}
+	for name, hash := range ledger.Files {
+		// A recorded name is not a safe path.
+		if relative, ok := strings.CutPrefix(name, string(id)+"/"); ok && filepath.IsLocal(filepath.FromSlash(relative)) {
+			managed.Files[name] = hash
+		}
+	}
+	var shippedAuthor, author string
+	for _, file := range files {
+		managed.Files[file.name] = contentHash(file.content)
+		if file.name == string(id)+"/SKILL.md" {
+			shippedAuthor = skillAuthor(file.content)
+		}
+	}
+	var found, differs bool
+	for name, hash := range managed.Files {
+		path := filepath.Join(skillDir, filepath.FromSlash(name))
+		data, exists, err := read(path)
+		if err != nil {
+			return managed, false, fmt.Errorf("read installed skill file %q: %w", path, err)
 		}
 		if !exists {
 			continue
 		}
 		found = true
-		if current := contentHash(string(data)); current != ledger.Files[file.name] && current != contentHash(file.content) {
+		if current := contentHash(string(data)); current != ledger.Files[name] && current != hash {
 			differs = true
 		}
-		if file.name == string(id)+"/SKILL.md" {
-			author := skillAuthor(string(data))
-			managedAuthor = author != "" && author == skillAuthor(file.content)
+		if name == string(id)+"/SKILL.md" {
+			author = skillAuthor(string(data))
 		}
 	}
 	if !found {
-		return holdsUserFiles(filepath.Join(skillDir, string(id)))
+		userOwned, err = holdsUserFiles(filepath.Join(skillDir, string(id)))
+		return managed, userOwned, err
 	}
-	return differs && (ledger.Files != nil || !managedAuthor), nil
+	return managed, differs && (recorded || author == "" || author != shippedAuthor), nil
 }
 
 // holdsUserFiles reports whether dir, or the directory it links to, contains

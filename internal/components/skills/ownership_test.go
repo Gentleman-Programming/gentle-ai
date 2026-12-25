@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -165,24 +167,50 @@ func TestInjectIgnoresRecordOfAnotherSkill(t *testing.T) {
 	}
 }
 
-// TestInjectReadsEveryRecordBeforeWriting keeps a broken record, or a file of
-// the user's under its name, from leaving a half-updated skills directory.
-func TestInjectReadsEveryRecordBeforeWriting(t *testing.T) {
+// TestInjectFailsOnUnreadableRecord pins that only a record that was read and
+// cannot be decoded hands the skill to the user; an I/O error still fails.
+func TestInjectFailsOnUnreadableRecord(t *testing.T) {
 	skillDir := t.TempDir()
-	const note = "my own file\n"
-	record := filepath.Join(filepath.Dir(writeSkill(t, skillDir, model.SkillGoTesting, "body\n")), OwnershipLedgerFilename)
-	if err := os.WriteFile(record, []byte(note), 0o644); err != nil {
+	record := ledgerPath(skillDir, model.SkillGoTesting)
+	if err := os.MkdirAll(record, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := InjectDirectoryWithCapability(skillDir, []model.SkillID{model.SkillBranchPR, model.SkillGoTesting}, "")
-	if err == nil || !strings.Contains(err.Error(), record) {
-		t.Errorf("err = %v, want a refusal naming %s", err, record)
+	if _, err := InjectDirectoryWithCapability(skillDir, []model.SkillID{model.SkillGoTesting}, ""); err == nil || !strings.Contains(err.Error(), strconv.Quote(record)) {
+		t.Errorf("err = %v, want a failure naming %s", err, record)
 	}
-	if _, err := os.Stat(filepath.Join(skillDir, "branch-pr")); !os.IsNotExist(err) {
-		t.Errorf("another skill was written before the refusal: %v", err)
-	}
-	if got, _ := os.ReadFile(record); string(got) != note {
-		t.Errorf("record = %q, want it untouched", got)
+}
+
+// TestInjectDecidesOnRetiredFiles covers a recorded file this release no
+// longer ships: an edit there protects the skill, otherwise it is updated and
+// uninstall can still remove the file. Names outside the skill do not count.
+func TestInjectDecidesOnRetiredFiles(t *testing.T) {
+	for name, tc := range map[string]struct {
+		retired string
+		kept    bool
+	}{"unedited": {"retired\n", false}, "edited": {"retired\nmy edit\n", true}} {
+		t.Run(name, func(t *testing.T) {
+			skillDir := t.TempDir()
+			path := writeSkill(t, skillDir, model.SkillBranchPR, "released\n")
+			retired := filepath.Join(filepath.Dir(path), "retired.md")
+			for file, content := range map[string]string{retired: tc.retired, filepath.Join(skillDir, "outside.md"): "mine\n"} {
+				if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeRecord(t, filepath.Dir(path), map[string]string{"branch-pr/SKILL.md": "released\n", "branch-pr/retired.md": "retired\n", "branch-pr/../outside.md": "recorded\n"})
+
+			result, err := InjectDirectoryWithCapability(skillDir, []model.SkillID{model.SkillBranchPR}, "")
+			if err != nil || (len(result.Kept) == 1) != tc.kept {
+				t.Errorf("kept = %v, err = %v; want kept %t", result.Kept, err, tc.kept)
+			}
+			if got, _ := os.ReadFile(path); (string(got) == "released\n") != tc.kept {
+				t.Errorf("SKILL.md after inject = %.40q", got)
+			}
+			managed, userOwned, err := ManagedFiles(skillDir, model.SkillBranchPR)
+			if err != nil || userOwned != tc.kept || slices.Contains(managed, retired) == tc.kept {
+				t.Errorf("ManagedFiles() = %v, %t, %v; want the retired file only when unedited", managed, userOwned, err)
+			}
+		})
 	}
 }
 

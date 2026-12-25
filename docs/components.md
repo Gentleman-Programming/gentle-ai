@@ -161,7 +161,7 @@ Of these, `go-testing`, `skill-creator`, `skill-improver`, `skill-registry`, `ch
 Install and sync replace only the skills Gentle AI can prove it installed, in each agent's skills directory, in a workspace, and in the shared `~/.agents/skills` (refreshed only by global runs, and only when it exists). Each skill directory it writes holds a record, `.gentle-ai-ownership.json`, with the SHA-256 of every file Gentle AI wrote there.
 
 - **Your skill has a managed name** (for example your own `skill-creator`): nothing in its directory is written. The other skills are installed as usual.
-- **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates.
+- **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates. This includes files from an earlier release that the current one no longer ships.
 - **A skill from a release without the record** is recognized by the `metadata.author` in its `SKILL.md`, updated, and recorded.
 
 Deleting a file is not an edit: if a file of an otherwise unedited Gentle AI skill is missing, install and sync restore it. Converting line endings between CRLF and LF is not an edit either.
@@ -170,7 +170,7 @@ If a skill directory is a link to another skills directory, both share the skill
 
 Uninstall removes only the files Gentle AI wrote, and the record with them. Files you added to one of its skills stay, with their directory, and uninstall names it. From then on that directory is yours: a later install keeps it and does not reinstall the skill until you move it away.
 
-Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. If the record is unreadable or invalid, install, sync and uninstall stop without changing the skills in that skills directory and name the file.
+Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. A skill whose record is invalid, for example after a merge conflict in a workspace, is kept and listed the same way: nothing proves it is Gentle AI's.
 
 ### Coding Skills (separate repository)
 

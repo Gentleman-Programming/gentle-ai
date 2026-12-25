@@ -4,14 +4,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"maps"
 	"path/filepath"
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
-	"github.com/gentleman-programming/gentle-ai/v5/internal/managedownership"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
@@ -186,14 +184,7 @@ func InjectDirectoryWithWriter(skillDir string, skillIDs []model.SkillID, read R
 // reader and writer, and records what it wrote. A skill the user owns is left
 // as it is and listed in Kept.
 func InjectDirectoryWithCapabilityWithWriter(skillDir string, skillIDs []model.SkillID, capability string, read ReadFunc, writeFile func(string, []byte, fs.FileMode) (filemerge.WriteResult, error)) (InjectionResult, error) {
-	type ownedSkill struct {
-		id     model.SkillID
-		files  []directoryAsset
-		ledger managedownership.Ledger
-	}
-	var owned []ownedSkill
 	result := InjectionResult{}
-	// Decide every skill before writing any, so an invalid record changes none.
 	for _, id := range skillIDs {
 		files, skipped, err := directoryAssets(skillDir, []model.SkillID{id}, capability)
 		if err != nil {
@@ -203,11 +194,7 @@ func InjectDirectoryWithCapabilityWithWriter(skillDir string, skillIDs []model.S
 		if len(files) == 0 {
 			continue
 		}
-		ledger, err := readOwnership(skillDir, id, read)
-		if err != nil {
-			return InjectionResult{}, err
-		}
-		kept, err := isUserSkill(skillDir, id, files, ledger, read)
+		managed, kept, err := readOwnership(skillDir, id, files, read)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -215,23 +202,16 @@ func InjectDirectoryWithCapabilityWithWriter(skillDir string, skillIDs []model.S
 			result.Kept = append(result.Kept, filepath.Join(skillDir, string(id)))
 			continue
 		}
-		owned = append(owned, ownedSkill{id, files, ledger})
-	}
-	for _, skill := range owned {
-		// Entries for files no longer shipped stay: uninstall removes those.
-		recorded := managedownership.Ledger{Version: managedownership.Version, Files: map[string]string{}}
-		maps.Copy(recorded.Files, skill.ledger.Files)
-		for _, file := range skill.files {
+		for _, file := range files {
 			if err := result.write(writeFile, file.destination, file.content); err != nil {
 				return InjectionResult{}, err
 			}
-			recorded.Files[file.name] = contentHash(file.content)
 		}
-		encoded, err := encodeOwnership(recorded)
+		encoded, err := encodeOwnership(managed)
 		if err != nil {
 			return InjectionResult{}, err
 		}
-		if err := result.write(writeFile, ledgerPath(skillDir, skill.id), encoded); err != nil {
+		if err := result.write(writeFile, ledgerPath(skillDir, id), encoded); err != nil {
 			return InjectionResult{}, err
 		}
 	}

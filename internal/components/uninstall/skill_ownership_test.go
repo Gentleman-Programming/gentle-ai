@@ -78,27 +78,29 @@ func uninstallClaudeSkills(t *testing.T, home string) (Result, map[string]bool) 
 }
 
 // TestUninstallSkillsRemovesOnlyFilesItWrote covers files the user added to an
-// unedited managed skill, and assets a later release stopped shipping, which
-// only the record can prove.
+// unedited managed skill, and assets a later release stopped shipping: the
+// record proves them, and an edit to one keeps its whole skill.
 func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 	home := t.TempDir()
 	skillDir := claude.NewAdapter().SkillsDir(home)
-	if _, err := skills.Inject(home, claude.NewAdapter(), []model.SkillID{model.SkillGoTesting, model.SkillJudgmentDay}); err != nil {
+	ids := []model.SkillID{model.SkillGoTesting, model.SkillBranchPR, model.SkillJudgmentDay}
+	if _, err := skills.Inject(home, claude.NewAdapter(), ids); err != nil {
 		t.Fatal(err)
 	}
 	retired := managedownership.Hash([]byte("retired\n"))
 	for name, content := range map[string]string{
 		"go-testing/references/my-project.md": "mine\n",
-		"go-testing/references/edited.md":     "edited\n",
 		"go-testing/references/retired.md":    "retired\n",
 		"judgment-day/old/retired.md":         "retired\n",
+		"branch-pr/retired.md":                "edited\n",
 		"outside.md":                          "retired\n",
 	} {
 		writeAntigravityLegacyFile(t, filepath.Join(skillDir, filepath.FromSlash(name)), content)
 	}
 	for id, names := range map[string][]string{
-		"go-testing":   {"go-testing/references/edited.md", "go-testing/references/retired.md", "go-testing/../outside.md"},
+		"go-testing":   {"go-testing/references/retired.md", "go-testing/../outside.md"},
 		"judgment-day": {"judgment-day/old/retired.md"},
+		"branch-pr":    {"branch-pr/retired.md"},
 	} {
 		path := filepath.Join(skillDir, id, skills.OwnershipLedgerFilename)
 		raw, err := os.ReadFile(path)
@@ -120,7 +122,7 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 
 	result, backedUp := uninstallClaudeSkills(t, home)
 
-	dir := filepath.Join(skillDir, "go-testing")
+	dir, edited := filepath.Join(skillDir, "go-testing"), filepath.Join(skillDir, "branch-pr")
 	removed := []string{
 		filepath.Join(dir, "SKILL.md"),
 		filepath.Join(dir, "references", "examples.md"),
@@ -136,9 +138,9 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 			t.Errorf("%s: want it in the removed files and in the backup", path)
 		}
 	}
-	for _, path := range []string{filepath.Join(dir, "references", "my-project.md"), filepath.Join(dir, "references", "edited.md"), filepath.Join(skillDir, "outside.md")} {
+	for _, path := range []string{filepath.Join(dir, "references", "my-project.md"), filepath.Join(skillDir, "outside.md"), filepath.Join(edited, "retired.md"), filepath.Join(edited, "SKILL.md"), filepath.Join(edited, skills.OwnershipLedgerFilename)} {
 		if _, err := os.Stat(path); err != nil {
-			t.Errorf("user file was removed: %v", err)
+			t.Errorf("file uninstall must keep was removed: %v", err)
 		}
 		if backedUp[path] {
 			t.Errorf("%s is in the backup but uninstall never touches it", path)
@@ -151,34 +153,44 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 	}
 	if actions := strings.Join(result.ManualActions, "\n"); strings.Count(actions, dir) != 1 {
 		t.Errorf("%s not reported once in:\n%s", dir, actions)
+	} else if strings.Count(actions, edited+" was kept") != 1 {
+		t.Errorf("%s not reported once in:\n%s", edited, actions)
 	}
 
 	// What is left is only the user's, so a later install keeps it that way.
-	again, err := skills.Inject(home, claude.NewAdapter(), []model.SkillID{model.SkillGoTesting, model.SkillJudgmentDay})
-	if err != nil || !slices.Equal(again.Kept, []string{dir}) {
-		t.Errorf("reinstall kept = %v, err = %v; want %s", again.Kept, err, dir)
+	again, err := skills.Inject(home, claude.NewAdapter(), ids)
+	if err != nil || !slices.Equal(again.Kept, []string{dir, edited}) {
+		t.Errorf("reinstall kept = %v, err = %v; want %s and %s", again.Kept, err, dir, edited)
 	}
 }
 
-// TestUninstallSkillsRefusesInvalidRecord keeps a file of the user's under the
-// record's name, and the skill whose edits it can no longer prove.
-func TestUninstallSkillsRefusesInvalidRecord(t *testing.T) {
+// TestUninstallSkillsKeepsSkillWithInvalidRecord covers a record that proves
+// nothing: its skill stays whole and is reported, the others are removed.
+func TestUninstallSkillsKeepsSkillWithInvalidRecord(t *testing.T) {
 	home := t.TempDir()
-	dir := filepath.Join(claude.NewAdapter().SkillsDir(home), "go-testing")
-	record := filepath.Join(dir, skills.OwnershipLedgerFilename)
-	writeAntigravityLegacyFile(t, filepath.Join(dir, "SKILL.md"), releasedSkill)
-	writeAntigravityLegacyFile(t, record, "my own file\n")
-	svc, err := NewService(home, t.TempDir(), "dev")
-	if err != nil {
+	skillDir := claude.NewAdapter().SkillsDir(home)
+	if _, err := skills.Inject(home, claude.NewAdapter(), []model.SkillID{model.SkillGoTesting, model.SkillBranchPR}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.PartialUninstall([]model.AgentID{model.AgentClaudeCode}, []model.ComponentID{model.ComponentSkills}); err == nil || !strings.Contains(err.Error(), record) {
-		t.Errorf("err = %v, want a refusal naming %s", err, record)
+	dir := filepath.Join(skillDir, "go-testing")
+	const conflict = "<<<<<<< HEAD\n{}\n=======\n"
+	record := filepath.Join(dir, skills.OwnershipLedgerFilename)
+	writeAntigravityLegacyFile(t, record, conflict)
+
+	result, _ := uninstallClaudeSkills(t, home)
+	if got, err := os.ReadFile(record); err != nil || string(got) != conflict {
+		t.Errorf("record = %q, %v; want it untouched", got, err)
 	}
-	for _, name := range []string{"SKILL.md", skills.OwnershipLedgerFilename} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Errorf("uninstall removed a file after refusing: %v", err)
+	for _, name := range []string{"SKILL.md", "references/examples.md"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
+			t.Errorf("kept skill lost a file: %v", err)
 		}
+	}
+	if actions := strings.Join(result.ManualActions, "\n"); strings.Count(actions, dir+" was kept") != 1 {
+		t.Errorf("%s not reported once in:\n%s", dir, actions)
+	}
+	if _, err := os.Stat(filepath.Join(skillDir, "branch-pr")); !os.IsNotExist(err) {
+		t.Errorf("the other skill was not removed: %v", err)
 	}
 }
 

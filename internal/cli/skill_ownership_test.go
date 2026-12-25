@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -292,23 +291,35 @@ func TestInstallWorkspaceScopeLeavesGlobalSharedSkillsAlone(t *testing.T) {
 	}
 }
 
-// TestInvalidSkillLedgerStopsBeforeOverwriting keeps an edited skill that
-// still names our author when the record that would prove the edit is broken.
-func TestInvalidSkillLedgerStopsBeforeOverwriting(t *testing.T) {
-	for _, tc := range []struct{ name, body string }{{"malformed", "{"}, {"unsupported version", `{"version":2,"files":{}}`}} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, root := range []string{".claude", ".agents"} {
+// TestInstallAndSyncKeepSkillWithInvalidRecord covers a record that proves
+// nothing, such as one a merge conflict broke in a workspace: the skill stays
+// as it is, even naming our author, and the others are installed.
+func TestInstallAndSyncKeepSkillWithInvalidRecord(t *testing.T) {
+	commands := map[string]func(*testing.T) string{
+		"install": func(t *testing.T) string { return runSkillInstall(t) },
+		"sync":    func(t *testing.T) string { _, report := runSkillSync(t); return report },
+	}
+	for name, record := range map[string]string{
+		"merge conflict":      "<<<<<<< HEAD\n{\"version\":1,\"files\":{}}\n=======\n",
+		"unsupported version": `{"version":2,"files":{}}`,
+	} {
+		for command, run := range commands {
+			t.Run(command+" "+name, func(t *testing.T) {
 				home := t.TempDir()
 				setSyncTestHome(t, home)
-				dir := filepath.Join(home, root, "skills")
-				writeTree(t, dir, map[string]string{"go-testing/SKILL.md": staleSkill, "go-testing/" + skillLedgerName: tc.body})
-				before := readTree(t, dir)
-				_, err := RunSync([]string{"--agent", "claude-code", "--skills", "go-testing"})
-				if err == nil || !strings.Contains(err.Error(), strconv.Quote(filepath.Join(dir, "go-testing", skillLedgerName))) {
-					t.Errorf("%s: RunSync() error = %v, want a refusal naming the ledger", root, err)
+				kept := map[string]string{"SKILL.md": staleSkill, skillLedgerName: record}
+				for _, root := range skillRoots(home) {
+					writeTree(t, filepath.Join(root, "go-testing"), kept)
 				}
-				wantTree(t, dir, before)
-			}
-		})
+				output := run(t)
+				for _, root := range skillRoots(home) {
+					wantTree(t, filepath.Join(root, "go-testing"), kept)
+					wantKeptOnce(t, output, filepath.Join(root, "go-testing"))
+					if got := readTree(t, filepath.Join(root, "skill-creator"))["SKILL.md"]; got != assets.MustRead("skills/skill-creator/SKILL.md") {
+						t.Errorf("skill-creator was not installed in %s", root)
+					}
+				}
+			})
+		}
 	}
 }
