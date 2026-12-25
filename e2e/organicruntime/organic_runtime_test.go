@@ -3045,6 +3045,11 @@ func organicEnvironment(home string) []string {
 	if value := os.Getenv("TMPDIR"); value != "" {
 		environment = append(environment, "TMPDIR="+value)
 	}
+	// GitHub's Windows image points this at a prebuilt cache. Without it, the first
+	// Expand-Archive (OpenCode unpacking ripgrep) analyzes every installed module (#6449).
+	if value := os.Getenv("PSModuleAnalysisCachePath"); value != "" {
+		environment = append(environment, "PSModuleAnalysisCachePath="+value)
+	}
 	for _, name := range []string{"OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_EXTERNAL_SKILLS"} {
 		if value := os.Getenv(name); value != "" {
 			environment = append(environment, name+"="+value)
