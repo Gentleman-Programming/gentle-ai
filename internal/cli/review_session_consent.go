@@ -70,15 +70,25 @@ func sessionAllowsReview(root, worktree, target string) (bool, error) {
 	asked := filepath.Join(dir, ".asked")
 	if _, err := os.Lstat(path + ".asked"); !errors.Is(err, os.ErrNotExist) {
 		asked = path + ".asked" // Retain pre-upgrade questions across resume.
-	} else if _, err := os.Lstat(dir + ".known"); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(dir, 0700); err != nil {
+	} else if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		// Pre-marker worktrees already have a directory. Never repair a
+		// missing ledger there by replacing outstanding questions with none.
+		if _, err := os.Lstat(dir + ".known"); !errors.Is(err, os.ErrNotExist) {
+			// refusal:by-design world-action: Only the user can restore lost worktree history.
+			return false, errors.New("restore the missing worktree question history before retrying START")
+		}
+		if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
 			return false, err
 		}
-		f, err := os.OpenFile(asked, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err == nil {
-			err = f.Close()
+		tmp, err := os.MkdirTemp(filepath.Dir(dir), ".questions-")
+		if err != nil {
+			return false, err
 		}
-		if err != nil && !errors.Is(err, os.ErrExist) {
+		defer os.RemoveAll(tmp)
+		if err := os.WriteFile(filepath.Join(tmp, ".asked"), nil, 0600); err != nil {
+			return false, err
+		}
+		if err := os.Rename(tmp, dir); err != nil && !errors.Is(err, os.ErrExist) {
 			return false, err
 		}
 	}
@@ -99,6 +109,17 @@ func sessionAllowsReview(root, worktree, target string) (bool, error) {
 		// refusal:by-design world-action: The user must restore incomplete question history.
 		return false, errors.New("incomplete review question history; restore it before retrying START")
 	}
+	// Mark an intact legacy ledger even if this target was already recorded.
+	if _, err := os.Lstat(dir + ".known"); errors.Is(err, os.ErrNotExist) {
+		if err := errors.Join(f.Sync(), filemerge.SyncDir(filepath.Dir(asked))); err != nil {
+			return false, err
+		}
+		if _, err := filemerge.WriteFileAtomicMode(dir+".known", []byte("1"), 0600); err != nil {
+			return false, err
+		}
+	} else if err != nil {
+		return false, err
+	}
 	if len(data) == questionLimit || strings.Contains(string(data), key) {
 		return false, nil
 	}
@@ -112,11 +133,7 @@ func sessionAllowsReview(root, worktree, target string) (bool, error) {
 	if _, err = io.WriteString(f, key); err != nil {
 		return false, err
 	}
-	if err := errors.Join(f.Sync(), filemerge.SyncDir(filepath.Dir(asked))); err != nil {
-		return false, err
-	}
-	_, err = filemerge.WriteFileAtomicMode(dir+".known", []byte("1"), 0600)
-	return false, err
+	return false, f.Sync()
 }
 
 // Invalidate before cleanup. Windows may deny rename or removal while a

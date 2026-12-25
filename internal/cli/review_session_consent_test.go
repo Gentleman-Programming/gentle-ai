@@ -59,6 +59,8 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	check(os.Rename(asked, asked+".offline"))
 	for attempt := range 2 {
 		if attempt == 1 {
+			// Upgraded worktrees have a directory but no .known marker.
+			check(os.Remove(filepath.Dir(asked) + ".known"))
 			hook("SessionStart", "resume", "")
 			if msg := hook("UserPromptSubmit", "", allow); !strings.Contains(msg, "history") {
 				t.Errorf("missing recovery prerequisite: %s", msg)
@@ -67,6 +69,9 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 		var failure bytes.Buffer
 		if err := RunReview(relay(repo, "before", "codex"), &failure); err == nil || bytes.Contains(failure.Bytes(), []byte(reviewConsentActionRequired)) {
 			t.Fatalf("unavailable question history must stop START: %v %s", err, failure.String())
+		}
+		if _, err := os.Lstat(asked); !os.IsNotExist(err) {
+			t.Fatalf("missing ledger recreated on attempt %d: %v", attempt, err)
 		}
 	}
 	second := initReviewCLIRepo(t)
