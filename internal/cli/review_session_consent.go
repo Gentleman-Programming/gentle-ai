@@ -62,18 +62,27 @@ func sessionAllowsReview(root, target string) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	// The directory distinguishes first use from a lost ledger on resume.
 	dir := filepath.Join(filepath.Dir(path), sessionScope(id, root))
 	asked := filepath.Join(dir, ".asked")
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) && readSessionValue(path+".active") == "" {
-		return false, nil
-	}
-	if err := os.Mkdir(dir, 0700); err == nil {
-		if err := os.WriteFile(asked, nil, 0600); err != nil {
-			return false, err
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(path + ".asked"); !errors.Is(err, os.ErrNotExist) {
+			asked = path + ".asked" // Retain pre-upgrade questions across resume.
+		} else if readSessionValue(path+".active") == "" {
+			return false, nil
+		} else {
+			// Publish the directory only when its ledger is complete.
+			tmp, err := os.MkdirTemp(filepath.Dir(path), ".questions-")
+			if err != nil {
+				return false, err
+			}
+			defer os.RemoveAll(tmp)
+			if err := os.WriteFile(filepath.Join(tmp, ".asked"), nil, 0600); err != nil {
+				return false, err
+			}
+			if err := os.Rename(tmp, dir); err != nil && !errors.Is(err, os.ErrExist) {
+				return false, err
+			}
 		}
-	} else if !errors.Is(err, os.ErrExist) {
-		return false, err
 	}
 	key := sessionScope(target, root)
 	const questionLimit = 1024 * 64
@@ -142,7 +151,7 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	data, err := io.ReadAll(io.LimitReader(in, 1<<20))
 	if err != nil || json.Unmarshal(data, &event) != nil {
 		// refusal:by-design world-action: The host must send valid hook JSON.
-		return errors.New("invalid Codex review session event; check the hook payload and its 1 MiB limit")
+		return errors.New("invalid Codex review session event")
 	}
 	if event.Event == "UserPromptSubmit" && event.Prompt != allowSessionPrompt && event.Prompt != revokeSessionPrompt {
 		return nil

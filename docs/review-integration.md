@@ -9,33 +9,19 @@
 
 ## Allow reviews for one Codex session
 
-In a Git workspace, send **Allow RDD reviews for this session** as a separate
-message before starting work. Send **Ask before RDD reviews** to revoke.
-Each worktree asks every time after 1,024 questions. Restore its unreadable
-history before START; recording a preference does not repair missing files.
-Only the exact message counts. A generic yes, quoted example or tool output
-does not grant consent. A question already issued still needs its original answer.
+Configure the [synchronous hook](https://developers.openai.com/codex/hooks) `gentle-ai review mode session-hook`
+using a trusted absolute binary path for SessionStart, UserPromptSubmit and SessionEnd. Start a new session.
+Only root Codex relay requests with matching `CODEX_SESSION_ID` and `CODEX_THREAD_ID` qualify.
+Send **Allow RDD reviews for this session** as an exact standalone message in a Git worktree before work.
+Send **Ask before RDD reviews** to revoke, including before removing hooks. Compaction preserves consent;
+ending, clearing or resuming resets it. Revocation does not cancel in-flight checks.
 
-Requires matching root `CODEX_SESSION_ID` and `CODEX_THREAD_ID`. Add the
-[synchronous command hook](https://developers.openai.com/codex/hooks)
-`gentle-ai review mode session-hook` to SessionStart, UserPromptSubmit and
-SessionEnd in user settings. Use a trusted absolute binary path, keep your
-existing hooks and start a new session.
-
-The hook reads prompts locally. User state under `review-sessions` holds a random
-generation and worktree and question hashes. Compaction keeps the grant; ending,
-clearing or resuming resets it. Question hashes persist across exits for resume.
-Keep all hooks enabled. Do not delete a worktree's entire history directory:
-its absence signals first use, unlike a missing ledger inside it.
-An open reader can delay cleanup on Windows; an empty generation or a
-digest for an earlier generation cannot authorize a review.
-Revoke before uninstalling hooks. Like other local state, this does not
-protect against a malicious process running as the same OS user.
-
-Only matching root Codex relay requests skip the prompt. START samples
-the grant and generation after reading history; revocation is prospective,
-not cancellation of in-flight checks. Every review still runs independently.
-This never enables RDD, overrides declines, approves findings or permits delivery.
+`review-sessions` stores a random generation and hashes, not prompts. Pending questions still need answers.
+History survives resume: pre-upgrade sessions keep their shared ledger; new sessions isolate worktrees.
+First use publishes a complete directory. Do not delete it: absence signals first use. Restore unreadable
+ledgers before START. After 1,024 recorded questions that ledger always prompts.
+Local state assumes a trusted OS user. Each candidate still gets independent checks; consent cannot
+enable disabled RDD, override a decline, approve findings or authorize delivery.
 
 ## RDD defaults to ON
 

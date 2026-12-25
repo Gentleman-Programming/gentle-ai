@@ -120,8 +120,12 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	finishLate("SessionEnd", "", "")
 	reader.Close()
 	ask(repo, "ended", "codex")
-	hook("SessionStart", "startup", "")
+	// Upgrade from the session-wide ledger with an unanswered question.
+	check(os.Rename(asked, path+".asked"))
+	check(os.Remove(filepath.Dir(asked)))
+	hook("SessionStart", "resume", "")
 	hook("UserPromptSubmit", "", allow)
+	ask(repo, "ended", "codex")
 	args := relay(repo, "off", "codex")
 	var result bytes.Buffer
 	check(RunReviewMode([]string{"disable", "--cwd", repo, "--json"}, &result))
