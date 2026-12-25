@@ -117,12 +117,13 @@ func readOwnership(skillDir string, id model.SkillID, files []directoryAsset, re
 		if !exists {
 			continue
 		}
-		found = true
 		if current := contentHash(string(data)); current != ledger.Files[name] && current != hash {
 			differs = true
 		}
 		if name == string(id)+"/SKILL.md" {
-			author = skillAuthor(string(data))
+			found, author = true, skillAuthor(string(data))
+		} else if _, listed := ledger.Files[name]; listed {
+			found = true // unrecorded, it could be the user's copy
 		}
 	}
 	if !found {

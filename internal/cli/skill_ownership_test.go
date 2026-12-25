@@ -99,7 +99,8 @@ func wantKeptOnce(t *testing.T, output, dir string) {
 // user owns under a managed name stays byte for byte in every skills
 // directory, is reported, and does not stop the other skills.
 func TestInstallAndSyncKeepUserSkillWithManagedName(t *testing.T) {
-	draft := map[string]string{"notes.md": "no SKILL.md yet\n"}
+	const guide = "references/skill-style-guide.md" // a copied managed file proves nothing on its own
+	draft := map[string]string{"notes.md": "no SKILL.md yet\n", guide: assets.MustRead("skills/skill-creator/" + guide)}
 	for name, mine := range map[string]map[string]string{"published skill": userSkillCreator, "draft without SKILL.md": draft} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
