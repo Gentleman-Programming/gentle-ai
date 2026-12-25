@@ -123,11 +123,13 @@ func sessionAllowsReview(root, worktree, target string) (bool, error) {
 	if len(data) == questionLimit || strings.Contains(string(data), key) {
 		return false, nil
 	}
-	grant := readSessionValue(path)
-	generation := readSessionValue(path + ".active")
+	grant, generation := readSessionValue(path), readSessionValue(path+".active")
 	if id == os.Getenv("CODEX_THREAD_ID") && generation != "" && worktree != "" && grant != "" {
 		if identity, err := sessionWorktree(root, worktree); err == nil && grant == sessionScope(generation, identity) {
-			return true, nil
+			// Only authorize against an unchanged append-only question history.
+			if latest, err := f.Stat(); err == nil && latest.Size() == int64(len(data)) {
+				return true, nil
+			}
 		}
 	}
 	if _, err = io.WriteString(f, key); err != nil {

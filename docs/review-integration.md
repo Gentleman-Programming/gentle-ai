@@ -16,11 +16,9 @@ Send **Allow RDD reviews for this session** as an exact standalone message in a 
 Send **Ask before RDD reviews** to revoke, including before removing hooks. Compaction preserves consent;
 ending, clearing or resuming resets it. Revocation does not cancel in-flight checks.
 
-`review-sessions` stores a random generation and hashes, not prompts. Pending questions still need answers.
-History survives resume: pre-upgrade sessions keep their shared ledger; new sessions isolate worktrees.
-Codex relay questions with a known session ID, including delegated and pre-hook questions, record only
-fingerprints. A separate marker distinguishes first use from lost history. Restore unreadable ledgers
-before START. After 1,024 recorded questions that ledger always prompts. Preserve the entire state directory.
+Known Codex sessions require writable `review-sessions` state even before hooks and in child threads.
+Only generations and hashes persist. Preserve the ledger and marker across resume; restore lost history.
+Ledgers are per worktree (shared for legacy sessions). Pending questions and full ledgers (1,024) still prompt.
 The grant binds to the physical worktree and Git control entry, not just the path. Missing identity
 cannot authorize a review. The exact user prompt is the decision; a hook notification is not a second
 confirmation. If output is interrupted, revoke before proceeding if you no longer want automatic reviews.
