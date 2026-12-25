@@ -42,9 +42,9 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 		}
 	}
 	writeReviewStartCandidate(t, repo, "scripts/first.sh", "echo first\n", 0o644)
+	ask(repo, "before", "codex")
 	hook("SessionStart", "startup", "")
 	hook("UserPromptSubmit", "", "Explain: Allow RDD reviews for this session")
-	ask(repo, "before", "codex")
 	const allow = "Allow RDD reviews for this session"
 	hook("UserPromptSubmit", "", allow)
 	// A session grant cannot retroactively answer an outstanding question.
@@ -74,6 +74,31 @@ func TestCodexSessionReviewConsent(t *testing.T) {
 	ask(second, "repo", "codex")
 	check(os.Rename(asked+".offline", asked))
 	ask(repo, "before", "codex")
+	dir := filepath.Dir(asked)
+	check(os.Rename(dir, dir+".offline"))
+	var missing bytes.Buffer
+	if err := RunReview(relay(repo, "before", "codex"), &missing); err == nil || bytes.Contains(missing.Bytes(), []byte(reviewConsentActionRequired)) {
+		t.Fatal("lost worktree history must not be treated as first use")
+	}
+	check(os.Rename(dir+".offline", dir))
+	check(os.Rename(repo, repo+".old"))
+	check(os.Rename(second, repo))
+	ask(repo, "replaced", "codex")
+	check(os.Rename(repo, second))
+	check(os.Rename(repo+".old", repo))
+	writeReviewStartCandidate(t, repo, "scripts/control-identity.sh", "echo control\n", 0o644)
+	control := filepath.Join(repo, ".git")
+	saved := filepath.Join(t.TempDir(), "original")
+	check(os.Rename(control, saved))
+	check(os.CopyFS(control, os.DirFS(saved)))
+	ask(repo, "control-replaced-identical", "codex")
+	check(os.Rename(control, saved+".copy"))
+	check(os.Rename(saved, control))
+	writeReviewStartCandidate(t, repo, "scripts/child.sh", "echo child\n", 0o644)
+	t.Setenv("CODEX_THREAD_ID", other)
+	ask(repo, "child-pending", "codex")
+	t.Setenv("CODEX_THREAD_ID", session)
+	ask(repo, "child-pending", "codex")
 	decline := boundNegotiatedStartArgs(t, []string{"start", "--contract", ReviewIntegrationContractV2, "--agent", "codex", "--cwd", repo, "--lineage", "review-session-decline", "--consent", "declined"})
 	var declined ReviewFacadeStartResult
 	decodeStrictReviewJSON(t, runConsentRelayStart(t, decline).Bytes(), &declined)

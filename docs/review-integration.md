@@ -18,8 +18,12 @@ ending, clearing or resuming resets it. Revocation does not cancel in-flight che
 
 `review-sessions` stores a random generation and hashes, not prompts. Pending questions still need answers.
 History survives resume: pre-upgrade sessions keep their shared ledger; new sessions isolate worktrees.
-First use publishes a complete directory. Do not delete it: absence signals first use. Restore unreadable
-ledgers before START. After 1,024 recorded questions that ledger always prompts.
+Codex relay questions with a known session ID, including delegated and pre-hook questions, record only
+fingerprints. A separate marker distinguishes first use from lost history. Restore unreadable ledgers
+before START. After 1,024 recorded questions that ledger always prompts. Preserve the entire state directory.
+The grant binds to the physical worktree and Git control entry, not just the path. Missing identity
+cannot authorize a review. The exact user prompt is the decision; a hook notification is not a second
+confirmation. If output is interrupted, revoke before proceeding if you no longer want automatic reviews.
 Local state assumes a trusted OS user. Each candidate still gets independent checks; consent cannot
 enable disabled RDD, override a decline, approve findings or authorize delivery.
 

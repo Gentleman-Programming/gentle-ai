@@ -51,37 +51,35 @@ func sessionScope(generation, root string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("review-start:"+generation+":"+root)))
 }
 
-func sessionAllowsReview(root, target string) (bool, error) {
-	id := os.Getenv("CODEX_SESSION_ID")
-	// A delegated tool process can inherit the parent session but runs in
-	// its own thread. An unknown or inconsistent host must still ask.
-	if id == "" || id != os.Getenv("CODEX_THREAD_ID") {
-		return false, nil
+func sessionWorktree(root, worktree string) (string, error) {
+	directory, err := reviewDirectoryID(root)
+	if err != nil {
+		return "", err
 	}
+	control, err := reviewDirectoryID(filepath.Join(root, ".git"))
+	return sessionScope(worktree, directory+":"+control), err
+}
+
+func sessionAllowsReview(root, worktree, target string) (bool, error) {
+	id := os.Getenv("CODEX_SESSION_ID")
 	path, err := sessionConsentPath(id)
 	if err != nil {
 		return false, nil
 	}
 	dir := filepath.Join(filepath.Dir(path), sessionScope(id, root))
 	asked := filepath.Join(dir, ".asked")
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		if _, err := os.Lstat(path + ".asked"); !errors.Is(err, os.ErrNotExist) {
-			asked = path + ".asked" // Retain pre-upgrade questions across resume.
-		} else if readSessionValue(path+".active") == "" {
-			return false, nil
-		} else {
-			// Publish the directory only when its ledger is complete.
-			tmp, err := os.MkdirTemp(filepath.Dir(path), ".questions-")
-			if err != nil {
-				return false, err
-			}
-			defer os.RemoveAll(tmp)
-			if err := os.WriteFile(filepath.Join(tmp, ".asked"), nil, 0600); err != nil {
-				return false, err
-			}
-			if err := os.Rename(tmp, dir); err != nil && !errors.Is(err, os.ErrExist) {
-				return false, err
-			}
+	if _, err := os.Lstat(path + ".asked"); !errors.Is(err, os.ErrNotExist) {
+		asked = path + ".asked" // Retain pre-upgrade questions across resume.
+	} else if _, err := os.Lstat(dir + ".known"); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return false, err
+		}
+		f, err := os.OpenFile(asked, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err == nil {
+			err = f.Close()
+		}
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return false, err
 		}
 	}
 	key := sessionScope(target, root)
@@ -106,13 +104,19 @@ func sessionAllowsReview(root, target string) (bool, error) {
 	}
 	grant := readSessionValue(path)
 	generation := readSessionValue(path + ".active")
-	if generation != "" && target != "" && grant == sessionScope(generation, root) {
-		return true, nil
+	if id == os.Getenv("CODEX_THREAD_ID") && generation != "" && worktree != "" && grant != "" {
+		if identity, err := sessionWorktree(root, worktree); err == nil && grant == sessionScope(generation, identity) {
+			return true, nil
+		}
 	}
 	if _, err = io.WriteString(f, key); err != nil {
 		return false, err
 	}
-	return false, f.Sync()
+	if err := errors.Join(f.Sync(), filemerge.SyncDir(filepath.Dir(asked))); err != nil {
+		return false, err
+	}
+	_, err = filemerge.WriteFileAtomicMode(dir+".known", []byte("1"), 0600)
+	return false, err
 }
 
 // Invalidate before cleanup. Windows may deny rename or removal while a
@@ -207,10 +211,11 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 		return errors.New("review consent requires an absolute workspace; check the Codex hook cwd")
 	}
 	ctx := context.Background()
-	root, err := (reviewtransaction.SnapshotBuilder{Repo: event.Cwd}).ResolveRepositoryRoot(ctx)
+	lease, err := reviewtransaction.OpenRepositoryIdentityLease(ctx, event.Cwd)
 	if err != nil {
 		return err
 	}
+	root := lease.Identity().RepositoryRoot
 	global, err := readGlobalRDDMode()
 	if err != nil {
 		return err
@@ -218,7 +223,11 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 	if _, err = reviewtransaction.AuthorizeRDDOperation(ctx, root, global, reviewtransaction.RDDOperationStart); err != nil {
 		return err
 	}
-	scope := sessionScope(generation, root)
+	identity, err := sessionWorktree(root, lease.Identity().RepositoryRef)
+	if err != nil {
+		return err
+	}
+	scope := sessionScope(generation, identity)
 	result, err := filemerge.WriteFileAtomicMode(path, []byte(scope), 0600)
 	if err != nil && !result.Changed && readSessionValue(path) != scope {
 		return err
