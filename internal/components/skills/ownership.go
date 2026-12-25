@@ -15,12 +15,15 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
-// OwnershipLedgerFilename identifies the record each skills directory keeps of
-// the skill files Gentle AI wrote there, by "<skill>/<file>" and SHA-256, in
-// the managed-ownership ledger format the native agents use.
-const OwnershipLedgerFilename = ".gentle-ai-skill-ownership.json"
+// OwnershipLedgerFilename identifies the record inside each skill directory of
+// the files Gentle AI wrote there, by "<skill>/<file>" and SHA-256, in the
+// managed-ownership ledger format the native agents use. It lives with the
+// files so every link to the directory reaches the same record.
+const OwnershipLedgerFilename = ".gentle-ai-ownership.json"
 
-func ledgerPath(skillDir string) string { return filepath.Join(skillDir, OwnershipLedgerFilename) }
+func ledgerPath(skillDir string, id model.SkillID) string {
+	return filepath.Join(skillDir, string(id), OwnershipLedgerFilename)
+}
 
 // ReadFunc reads one file for an ownership decision and reports whether it
 // exists.
@@ -34,20 +37,20 @@ func readFile(path string) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
-// readOwnership loads the ledger of skillDir; a missing one is empty. Entries
-// another release recorded are accepted, so a name is not a safe path.
-func readOwnership(skillDir string, read ReadFunc) (managedownership.Ledger, error) {
-	path := ledgerPath(skillDir)
+// readOwnership loads the record of skill id; without one, Files is nil.
+// Entries another release recorded are accepted, so a name is not a safe path.
+func readOwnership(skillDir string, id model.SkillID, read ReadFunc) (managedownership.Ledger, error) {
+	path := ledgerPath(skillDir, id)
 	data, exists, err := read(path)
 	if err == nil && !exists {
-		return managedownership.Ledger{Version: managedownership.Version, Files: map[string]string{}}, nil
+		return managedownership.Ledger{}, nil
 	}
 	var ledger managedownership.Ledger
 	if err == nil {
 		ledger, err = managedownership.Decode[managedownership.Ledger](data, func(string) bool { return true })
 	}
 	if err != nil {
-		return ledger, fmt.Errorf("read skill ownership record %q: %w; no skill was changed there. Back up the skills you edited in that directory, move the record away, then rerun the command", path, err)
+		return ledger, fmt.Errorf("read skill ownership record %q: %w; no skill was changed in %q. If you edited that skill, back it up; then move the record away and rerun the command", path, err, skillDir)
 	}
 	return ledger, nil
 }
@@ -69,15 +72,15 @@ func contentHash(content string) string {
 func normalizeEOL(content string) string { return strings.ReplaceAll(content, "\r\n", "\n") }
 
 // ManagedFiles lists the files of skill id that uninstall may remove from
-// skillDir: the embedded ones and those the record still proves, which a later
-// release may have stopped shipping. For a skill install and sync keep as the
-// user's it lists nothing and reports userOwned.
+// skillDir: the embedded ones, those the record still proves, which a later
+// release may have stopped shipping, and the record itself. For a skill
+// install and sync keep as the user's it lists nothing and reports userOwned.
 func ManagedFiles(skillDir string, id model.SkillID) (paths []string, userOwned bool, err error) {
 	files, _, err := directoryAssets(skillDir, []model.SkillID{id}, "")
 	if err != nil {
 		return nil, false, err
 	}
-	ledger, err := readOwnership(skillDir, readFile)
+	ledger, err := readOwnership(skillDir, id, readFile)
 	if err != nil {
 		return nil, false, err
 	}
@@ -85,6 +88,7 @@ func ManagedFiles(skillDir string, id model.SkillID) (paths []string, userOwned 
 	if err != nil || userOwned {
 		return nil, userOwned, err
 	}
+	paths = append(paths, ledgerPath(skillDir, id))
 	for _, file := range files {
 		paths = append(paths, file.destination)
 	}
@@ -108,15 +112,11 @@ func ManagedFiles(skillDir string, id model.SkillID) (paths []string, userOwned 
 
 // isUserSkill is the one ownership decision for every skills directory. A skill
 // is Gentle AI's when each managed file present holds the recorded bytes or
-// the bytes about to be written (another agent's directory may link here).
-// Releases before the record existed are recognized by the author their
-// SKILL.md names. Only the bytes count once a skill is recorded, or when its
-// directory is a link: the target may be recorded, and edited, elsewhere.
+// the bytes about to be written. Without a record it predates them, and is
+// recognized by the author its SKILL.md names.
 func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledger managedownership.Ledger, read ReadFunc) (bool, error) {
-	var found, recorded, differs, managedAuthor bool
+	var found, differs, managedAuthor bool
 	for _, file := range files {
-		hash, listed := ledger.Files[file.name]
-		recorded = recorded || listed
 		data, exists, err := read(file.destination)
 		if err != nil {
 			return false, fmt.Errorf("read installed skill file %q: %w", file.destination, err)
@@ -125,7 +125,7 @@ func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledg
 			continue
 		}
 		found = true
-		if current := contentHash(string(data)); current != hash && current != contentHash(file.content) {
+		if current := contentHash(string(data)); current != ledger.Files[file.name] && current != contentHash(file.content) {
 			differs = true
 		}
 		if file.name == string(id)+"/SKILL.md" {
@@ -134,31 +134,33 @@ func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledg
 		}
 	}
 	if !found {
-		return holdsFiles(filepath.Join(skillDir, string(id)))
+		return holdsUserFiles(filepath.Join(skillDir, string(id)))
 	}
-	if !differs || recorded || !managedAuthor {
-		return differs, nil
-	}
-	info, err := os.Lstat(filepath.Join(skillDir, string(id)))
-	return err != nil || !info.IsDir(), err
+	return differs && (ledger.Files != nil || !managedAuthor), nil
 }
 
-// holdsFiles reports whether dir contains any file. Directories alone do not
-// count: a rolled-back install leaves them empty.
-func holdsFiles(dir string) (bool, error) {
+// holdsUserFiles reports whether dir, or the directory it links to, contains
+// any file besides the record. Directories alone do not count: a rolled-back
+// install leaves them empty.
+func holdsUserFiles(dir string) (bool, error) {
 	found := false
-	err := filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !entry.IsDir() {
+		if !entry.IsDir() && path != OwnershipLedgerFilename {
 			found = true
 			return fs.SkipAll
 		}
 		return nil
 	})
 	if os.IsNotExist(err) {
-		return false, nil
+		// A dangling link is still something the user put there.
+		_, err = os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return err == nil, err
 	}
 	return found, err
 }

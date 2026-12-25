@@ -6,7 +6,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -162,10 +164,8 @@ func TestSyncUpdatesUneditedManagedSkills(t *testing.T) {
 	released := map[string]string{"SKILL.md": "released body\n", "references/examples.md": "released examples\n"}
 	for _, root := range skillRoots(home) {
 		writeTree(t, filepath.Join(root, "go-testing"), released)
-		path := filepath.Join(root, skillLedgerName)
-		ledger, exists, err := managedownership.Read[managedownership.Ledger](path, []string{
-			"go-testing/SKILL.md", "go-testing/references/examples.md", "skill-creator/SKILL.md", "skill-creator/references/skill-style-guide.md",
-		})
+		path := filepath.Join(root, "go-testing", skillLedgerName)
+		ledger, exists, err := managedownership.Read[managedownership.Ledger](path, []string{"go-testing/SKILL.md", "go-testing/references/examples.md"})
 		if err != nil || !exists {
 			t.Fatalf("read %s: exists=%t, err=%v", path, exists, err)
 		}
@@ -209,6 +209,47 @@ func TestInstallAndSyncKeepEditedManagedSkill(t *testing.T) {
 	_, report := runSkillSync(t)
 	check(report)
 	check(runSkillInstall(t))
+}
+
+// TestInstallAndSyncKeepSkillEditedAfterALinkedInstall covers an earlier
+// release that belongs to OpenCode, recorded by installing Claude Code, whose
+// directory links to it, and edited afterwards.
+func TestInstallAndSyncKeepSkillEditedAfterALinkedInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation may require elevated privileges")
+	}
+	home := t.TempDir()
+	setSyncTestHome(t, home)
+	owner := filepath.Join(home, ".config", "opencode", "skills", "go-testing")
+	writeTree(t, owner, map[string]string{"SKILL.md": staleSkill})
+	link := filepath.Join(home, ".claude", "skills", "go-testing")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(owner, link); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--preset", "custom", "--component", "skills", "--skills", "go-testing", "--agent"}
+	if _, err := RunInstall(append(args, "claude-code"), system.DetectionResult{}); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, owner, map[string]string{"SKILL.md": staleSkill + "my edit\n"})
+	want := readTree(t, owner)
+
+	installed, err := RunInstall(append(args, "opencode"), system.DetectionResult{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTree(t, owner, want)
+	wantKeptOnce(t, RenderInstallManualActions(installed), owner)
+
+	writeTree(t, owner, want)
+	synced, err := RunSync([]string{"--agent", "opencode", "--skills", "go-testing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTree(t, owner, want)
+	wantKeptOnce(t, RenderSyncReport(synced), owner)
 }
 
 // TestInstallWorkspaceScopeLeavesGlobalSharedSkillsAlone pins the scope of the
@@ -260,10 +301,10 @@ func TestInvalidSkillLedgerStopsBeforeOverwriting(t *testing.T) {
 				home := t.TempDir()
 				setSyncTestHome(t, home)
 				dir := filepath.Join(home, root, "skills")
-				writeTree(t, dir, map[string]string{"go-testing/SKILL.md": staleSkill, skillLedgerName: tc.body})
+				writeTree(t, dir, map[string]string{"go-testing/SKILL.md": staleSkill, "go-testing/" + skillLedgerName: tc.body})
 				before := readTree(t, dir)
 				_, err := RunSync([]string{"--agent", "claude-code", "--skills", "go-testing"})
-				if err == nil || !strings.Contains(err.Error(), filepath.Join(dir, skillLedgerName)) {
+				if err == nil || !strings.Contains(err.Error(), strconv.Quote(filepath.Join(dir, "go-testing", skillLedgerName))) {
 					t.Errorf("%s: RunSync() error = %v, want a refusal naming the ledger", root, err)
 				}
 				wantTree(t, dir, before)

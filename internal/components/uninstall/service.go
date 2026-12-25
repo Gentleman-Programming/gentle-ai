@@ -1365,7 +1365,6 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 func skillDirOperations(skillDir string) ([]operation, []string, error) {
 	var ops []operation
 	var targets []string
-	keepsSkills := false
 	entries, err := fs.ReadDir(assets.FS, "skills")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read embedded skills: %w", err)
@@ -1380,7 +1379,6 @@ func skillDirOperations(skillDir string) ([]operation, []string, error) {
 			return nil, nil, err
 		}
 		if kept {
-			keepsSkills = true
 			ops = append(ops, keepUserSkill(dirPath))
 			continue
 		}
@@ -1397,12 +1395,6 @@ func skillDirOperations(skillDir string) ([]operation, []string, error) {
 		targets = append(targets, files...)
 		ops = append(ops, skillOps...)
 		ops = append(ops, removeDirIfEmpty(skillDir))
-	}
-	if !keepsSkills {
-		// While an edited skill stays, the record is what marks it as edited.
-		ledger := filepath.Join(skillDir, skills.OwnershipLedgerFilename)
-		targets = append(targets, ledger)
-		ops = append(ops, removeFile(ledger))
 	}
 	// _shared may hold user-authored notes, so only the embedded references
 	// the skills component writes are removed, never the whole directory.

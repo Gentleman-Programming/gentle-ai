@@ -66,8 +66,10 @@ func TestManagedSkillBackupPathsCoverOwnershipRecord(t *testing.T) {
 	home := t.TempDir()
 	adapter := opencode.NewAdapter()
 
-	want := filepath.Join(adapter.SkillsDir(home), skills.OwnershipLedgerFilename)
-	if paths := managedSkillBackupPaths(home, adapter, io.Discard); !slices.Contains(paths, want) {
-		t.Fatalf("managedSkillBackupPaths = %q, want it to include %q", paths, want)
+	paths := managedSkillBackupPaths(home, adapter, io.Discard)
+	for _, id := range skills.AllSkillIDs() {
+		if want := filepath.Join(adapter.SkillsDir(home), string(id), skills.OwnershipLedgerFilename); !slices.Contains(paths, want) {
+			t.Errorf("managedSkillBackupPaths = %q, want it to include %q", paths, want)
+		}
 	}
 }

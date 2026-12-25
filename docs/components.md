@@ -158,7 +158,7 @@ Of these, `go-testing`, `skill-creator`, `skill-improver`, `skill-registry`, `ch
 
 #### Your own skills under the same name
 
-Install and sync replace only the skills Gentle AI can prove it installed, in each agent's skills directory, in a workspace, and in the shared `~/.agents/skills` (refreshed only by global runs, and only when it exists). Each of those directories holds a record, `.gentle-ai-skill-ownership.json`, with the SHA-256 of every skill file Gentle AI wrote.
+Install and sync replace only the skills Gentle AI can prove it installed, in each agent's skills directory, in a workspace, and in the shared `~/.agents/skills` (refreshed only by global runs, and only when it exists). Each skill directory it writes holds a record, `.gentle-ai-ownership.json`, with the SHA-256 of every file Gentle AI wrote there.
 
 - **Your skill has a managed name** (for example your own `skill-creator`): nothing in its directory is written. The other skills are installed as usual.
 - **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates.
@@ -166,11 +166,11 @@ Install and sync replace only the skills Gentle AI can prove it installed, in ea
 
 Deleting a file is not an edit: if a file of an otherwise unedited Gentle AI skill is missing, install and sync restore it. Converting line endings between CRLF and LF is not an edit either.
 
-If a skill directory is a link to another skills directory that this one has no record of, the author proves nothing: the skill is kept unless its files already match the current Gentle AI version. Uninstall never deletes through such a link.
+If a skill directory is a link to another skills directory, both share the skill and its record: install and sync update it through the link, and an edit protects it in both. Uninstall never deletes through such a link.
 
-Uninstall removes only the files Gentle AI wrote. Files you added to one of its skills stay, with their directory, and uninstall names it.
+Uninstall removes only the files Gentle AI wrote, and the record with them. Files you added to one of its skills stay, with their directory, and uninstall names it. From then on that directory is yours: a later install keeps it and does not reinstall the skill until you move it away.
 
-Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. If the record is unreadable or invalid, install and sync stop without changing the skills and name the file.
+Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. If the record is unreadable or invalid, install, sync and uninstall stop without changing the skills in that skills directory and name the file.
 
 ### Coding Skills (separate repository)
 

@@ -57,7 +57,7 @@ func TestUninstallSkillsKeepsUserOwnedSkills(t *testing.T) {
 	}
 	uninstallClaudeSkills(t, home)
 	if _, err := os.Stat(skillDir); !os.IsNotExist(err) {
-		t.Errorf("uninstall left the ownership record behind: %v", err)
+		t.Errorf("uninstall left something behind: %v", err)
 	}
 }
 
@@ -86,15 +86,7 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 	if _, err := skills.Inject(home, claude.NewAdapter(), []model.SkillID{model.SkillGoTesting, model.SkillJudgmentDay}); err != nil {
 		t.Fatal(err)
 	}
-	ledgerPath := filepath.Join(skillDir, skills.OwnershipLedgerFilename)
-	raw, err := os.ReadFile(ledgerPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ledger managedownership.Ledger
-	if err := json.Unmarshal(raw, &ledger); err != nil {
-		t.Fatal(err)
-	}
+	retired := managedownership.Hash([]byte("retired\n"))
 	for name, content := range map[string]string{
 		"go-testing/references/my-project.md": "mine\n",
 		"go-testing/references/edited.md":     "edited\n",
@@ -104,13 +96,27 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 	} {
 		writeAntigravityLegacyFile(t, filepath.Join(skillDir, filepath.FromSlash(name)), content)
 	}
-	for _, name := range []string{"go-testing/references/edited.md", "go-testing/references/retired.md", "judgment-day/old/retired.md", "go-testing/../outside.md"} {
-		ledger.Files[name] = managedownership.Hash([]byte("retired\n"))
+	for id, names := range map[string][]string{
+		"go-testing":   {"go-testing/references/edited.md", "go-testing/references/retired.md", "go-testing/../outside.md"},
+		"judgment-day": {"judgment-day/old/retired.md"},
+	} {
+		path := filepath.Join(skillDir, id, skills.OwnershipLedgerFilename)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ledger managedownership.Ledger
+		if err := json.Unmarshal(raw, &ledger); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			ledger.Files[name] = retired
+		}
+		if raw, err = json.Marshal(ledger); err != nil {
+			t.Fatal(err)
+		}
+		writeAntigravityLegacyFile(t, path, string(raw))
 	}
-	if raw, err = json.Marshal(ledger); err != nil {
-		t.Fatal(err)
-	}
-	writeAntigravityLegacyFile(t, ledgerPath, string(raw))
 
 	result, backedUp := uninstallClaudeSkills(t, home)
 
@@ -119,6 +125,7 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 		filepath.Join(dir, "SKILL.md"),
 		filepath.Join(dir, "references", "examples.md"),
 		filepath.Join(dir, "references", "retired.md"),
+		filepath.Join(dir, skills.OwnershipLedgerFilename),
 		filepath.Join(skillDir, "judgment-day", "old", "retired.md"),
 	}
 	for _, path := range removed {
@@ -145,6 +152,60 @@ func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
 	if actions := strings.Join(result.ManualActions, "\n"); strings.Count(actions, dir) != 1 {
 		t.Errorf("%s not reported once in:\n%s", dir, actions)
 	}
+
+	// What is left is only the user's, so a later install keeps it that way.
+	again, err := skills.Inject(home, claude.NewAdapter(), []model.SkillID{model.SkillGoTesting, model.SkillJudgmentDay})
+	if err != nil || !slices.Equal(again.Kept, []string{dir}) {
+		t.Errorf("reinstall kept = %v, err = %v; want %s", again.Kept, err, dir)
+	}
+}
+
+// TestUninstallSkillsRefusesInvalidRecord keeps a file of the user's under the
+// record's name, and the skill whose edits it can no longer prove.
+func TestUninstallSkillsRefusesInvalidRecord(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(claude.NewAdapter().SkillsDir(home), "go-testing")
+	record := filepath.Join(dir, skills.OwnershipLedgerFilename)
+	writeAntigravityLegacyFile(t, filepath.Join(dir, "SKILL.md"), releasedSkill)
+	writeAntigravityLegacyFile(t, record, "my own file\n")
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PartialUninstall([]model.AgentID{model.AgentClaudeCode}, []model.ComponentID{model.ComponentSkills}); err == nil || !strings.Contains(err.Error(), record) {
+		t.Errorf("err = %v, want a refusal naming %s", err, record)
+	}
+	for _, name := range []string{"SKILL.md", skills.OwnershipLedgerFilename} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("uninstall removed a file after refusing: %v", err)
+		}
+	}
+}
+
+// TestUninstallSkillsReadsTheRecordBehindALink covers a skill recorded while
+// installing another agent that links to it, then edited: the owner's uninstall
+// must see that record.
+func TestUninstallSkillsReadsTheRecordBehindALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation may require elevated privileges")
+	}
+	home, linked := t.TempDir(), t.TempDir()
+	path := filepath.Join(claude.NewAdapter().SkillsDir(home), "go-testing", "SKILL.md")
+	writeAntigravityLegacyFile(t, path, releasedSkill)
+	if err := os.Symlink(filepath.Dir(path), filepath.Join(linked, "go-testing")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skills.InjectDirectoryWithCapability(linked, []model.SkillID{model.SkillGoTesting}, ""); err != nil {
+		t.Fatal(err)
+	}
+	writeAntigravityLegacyFile(t, path, releasedSkill+"my edit\n")
+	result, _ := uninstallClaudeSkills(t, home)
+	if got, err := os.ReadFile(path); err != nil || string(got) != releasedSkill+"my edit\n" {
+		t.Errorf("edited skill = %q, %v; want it untouched", got, err)
+	}
+	if actions := strings.Join(result.ManualActions, "\n"); strings.Count(actions, filepath.Dir(path)+" was kept") != 1 {
+		t.Errorf("edited skill not reported once in:\n%s", actions)
+	}
 }
 
 // TestUninstallSkillsNeverDeletesThroughALink keeps the shared skill an agent
@@ -166,7 +227,7 @@ func TestUninstallSkillsNeverDeletesThroughALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, _ := uninstallClaudeSkills(t, home)
-	for _, name := range []string{"SKILL.md", "references/examples.md"} {
+	for _, name := range []string{"SKILL.md", "references/examples.md", skills.OwnershipLedgerFilename} {
 		if _, err := os.Stat(filepath.Join(shared, "go-testing", filepath.FromSlash(name))); err != nil {
 			t.Errorf("uninstall deleted through the link: %v", err)
 		}

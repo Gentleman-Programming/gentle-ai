@@ -517,7 +517,7 @@ func TestCompatibilitySkillFilesAreInstallAndSyncBackupTargets(t *testing.T) {
 	files := []string{
 		filepath.Join(skillsDir, "go-testing", "SKILL.md"),
 		filepath.Join(skillsDir, "go-testing", "references", "examples.md"),
-		filepath.Join(skillsDir, componentskills.OwnershipLedgerFilename),
+		filepath.Join(skillsDir, "go-testing", componentskills.OwnershipLedgerFilename),
 	}
 	selection := model.Selection{Components: []model.ComponentID{model.ComponentSkills}, Skills: []model.SkillID{model.SkillGoTesting}}
 	resolved := planner.ResolvedPlan{OrderedComponents: selection.Components}
@@ -555,7 +555,7 @@ func TestAdapterSkillFilesAreBackupTargets(t *testing.T) {
 		for _, relative := range []string{
 			"go-testing/SKILL.md",
 			"go-testing/references/examples.md",
-			componentskills.OwnershipLedgerFilename,
+			"go-testing/" + componentskills.OwnershipLedgerFilename,
 		} {
 			path := filepath.Join(home, ".claude", "skills", filepath.FromSlash(relative))
 			if !slices.Contains(targets, path) {
@@ -654,7 +654,7 @@ func TestCompatibilityRefreshRollbackRemovesNewFilesAfterDuplicateBackup(t *test
 	if result.Err == nil || readErr != nil || string(content) != staleSkill {
 		t.Fatalf("rollback did not restore existing file: result=%v content=%q err=%v", result.Err, content, readErr)
 	}
-	for _, path := range []string{created, filepath.Join(home, ".agents", "skills", componentskills.OwnershipLedgerFilename)} {
+	for _, path := range []string{created, filepath.Join(home, ".agents", "skills", "go-testing", componentskills.OwnershipLedgerFilename)} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("rollback left newly created file %s: %v", path, err)
 		}
