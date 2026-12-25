@@ -162,7 +162,7 @@ Install and sync replace only the skills Gentle AI can prove it installed, in ea
 
 - **Your skill has a managed name** (for example your own `skill-creator`): nothing in its directory is written. The other skills are installed as usual.
 - **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates. This includes files from an earlier release that the current one no longer ships.
-- **A skill from a release without the record** is recognized by the `metadata.author` in its `SKILL.md`, updated, and recorded. Edits made before that first run cannot be told apart, so install and sync replace them and uninstall removes them; the backup taken by that run has them.
+- **A skill from a release without the record** is recognized by the `metadata.author` in its `SKILL.md`, updated, and recorded. Edits made before that first run cannot be told apart, so install and sync replace them and uninstall removes them; the backup taken by that run has them, except for `~/.agents/skills` on Windows, which that backup does not cover. If you edited a skill there, copy it before you update.
 
 Deleting a file is not an edit: if a file of an otherwise unedited Gentle AI skill is missing, install and sync restore it. Converting line endings between CRLF and LF is not an edit either.
 
