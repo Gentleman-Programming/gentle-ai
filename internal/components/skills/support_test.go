@@ -19,7 +19,7 @@ func skillFiles(files []string) []string {
 	var out []string
 	sep := string(filepath.Separator)
 	for _, file := range files {
-		if strings.Contains(file, sep+sharedDirName+sep) || strings.Contains(file, sep+"commands"+sep) {
+		if strings.Contains(file, sep+sharedDirName+sep) || strings.Contains(file, sep+"commands"+sep) || filepath.Base(file) == OwnershipLedgerFilename {
 			continue
 		}
 		out = append(out, file)
@@ -114,7 +114,7 @@ func TestInjectWritesSupportFiles(t *testing.T) {
 
 func TestInjectDirectoryWithWriterBindsGenericRuntimeSlot(t *testing.T) {
 	skillDir := t.TempDir()
-	result, err := InjectDirectoryWithWriter(skillDir, []model.SkillID{model.SkillCreator}, filemerge.WriteFileAtomic, removeRegularTestFile)
+	result, err := InjectDirectoryWithWriter(skillDir, []model.SkillID{model.SkillCreator}, readFile, filemerge.WriteFileAtomic, removeRegularTestFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestInjectDirectoryWithWriterRemovesLegacySharedMarker(t *testing.T) {
 		return removeRegularTestFile(path)
 	}
 
-	result, err := InjectDirectoryWithWriter(skillDir, []model.SkillID{model.SkillCreator}, filemerge.WriteFileAtomic, remove)
+	result, err := InjectDirectoryWithWriter(skillDir, []model.SkillID{model.SkillCreator}, readFile, filemerge.WriteFileAtomic, remove)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestInjectDirectoryWithWriterRemovesLegacySharedMarker(t *testing.T) {
 		t.Fatalf("result changed=%v files=%v, want the removed marker reported", result.Changed, result.Files)
 	}
 
-	again, err := InjectDirectoryWithWriter(skillDir, []model.SkillID{model.SkillCreator}, filemerge.WriteFileAtomic, remove)
+	again, err := InjectDirectoryWithWriter(skillDir, []model.SkillID{model.SkillCreator}, readFile, filemerge.WriteFileAtomic, remove)
 	if err != nil {
 		t.Fatal(err)
 	}

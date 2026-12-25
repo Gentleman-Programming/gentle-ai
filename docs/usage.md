@@ -241,6 +241,8 @@ gentle-ai sync --agent claude-code --agent opencode
 gentle-ai sync --agent openclaw
 ```
 
+Sync keeps skills you wrote or edited under a name Gentle AI manages, and reports each one. See [Your own skills under the same name](components.md#your-own-skills-under-the-same-name).
+
 Sync is safe and idempotent — running it twice produces no changes the second time. When files change, the summary reports the changed file count and lists the changed file paths.
 
 For Claude Code and Codex, user-global install and sync keep the always-loaded core in `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` and place the on-demand orchestrator modules it references (for Claude Code, only the review lifecycle) under `gentle-ai/orchestrator/` in the same directory. This is the default global layout; there is no extra flag. Workspace-scoped guidance remains one monolithic file. See [Claude Code orchestrator modules](rollback.md#claude-code-orchestrator-modules) and [Codex orchestrator modules](rollback.md#codex-orchestrator-modules) for ownership and rollback behavior.
@@ -284,6 +286,8 @@ gentle-ai uninstall --all
 # Skip confirmation prompt
 gentle-ai uninstall --agent cursor --component skills --yes
 ```
+
+Skills that install and sync keep as yours stay in place and are reported; see [Your own skills under the same name](components.md#your-own-skills-under-the-same-name).
 
 If no `--component` flag is provided for a partial uninstall, `gentle-ai` removes all managed uninstallable components for the selected agent set.
 

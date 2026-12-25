@@ -156,6 +156,16 @@ Skill files organized by category, embedded in the binary and injected into your
 
 Of these, `go-testing`, `skill-creator`, `skill-improver`, `skill-registry`, `chained-pr`, `cognitive-doc-design` and `work-unit-commits` are installed by default with both the `full-gentleman` (Dev Stack + Polish) and `ecosystem-only` (Dev Stack) presets. `branch-pr`, `issue-creation`, `comment-writer` and `rdd-defect-workflow` are opt-in collaboration/workflow skills: they remain selectable with an explicit `--skills <id>`, but no default preset installs them. The portable contribution skills follow the destination repository's policy; installing them does not require an issue before every PR, Gentle AI labels, naming regexes or YAML forms in unrelated projects. Gentle AI's own repository-specific contribution skill still enforces this repository's rules.
 
+#### Your own skills under the same name
+
+Install and sync replace only the skills Gentle AI can prove it installed, in each agent's skills directory, in a workspace, and in the shared `~/.agents/skills` (refreshed only by global runs, and only when it exists). Each of those directories holds a record, `.gentle-ai-skill-ownership.json`, with the SHA-256 of every skill file Gentle AI wrote.
+
+- **Your skill has a managed name** (for example your own `skill-creator`): nothing in its directory is written. The other skills are installed as usual.
+- **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates.
+- **A skill from a release without the record** is recognized by the `metadata.author` in its `SKILL.md`, updated, and recorded.
+
+Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. If the record is unreadable or invalid, install and sync stop without changing the skills and name the file.
+
 ### Coding Skills (separate repository)
 
 For framework-specific skills (React 19, Angular, TypeScript, Tailwind 4, Zod 4, Playwright, etc.), see [Gentleman-Programming/Gentleman-Skills](https://github.com/Gentleman-Programming/Gentleman-Skills). These are maintained by the community and installed separately by cloning the repo and copying skills to your agent's skills directory.

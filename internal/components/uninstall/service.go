@@ -1360,10 +1360,12 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 }
 
 // skillDirOperations removes the embedded skills and shared references the
-// skills component writes into skillDir, leaving user-authored skills alone.
+// skills component writes into skillDir. User-authored skills stay, including
+// those install and sync keep under a managed name, which are reported.
 func skillDirOperations(skillDir string) ([]operation, []string, error) {
 	var ops []operation
 	var targets []string
+	keepsSkills := false
 	entries, err := fs.ReadDir(assets.FS, "skills")
 	if err != nil {
 		return nil, nil, fmt.Errorf("read embedded skills: %w", err)
@@ -1373,8 +1375,23 @@ func skillDirOperations(skillDir string) ([]operation, []string, error) {
 			continue
 		}
 		dirPath := filepath.Join(skillDir, entry.Name())
+		kept, err := skills.UserOwned(skillDir, model.SkillID(entry.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		if kept {
+			keepsSkills = true
+			ops = append(ops, keepUserSkill(dirPath))
+			continue
+		}
 		targets = append(targets, dirPath)
 		ops = append(ops, removeTree(dirPath), removeDirIfEmpty(skillDir))
+	}
+	if !keepsSkills {
+		// While an edited skill stays, the record is what marks it as edited.
+		ledger := filepath.Join(skillDir, skills.OwnershipLedgerFilename)
+		targets = append(targets, ledger)
+		ops = append(ops, removeFile(ledger))
 	}
 	// _shared may hold user-authored notes, so only the embedded references
 	// the skills component writes are removed, never the whole directory.
@@ -2234,6 +2251,18 @@ func removeTree(path string) operation {
 				return false, false, fmt.Errorf("remove directory tree %q: %w", path, err)
 			}
 			return true, true, nil
+		},
+	}
+}
+
+// keepUserSkill changes nothing and tells the user which skill stayed.
+func keepUserSkill(dir string) operation {
+	return operation{
+		typeID: opRemoveTree,
+		path:   dir,
+		apply:  func(string) (bool, bool, error) { return false, false, nil },
+		notes: func() []string {
+			return []string{fmt.Sprintf("Skill %q at %s was kept: gentle-ai cannot verify it installed these files. Remove the directory yourself if you no longer need it.", filepath.Base(dir), dir)}
 		},
 	}
 }

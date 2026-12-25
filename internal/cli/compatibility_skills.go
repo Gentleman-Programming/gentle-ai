@@ -25,11 +25,13 @@ type compatibilitySkillsRefreshStep struct {
 	changedFiles *[]string
 	transaction  compatibilityRefreshTransaction
 	anchored     bool
+	state        *runtimeState
 }
 
 var lstatCompatibilityDestination = os.Lstat
 
 type compatibilityDirectoryWriter interface {
+	Read(string) ([]byte, bool, error)
 	Write(string, []byte, fs.FileMode) (filemerge.WriteResult, error)
 	Remove(string) (bool, error)
 	Close() error
@@ -41,6 +43,7 @@ type compatibilityRefreshTransaction interface {
 	Run() error
 	Rollback() error
 	ChangedFiles() []string
+	KeptSkills() []string
 	Close() error
 }
 
@@ -166,6 +169,7 @@ func (s compatibilitySkillsRefreshStep) Run() error {
 		if err := s.transaction.Run(); err != nil {
 			return err
 		}
+		s.state.recordKeptSkills(s.transaction.KeptSkills())
 		return nil
 	}
 
@@ -192,13 +196,14 @@ func (s compatibilitySkillsRefreshStep) Run() error {
 	if slices.Contains(s.components, model.ComponentSkills) {
 		skillIDs := selectedSkillIDs(s.selection)
 		if len(skillIDs) > 0 {
-			result, injectErr := skills.InjectDirectoryWithWriter(skillDir, skillIDs, writer.Write, writer.Remove)
+			result, injectErr := skills.InjectDirectoryWithWriter(skillDir, skillIDs, writer.Read, writer.Write, writer.Remove)
 			if injectErr != nil {
 				return fmt.Errorf("refresh compatibility skills: %w", injectErr)
 			}
 			if result.Changed {
 				changed = append(changed, result.Files...)
 			}
+			s.state.recordKeptSkills(result.Kept)
 		}
 	}
 

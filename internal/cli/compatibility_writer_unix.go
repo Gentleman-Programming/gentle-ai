@@ -57,6 +57,34 @@ func (w *unixCompatibilityDirectoryWriter) Close() error {
 	return unix.Close(w.rootFD)
 }
 
+// Read never creates the parent directories Write would.
+func (w *unixCompatibilityDirectoryWriter) Read(path string) ([]byte, bool, error) {
+	parts, err := compatibilityPathParts(w.root, path)
+	if err != nil {
+		return nil, false, err
+	}
+	dirFD := w.rootFD
+	defer func() {
+		if dirFD != w.rootFD {
+			_ = unix.Close(dirFD)
+		}
+	}()
+	for _, part := range parts[:len(parts)-1] {
+		nextFD, err := openPhysicalCompatibilityDirectoryAt(dirFD, part)
+		if errors.Is(err, unix.ENOENT) {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if dirFD != w.rootFD {
+			_ = unix.Close(dirFD)
+		}
+		dirFD = nextFD
+	}
+	return readPhysicalCompatibilityFile(dirFD, parts[len(parts)-1])
+}
+
 func (w *unixCompatibilityDirectoryWriter) Write(path string, content []byte, perm fs.FileMode) (filemerge.WriteResult, error) {
 	parts, err := compatibilityPathParts(w.root, path)
 	if err != nil {

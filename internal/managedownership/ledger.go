@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -56,25 +57,31 @@ func Read[L Shape](path string, names []string) (L, bool, error) {
 	if err != nil {
 		return ledger, false, fmt.Errorf("read ownership ledger: %w", err)
 	}
-	var parsed L
+	parsed, err := Decode[L](data, func(name string) bool { return slices.Contains(names, name) })
+	if err != nil {
+		return ledger, false, err
+	}
+	return parsed, true, nil
+}
+
+// Decode validates ledger bytes the caller already read, accepting only
+// entries whose name is allowed.
+func Decode[L Shape](data []byte, allowed func(name string) bool) (L, error) {
+	var parsed, none L
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		return ledger, false, fmt.Errorf("decode ownership ledger: %w", err)
+		return none, fmt.Errorf("decode ownership ledger: %w", err)
 	}
 	fields := Ledger(parsed)
 	if fields.Version != Version || fields.Files == nil {
-		return ledger, false, fmt.Errorf("unsupported ownership ledger version or missing files")
-	}
-	allowed := make(map[string]bool, len(names))
-	for _, name := range names {
-		allowed[name] = true
+		return none, fmt.Errorf("unsupported ownership ledger version or missing files")
 	}
 	for name, hash := range fields.Files {
-		if !allowed[name] || len(hash) != 64 || strings.ToLower(hash) != hash {
-			return ledger, false, fmt.Errorf("invalid ownership ledger entry %q", name)
+		if !allowed(name) || len(hash) != 64 || strings.ToLower(hash) != hash {
+			return none, fmt.Errorf("invalid ownership ledger entry %q", name)
 		}
 		if _, err := hex.DecodeString(hash); err != nil {
-			return ledger, false, fmt.Errorf("invalid ownership hash for %q: %w", name, err)
+			return none, fmt.Errorf("invalid ownership hash for %q: %w", name, err)
 		}
 	}
-	return parsed, true, nil
+	return parsed, nil
 }
