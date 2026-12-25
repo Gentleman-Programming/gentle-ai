@@ -164,6 +164,12 @@ Install and sync replace only the skills Gentle AI can prove it installed, in ea
 - **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates.
 - **A skill from a release without the record** is recognized by the `metadata.author` in its `SKILL.md`, updated, and recorded.
 
+Deleting a file is not an edit: if a file of an otherwise unedited Gentle AI skill is missing, install and sync restore it. Converting line endings between CRLF and LF is not an edit either.
+
+If a skill directory is a link to another skills directory that this one has no record of, the author proves nothing: the skill is kept unless its files already match the current Gentle AI version. Uninstall never deletes through such a link.
+
+Uninstall removes only the files Gentle AI wrote. Files you added to one of its skills stay, with their directory, and uninstall names it.
+
 Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. If the record is unreadable or invalid, install and sync stop without changing the skills and name the file.
 
 ### Coding Skills (separate repository)

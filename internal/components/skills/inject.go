@@ -10,7 +10,6 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
-	"github.com/gentleman-programming/gentle-ai/v5/internal/managedownership"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
@@ -59,10 +58,20 @@ func InjectWithCapability(homeDir string, adapter agents.Adapter, skillIDs []mod
 }
 
 type directoryAsset struct {
-	source      string
 	destination string
-	name        string // "<skill>/<file>", the ownership record key
-	content     string // exact bytes injection writes
+	name        string // "<skill>/<file>", the ownership record key; skills only
+	content     string
+}
+
+func readAsset(source string) (string, error) {
+	content, err := assets.Read(source)
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", source, err)
+	}
+	if len(content) == 0 {
+		return "", fmt.Errorf("embedded asset %q is empty", source)
+	}
+	return content, nil
 }
 
 // DirectoryPaths returns every file that directory injection may write.
@@ -109,12 +118,9 @@ func directoryAssets(skillDir string, skillIDs []model.SkillID, capability strin
 			if err != nil {
 				return fmt.Errorf("resolve relative path for %q: %w", source, err)
 			}
-			content, err := assets.Read(source)
+			content, err := readAsset(source)
 			if err != nil {
-				return fmt.Errorf("read %q: %w", source, err)
-			}
-			if len(content) == 0 {
-				return fmt.Errorf("embedded asset %q is empty", source)
+				return err
 			}
 			if capability != "" {
 				content = extractModelSection(content, capability)
@@ -203,7 +209,7 @@ func InjectDirectoryWithCapabilityWithWriter(skillDir string, skillIDs []model.S
 			if err := result.write(writeFile, file.destination, file.content); err != nil {
 				return InjectionResult{}, err
 			}
-			if hash := managedownership.Hash([]byte(file.content)); ledger.Files[file.name] != hash {
+			if hash := contentHash(file.content); ledger.Files[file.name] != hash {
 				ledger.Files[file.name] = hash
 				recorded = true
 			}

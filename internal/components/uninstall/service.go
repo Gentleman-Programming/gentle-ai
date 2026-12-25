@@ -1331,7 +1331,7 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 			if err != nil {
 				return nil, nil, err
 			}
-			legacyOps, legacyTargets, err = guardAntigravityLegacyOperations(root, legacyOps, legacyTargets)
+			legacyOps, legacyTargets, err = guardRealPathOperations(root, legacyOps, legacyTargets)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1375,7 +1375,7 @@ func skillDirOperations(skillDir string) ([]operation, []string, error) {
 			continue
 		}
 		dirPath := filepath.Join(skillDir, entry.Name())
-		kept, err := skills.UserOwned(skillDir, model.SkillID(entry.Name()))
+		files, kept, err := skills.ManagedFiles(skillDir, model.SkillID(entry.Name()))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1384,8 +1384,19 @@ func skillDirOperations(skillDir string) ([]operation, []string, error) {
 			ops = append(ops, keepUserSkill(dirPath))
 			continue
 		}
-		targets = append(targets, dirPath)
-		ops = append(ops, removeTree(dirPath), removeDirIfEmpty(skillDir))
+		// The directory may hold files the user added, or be a link into
+		// another skills root: remove only the managed files really in it.
+		skillOps := make([]operation, 0, len(files)+1)
+		for _, path := range files {
+			skillOps = append(skillOps, removeFile(path))
+		}
+		skillOps, files, err = guardRealPathOperations(dirPath, append(skillOps, pruneSkillDir(dirPath, files)), files)
+		if err != nil {
+			return nil, nil, err
+		}
+		targets = append(targets, files...)
+		ops = append(ops, skillOps...)
+		ops = append(ops, removeDirIfEmpty(skillDir))
 	}
 	if !keepsSkills {
 		// While an edited skill stays, the record is what marks it as edited.
@@ -1430,7 +1441,7 @@ func antigravityLegacyMCPOperations(adapter agents.Adapter, homeDir, server stri
 	var targets []string
 	for _, root := range antigravityLegacyRoots(adapter, homeDir) {
 		path := filepath.Join(root, "mcp_config.json")
-		guardedOps, guardedTargets, err := guardAntigravityLegacyOperations(root, []operation{rewriteJSONFile(path, jsonPath{"mcpServers", server})}, []string{path})
+		guardedOps, guardedTargets, err := guardRealPathOperations(root, []operation{rewriteJSONFile(path, jsonPath{"mcpServers", server})}, []string{path})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1440,11 +1451,12 @@ func antigravityLegacyMCPOperations(adapter agents.Adapter, homeDir, server stri
 	return ops, targets, nil
 }
 
-// guardAntigravityLegacyOperations keeps legacy cleanup inside real files and
-// directories under root. Backup targets are filtered at plan time, and every
-// operation re-checks at apply time, so a symlink into ~/.gemini/config is
-// never followed, rewritten, or replaced.
-func guardAntigravityLegacyOperations(root string, ops []operation, targets []string) ([]operation, []string, error) {
+// guardRealPathOperations keeps cleanup inside real files and directories
+// under root. Backup targets are filtered at plan time, and every operation
+// re-checks at apply time, so a link (from an Antigravity variant into
+// ~/.gemini/config, or from a skill into another root) is never followed,
+// rewritten, or replaced.
+func guardRealPathOperations(root string, ops []operation, targets []string) ([]operation, []string, error) {
 	kept := make([]string, 0, len(targets))
 	for _, target := range targets {
 		real, err := isRealPathBelow(root, target)
@@ -1471,7 +1483,7 @@ func guardAntigravityLegacyOperations(root string, ops []operation, targets []st
 }
 
 // isRealPathBelow reports whether path exists below root and neither root nor
-// any entry between root and path is a symlink.
+// any entry between root and path is a symlink or Windows junction.
 func isRealPathBelow(root, path string) (bool, error) {
 	rel, err := filepath.Rel(root, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -1487,7 +1499,7 @@ func isRealPathBelow(root, path string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			return false, nil
 		}
 	}
@@ -2265,6 +2277,45 @@ func keepUserSkill(dir string) operation {
 			return []string{fmt.Sprintf("Skill %q at %s was kept: gentle-ai cannot verify it installed these files. Remove the directory yourself if you no longer need it.", filepath.Base(dir), dir)}
 		},
 	}
+}
+
+// pruneSkillDir removes the directories left empty once files are gone,
+// deepest first. As one operation it reports a skill directory that still
+// holds user files once, not once per level.
+func pruneSkillDir(skillPath string, files []string) operation {
+	var nested, removed []string
+	for _, file := range files {
+		for dir := filepath.Dir(file); dir != skillPath; dir = filepath.Dir(dir) {
+			nested = append(nested, dir)
+		}
+	}
+	slices.Sort(nested)
+	nested = slices.Compact(nested)
+	slices.Reverse(nested)
+
+	op := removeDirIfEmpty(skillPath)
+	prune := op.apply
+	op.apply = func(path string) (bool, bool, error) {
+		for _, dir := range nested {
+			real, err := isRealPathBelow(path, dir)
+			if err != nil {
+				return false, false, err
+			}
+			if !real {
+				continue
+			}
+			ok, _, err := prune(dir)
+			if err != nil {
+				return false, false, err
+			}
+			if ok {
+				removed = append(removed, dir)
+			}
+		}
+		return prune(path)
+	}
+	op.report = func(result *Result) { result.RemovedDirectories = append(result.RemovedDirectories, removed...) }
+	return op
 }
 
 func removeDirIfEmpty(path string) operation {

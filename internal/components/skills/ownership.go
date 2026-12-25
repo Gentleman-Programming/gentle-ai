@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -33,9 +34,8 @@ func readFile(path string) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
-// readOwnership loads the ledger of skillDir; a missing one is empty. Names
-// are only looked up, never turned into paths, so entries another release
-// recorded are accepted.
+// readOwnership loads the ledger of skillDir; a missing one is empty. Entries
+// another release recorded are accepted, so a name is not a safe path.
 func readOwnership(skillDir string, read ReadFunc) (managedownership.Ledger, error) {
 	path := ledgerPath(skillDir)
 	data, exists, err := read(path)
@@ -60,25 +60,58 @@ func encodeOwnership(ledger managedownership.Ledger) (string, error) {
 	return string(encoded) + "\n", nil
 }
 
-// UserOwned reports whether the skill directory id under skillDir is the
-// user's, so uninstall keeps exactly what install and sync keep.
-func UserOwned(skillDir string, id model.SkillID) (bool, error) {
+// contentHash is the recorded and compared hash of a skill file. Git may
+// convert committed workspace skills to CRLF, which is not an edit.
+func contentHash(content string) string {
+	return managedownership.Hash([]byte(normalizeEOL(content)))
+}
+
+func normalizeEOL(content string) string { return strings.ReplaceAll(content, "\r\n", "\n") }
+
+// ManagedFiles lists the files of skill id that uninstall may remove from
+// skillDir: the embedded ones and those the record still proves, which a later
+// release may have stopped shipping. For a skill install and sync keep as the
+// user's it lists nothing and reports userOwned.
+func ManagedFiles(skillDir string, id model.SkillID) (paths []string, userOwned bool, err error) {
 	files, _, err := directoryAssets(skillDir, []model.SkillID{id}, "")
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	ledger, err := readOwnership(skillDir, readFile)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return isUserSkill(skillDir, id, files, ledger, readFile)
+	userOwned, err = isUserSkill(skillDir, id, files, ledger, readFile)
+	if err != nil || userOwned {
+		return nil, userOwned, err
+	}
+	for _, file := range files {
+		paths = append(paths, file.destination)
+	}
+	for name, hash := range ledger.Files {
+		relative, ok := strings.CutPrefix(name, string(id)+"/")
+		if relative = filepath.FromSlash(relative); !ok || !filepath.IsLocal(relative) {
+			continue
+		}
+		path := filepath.Join(skillDir, string(id), relative)
+		data, exists, err := readFile(path)
+		if err != nil {
+			return nil, false, fmt.Errorf("read recorded skill file %q: %w", path, err)
+		}
+		if exists && contentHash(string(data)) == hash {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths), false, nil
 }
 
 // isUserSkill is the one ownership decision for every skills directory. A skill
 // is Gentle AI's when each managed file present holds the recorded bytes or
 // the bytes about to be written (another agent's directory may link here).
 // Releases before the record existed are recognized by the author their
-// SKILL.md names; once a skill is recorded, only the bytes count.
+// SKILL.md names. Only the bytes count once a skill is recorded, or when its
+// directory is a link: the target may be recorded, and edited, elsewhere.
 func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledger managedownership.Ledger, read ReadFunc) (bool, error) {
 	var found, recorded, differs, managedAuthor bool
 	for _, file := range files {
@@ -92,7 +125,7 @@ func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledg
 			continue
 		}
 		found = true
-		if string(data) != file.content && (!listed || managedownership.Hash(data) != hash) {
+		if current := contentHash(string(data)); current != hash && current != contentHash(file.content) {
 			differs = true
 		}
 		if file.name == string(id)+"/SKILL.md" {
@@ -103,7 +136,11 @@ func isUserSkill(skillDir string, id model.SkillID, files []directoryAsset, ledg
 	if !found {
 		return holdsFiles(filepath.Join(skillDir, string(id)))
 	}
-	return differs && (recorded || !managedAuthor), nil
+	if !differs || recorded || !managedAuthor {
+		return differs, nil
+	}
+	info, err := os.Lstat(filepath.Join(skillDir, string(id)))
+	return err != nil || !info.IsDir(), err
 }
 
 // holdsFiles reports whether dir contains any file. Directories alone do not
@@ -128,7 +165,7 @@ func holdsFiles(dir string) (bool, error) {
 
 // skillAuthor returns metadata.author from SKILL.md frontmatter, or "".
 func skillAuthor(content string) string {
-	body, ok := strings.CutPrefix(strings.ReplaceAll(content, "\r\n", "\n"), "---\n")
+	body, ok := strings.CutPrefix(normalizeEOL(content), "---\n")
 	front, _, closed := strings.Cut(body, "\n---")
 	var skill struct {
 		Metadata struct {

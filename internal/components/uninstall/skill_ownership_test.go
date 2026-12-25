@@ -1,13 +1,17 @@
 package uninstall
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/claude"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/skills"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/managedownership"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -29,22 +33,10 @@ func TestUninstallSkillsKeepsUserOwnedSkills(t *testing.T) {
 	}
 	writeAntigravityLegacyFile(t, edited, string(original)+"my edit\n")
 
-	uninstall := func() Result {
-		t.Helper()
-		svc, err := NewService(home, t.TempDir(), "dev")
-		if err != nil {
-			t.Fatal(err)
-		}
-		svc.snapshotter = stubSnapshotter{}
-		result, err := svc.PartialUninstall([]model.AgentID{model.AgentClaudeCode}, []model.ComponentID{model.ComponentSkills})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
 	// The second run proves the record that marks the edit is still there.
 	for run := 1; run <= 2; run++ {
-		actions := strings.Join(uninstall().ManualActions, "\n")
+		result, _ := uninstallClaudeSkills(t, home)
+		actions := strings.Join(result.ManualActions, "\n")
 		for path, want := range map[string]string{mine: "my skill\n", edited: string(original) + "my edit\n"} {
 			if got, err := os.ReadFile(path); err != nil || string(got) != want {
 				t.Errorf("run %d: %s = %q, %v; want it untouched", run, path, got, err)
@@ -63,8 +55,123 @@ func TestUninstallSkillsKeepsUserOwnedSkills(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	uninstall()
+	uninstallClaudeSkills(t, home)
 	if _, err := os.Stat(skillDir); !os.IsNotExist(err) {
 		t.Errorf("uninstall left the ownership record behind: %v", err)
+	}
+}
+
+// uninstallClaudeSkills also returns the paths that existed when backed up.
+func uninstallClaudeSkills(t *testing.T, home string) (Result, map[string]bool) {
+	t.Helper()
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := &recordingSnapshotter{}
+	svc.snapshotter = snapshot
+	result, err := svc.PartialUninstall([]model.AgentID{model.AgentClaudeCode}, []model.ComponentID{model.ComponentSkills})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result, snapshot.existed
+}
+
+// TestUninstallSkillsRemovesOnlyFilesItWrote covers files the user added to an
+// unedited managed skill, and assets a later release stopped shipping, which
+// only the record can prove.
+func TestUninstallSkillsRemovesOnlyFilesItWrote(t *testing.T) {
+	home := t.TempDir()
+	skillDir := claude.NewAdapter().SkillsDir(home)
+	if _, err := skills.Inject(home, claude.NewAdapter(), []model.SkillID{model.SkillGoTesting, model.SkillJudgmentDay}); err != nil {
+		t.Fatal(err)
+	}
+	ledgerPath := filepath.Join(skillDir, skills.OwnershipLedgerFilename)
+	raw, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ledger managedownership.Ledger
+	if err := json.Unmarshal(raw, &ledger); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"go-testing/references/my-project.md": "mine\n",
+		"go-testing/references/edited.md":     "edited\n",
+		"go-testing/references/retired.md":    "retired\n",
+		"judgment-day/old/retired.md":         "retired\n",
+		"outside.md":                          "retired\n",
+	} {
+		writeAntigravityLegacyFile(t, filepath.Join(skillDir, filepath.FromSlash(name)), content)
+	}
+	for _, name := range []string{"go-testing/references/edited.md", "go-testing/references/retired.md", "judgment-day/old/retired.md", "go-testing/../outside.md"} {
+		ledger.Files[name] = managedownership.Hash([]byte("retired\n"))
+	}
+	if raw, err = json.Marshal(ledger); err != nil {
+		t.Fatal(err)
+	}
+	writeAntigravityLegacyFile(t, ledgerPath, string(raw))
+
+	result, backedUp := uninstallClaudeSkills(t, home)
+
+	dir := filepath.Join(skillDir, "go-testing")
+	removed := []string{
+		filepath.Join(dir, "SKILL.md"),
+		filepath.Join(dir, "references", "examples.md"),
+		filepath.Join(dir, "references", "retired.md"),
+		filepath.Join(skillDir, "judgment-day", "old", "retired.md"),
+	}
+	for _, path := range removed {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("managed file %s survived: %v", path, err)
+		}
+		if !slices.Contains(result.RemovedFiles, path) || !backedUp[path] {
+			t.Errorf("%s: want it in the removed files and in the backup", path)
+		}
+	}
+	for _, path := range []string{filepath.Join(dir, "references", "my-project.md"), filepath.Join(dir, "references", "edited.md"), filepath.Join(skillDir, "outside.md")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("user file was removed: %v", err)
+		}
+		if backedUp[path] {
+			t.Errorf("%s is in the backup but uninstall never touches it", path)
+		}
+	}
+	for _, path := range []string{filepath.Join(skillDir, "judgment-day"), filepath.Join(skillDir, "judgment-day", "old")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) || !slices.Contains(result.RemovedDirectories, path) {
+			t.Errorf("emptied directory %s: stat err = %v, removed = %v", path, err, result.RemovedDirectories)
+		}
+	}
+	if actions := strings.Join(result.ManualActions, "\n"); strings.Count(actions, dir) != 1 {
+		t.Errorf("%s not reported once in:\n%s", dir, actions)
+	}
+}
+
+// TestUninstallSkillsNeverDeletesThroughALink keeps the shared skill an agent
+// directory links to: it belongs to the other root.
+func TestUninstallSkillsNeverDeletesThroughALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation may require elevated privileges")
+	}
+	home, shared := t.TempDir(), t.TempDir()
+	if _, err := skills.InjectDirectoryWithCapability(shared, []model.SkillID{model.SkillGoTesting}, ""); err != nil {
+		t.Fatal(err)
+	}
+	skillDir := claude.NewAdapter().SkillsDir(home)
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(skillDir, "go-testing")
+	if err := os.Symlink(filepath.Join(shared, "go-testing"), link); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := uninstallClaudeSkills(t, home)
+	for _, name := range []string{"SKILL.md", "references/examples.md"} {
+		if _, err := os.Stat(filepath.Join(shared, "go-testing", filepath.FromSlash(name))); err != nil {
+			t.Errorf("uninstall deleted through the link: %v", err)
+		}
+	}
+	if actions := strings.Join(result.ManualActions, "\n"); strings.Count(actions, link) != 1 {
+		t.Errorf("%s not reported once in:\n%s", link, actions)
 	}
 }

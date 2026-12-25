@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,5 +109,88 @@ func TestInjectInstallsOverDirectoriesARollbackLeft(t *testing.T) {
 	result, err := InjectDirectoryWithCapability(skillDir, []model.SkillID{model.SkillGoTesting}, "")
 	if err != nil || len(result.Kept) != 0 || !result.Changed {
 		t.Fatalf("result = %+v, err = %v; want the skill installed", result, err)
+	}
+}
+
+// TestInjectKeepsEditedSkillLinkedFromAnotherAgent links one agent's skill
+// directory to another's, as `npx skills` does: the author still names Gentle
+// AI, but only the other root's record knows the skill was edited.
+func TestInjectKeepsEditedSkillLinkedFromAnotherAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation may require elevated privileges")
+	}
+	home := t.TempDir()
+	ids := []model.SkillID{model.SkillBranchPR}
+	if _, err := Inject(home, claudeAdapter(), ids); err != nil {
+		t.Fatal(err)
+	}
+	edited := assets.MustRead("skills/branch-pr/SKILL.md") + "\nmy edit\n"
+	path := writeSkill(t, claudeAdapter().SkillsDir(home), model.SkillBranchPR, edited)
+	link := filepath.Join(opencodeAdapter().SkillsDir(home), "branch-pr")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(path), link); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Inject(home, opencodeAdapter(), ids)
+	if err != nil || !slices.Equal(result.Kept, []string{link}) {
+		t.Errorf("kept = %v, err = %v; want %s", result.Kept, err, link)
+	}
+	if got, _ := os.ReadFile(path); string(got) != edited {
+		t.Error("the edit was overwritten through the link")
+	}
+}
+
+// TestInjectIgnoresLineEndingConversion covers workspace skills git checked
+// out with autocrlf: only a real edit makes them the user's.
+func TestInjectIgnoresLineEndingConversion(t *testing.T) {
+	const older = "released\nbody\n"
+	for _, tc := range []struct {
+		name, content string
+		kept          int
+	}{
+		{"older release", "released\r\nbody\r\n", 0},
+		{"real edit", "released\r\nbody\r\nmy edit\r\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			skillDir := t.TempDir()
+			path := writeSkill(t, skillDir, model.SkillBranchPR, tc.content)
+			encoded, err := encodeOwnership(managedownership.Ledger{Version: managedownership.Version, Files: map[string]string{"branch-pr/SKILL.md": managedownership.Hash([]byte(older))}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(skillDir, OwnershipLedgerFilename), []byte(encoded), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			result, err := InjectDirectoryWithCapability(skillDir, []model.SkillID{model.SkillBranchPR}, "")
+			if err != nil || len(result.Kept) != tc.kept {
+				t.Fatalf("kept = %v, err = %v; want %d kept", result.Kept, err, tc.kept)
+			}
+			if got, _ := os.ReadFile(path); (string(got) == tc.content) != (tc.kept == 1) {
+				t.Errorf("content after inject = %.40q", got)
+			}
+		})
+	}
+}
+
+// TestInjectRestoresMissingManagedFile pins documented behavior: deleting one
+// file is not an edit that hands the skill over to the user.
+func TestInjectRestoresMissingManagedFile(t *testing.T) {
+	skillDir := t.TempDir()
+	ids := []model.SkillID{model.SkillGoTesting}
+	if _, err := InjectDirectoryWithCapability(skillDir, ids, ""); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(skillDir, "go-testing", "references", "examples.md")
+	if err := os.Remove(missing); err != nil {
+		t.Fatal(err)
+	}
+	result, err := InjectDirectoryWithCapability(skillDir, ids, "")
+	if err != nil || len(result.Kept) != 0 {
+		t.Fatalf("kept = %v, err = %v", result.Kept, err)
+	}
+	if _, err := os.Stat(missing); err != nil {
+		t.Fatalf("missing managed file was not restored: %v", err)
 	}
 }
