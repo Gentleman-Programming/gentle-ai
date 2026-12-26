@@ -2206,7 +2206,7 @@ func TestSyncSkillBackupRollsBackOpenClawGlobalSkills(t *testing.T) {
 	}
 	for _, path := range []string{globalSkill, globalReference} {
 		content, readErr := os.ReadFile(path)
-		if readErr != nil || string(content) != "stale" {
+		if readErr != nil || string(content) != staleSkill {
 			t.Errorf("sync rollback did not restore %q: content=%q error=%v", path, content, readErr)
 		}
 	}

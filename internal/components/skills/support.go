@@ -63,9 +63,13 @@ func sharedReferences(skillDir string) ([]directoryAsset, error) {
 		if internalSharedSources[name] {
 			continue
 		}
+		content, err := readAsset(assets.SharedSkillDir + "/" + name)
+		if err != nil {
+			return nil, err
+		}
 		references = append(references, directoryAsset{
-			source:      assets.SharedSkillDir + "/" + name,
 			destination: filepath.Join(skillDir, sharedDirName, filepath.FromSlash(name)),
+			content:     content,
 		})
 	}
 	return references, nil
@@ -141,9 +145,13 @@ func skillCommands(homeDir string, adapter agents.Adapter, skillIDs []model.Skil
 		if entry.IsDir() || !strings.HasSuffix(name, ".md") || !selected[model.SkillID(strings.TrimSuffix(name, ".md"))] {
 			continue
 		}
+		content, err := readAsset(skillCommandsAssetDir + "/" + name)
+		if err != nil {
+			return nil, err
+		}
 		commands = append(commands, directoryAsset{
-			source:      skillCommandsAssetDir + "/" + name,
 			destination: filepath.Join(commandsDir, name),
+			content:     content,
 		})
 	}
 	return commands, nil
@@ -170,11 +178,7 @@ func injectSupportFiles(homeDir string, adapter agents.Adapter, skillDir string,
 		return InjectionResult{}, err
 	}
 	for _, command := range commands {
-		content, err := assets.Read(command.source)
-		if err != nil {
-			return InjectionResult{}, fmt.Errorf("read %q: %w", command.source, err)
-		}
-		if err := result.write(filemerge.WriteFileAtomic, command.destination, content); err != nil {
+		if err := result.write(filemerge.WriteFileAtomic, command.destination, command.content); err != nil {
 			return InjectionResult{}, err
 		}
 	}
@@ -190,14 +194,7 @@ func injectSharedReferences(skillDir, runtime string, writeFile func(string, []b
 		return InjectionResult{}, err
 	}
 	for _, reference := range references {
-		content, err := assets.Read(reference.source)
-		if err != nil {
-			return InjectionResult{}, fmt.Errorf("read %q: %w", reference.source, err)
-		}
-		if len(content) == 0 {
-			return InjectionResult{}, fmt.Errorf("embedded asset %q is empty", reference.source)
-		}
-		content = strings.ReplaceAll(content, runtimeAgentIDPlaceholder, runtime)
+		content := strings.ReplaceAll(reference.content, runtimeAgentIDPlaceholder, runtime)
 		if err := result.write(writeFile, reference.destination, content); err != nil {
 			return InjectionResult{}, err
 		}

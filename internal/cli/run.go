@@ -324,6 +324,7 @@ func RunPreparedInstall(prepared PreparedInstall, detection system.DetectionResu
 	}
 	result.ManualActions = append(result.ManualActions, runtime.state.nativeReviewActions...)
 	result.ManualActions = append(result.ManualActions, runtime.state.retiredSDDActions...)
+	result.ManualActions = append(result.ManualActions, runtime.state.keptSkillActions()...)
 	result.Verify = runPostApplyVerification(postApplyVerificationInput{
 		HomeDir:      homeDir,
 		WorkspaceDir: runtime.workspaceDir,
@@ -813,6 +814,7 @@ type runtimeState struct {
 	piCodeGraph              *communitytool.PiCodeGraphResult
 	nativeReviewActions      []string
 	retiredSDDActions        []string
+	keptSkills               []string
 	compatibilityTransaction compatibilityRefreshTransaction
 	ggaConfigCreationSkipped bool
 	ggaNotices               []string
@@ -867,8 +869,35 @@ func (s *runtimeState) deferredComponents() []model.ComponentID {
 	return []model.ComponentID{model.ComponentGGA}
 }
 
-func (s *runtimeState) skipsGGAConfigVerification(homeDir string, component model.ComponentID, path string) bool {
-	return s != nil && s.ggaConfigCreationSkipped && component == model.ComponentGGA && path == gga.ConfigPath(homeDir)
+// skipsVerification excuses a file this run deliberately did not write: the
+// skipped GGA config, or the SKILL.md of a skill kept for the user.
+func (s *runtimeState) skipsVerification(homeDir string, component model.ComponentID, path string) bool {
+	if s == nil {
+		return false
+	}
+	return s.ggaConfigCreationSkipped && component == model.ComponentGGA && path == gga.ConfigPath(homeDir) ||
+		component == model.ComponentSkills && slices.Contains(s.keptSkills, filepath.Dir(path))
+}
+
+// recordKeptSkills notes each skill directory left to the user once, however
+// many agents share it.
+func (s *runtimeState) recordKeptSkills(dirs []string) {
+	if s == nil {
+		return
+	}
+	for _, dir := range dirs {
+		if !slices.Contains(s.keptSkills, dir) {
+			s.keptSkills = append(s.keptSkills, dir)
+		}
+	}
+}
+
+func (s *runtimeState) keptSkillActions() []string {
+	actions := make([]string, 0, len(s.keptSkills))
+	for _, dir := range s.keptSkills {
+		actions = append(actions, fmt.Sprintf("Skill %q at %s was kept: gentle-ai has a skill with that name but cannot verify it installed these files, so it left your version unchanged and will not update it. Keeping it is valid. To use the gentle-ai version, move that directory away, then rerun your existing gentle-ai install or gentle-ai sync command.", filepath.Base(dir), dir))
+	}
+	return actions
 }
 
 func (s *runtimeState) cleanupRollbackSnapshot() {
@@ -902,11 +931,14 @@ func (s *runtimeState) compatibilityChangedFiles() []string {
 
 func newInstallRuntime(homeDir string, scope InstallScope, channel InstallChannel, selection model.Selection, resolved planner.ResolvedPlan, profile system.PlatformProfile) (*installRuntime, error) {
 	backupRoot := state.BackupsDir(homeDir)
-	compatibilityTransaction, err := newCompatibilityRefreshTransaction(homeDir, resolved.OrderedComponents, selection)
-	if err != nil {
-		return nil, err
+	state := &runtimeState{}
+	if scope != ScopeWorkspace {
+		compatibilityTransaction, err := newCompatibilityRefreshTransaction(homeDir, resolved.OrderedComponents, selection)
+		if err != nil {
+			return nil, err
+		}
+		state.compatibilityTransaction = compatibilityTransaction
 	}
-	state := &runtimeState{compatibilityTransaction: compatibilityTransaction}
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
 		state.cleanupCompatibilityTransaction()
 		return nil, fmt.Errorf("create backup root directory %q: %w", backupRoot, err)
@@ -1071,7 +1103,8 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 	apply = append(apply, geminiModulesSteps("agent:gemini-modules", r.homeDir, r.workspaceDir, r.scope, r.resolved.Agents, nil)...)
 	apply = append(apply, antigravityRulesSteps("agent:antigravity-rules", r.homeDir, r.workspaceDir, r.scope, r.resolved.Agents, nil)...)
 
-	if needsCompatibilitySkillsRefresh(r.resolved.OrderedComponents) {
+	// The shared ~/.agents/skills root is global-only, as in sync.
+	if r.scope != ScopeWorkspace && needsCompatibilitySkillsRefresh(r.resolved.OrderedComponents) {
 		apply = append(apply, compatibilitySkillsRefreshStep{
 			id:          "component:compatibility-skills-refresh",
 			homeDir:     r.homeDir,
@@ -1079,6 +1112,7 @@ func (r *installRuntime) stagePlan() pipeline.StagePlan {
 			selection:   r.selection,
 			transaction: r.state.compatibilityTransaction,
 			anchored:    usesAnchoredCompatibilityTransaction(),
+			state:       r.state,
 		})
 	}
 	if containsAgent(r.resolved.Agents, model.AgentPi) {
@@ -3643,9 +3677,11 @@ func (s componentApplyStep) Run() error {
 		}
 		for _, adapter := range adapters {
 			targetDir := componentInjectionDirScoped(s.homeDir, s.workspaceDir, s.scope, adapter)
-			if _, err := skills.Inject(targetDir, adapter, skillIDs); err != nil {
+			res, err := skills.Inject(targetDir, adapter, skillIDs)
+			if err != nil {
 				return fmt.Errorf("inject skills for %q: %w", adapter.Agent(), err)
 			}
+			s.state.recordKeptSkills(res.Kept)
 		}
 		return nil
 	case model.ComponentGGA:
@@ -3842,6 +3878,7 @@ func executeTUIInstall(homeDir string, selection model.Selection, resolved plann
 	}
 	result.ManualActions = append(result.ManualActions, runtime.state.nativeReviewActions...)
 	result.ManualActions = append(result.ManualActions, runtime.state.retiredSDDActions...)
+	result.ManualActions = append(result.ManualActions, runtime.state.keptSkillActions()...)
 	return result, orchestrator, runtime.state.codexServiceTier
 }
 
@@ -4248,7 +4285,7 @@ func installBackupTargets(homeDir, workspaceDir string, scope InstallScope, sele
 	for _, path := range adapterSkillPaths {
 		paths[path] = struct{}{}
 	}
-	if !usesAnchoredCompatibilityTransaction() && needsCompatibilitySkillsRefresh(resolved.OrderedComponents) {
+	if scope != ScopeWorkspace && !usesAnchoredCompatibilityTransaction() && needsCompatibilitySkillsRefresh(resolved.OrderedComponents) {
 		skillDir, ok, err := compatibilitySkillsDir(homeDir)
 		if err != nil {
 			return nil, err
@@ -4862,7 +4899,7 @@ func runPostApplyVerification(input postApplyVerificationInput) verify.Report {
 			continue
 		}
 		for _, path := range verificationComponentPaths(input.HomeDir, input.WorkspaceDir, input.Scope, input.Selection, adapters, component) {
-			if path == "" || input.State.skipsGGAConfigVerification(input.HomeDir, component, path) {
+			if path == "" || input.State.skipsVerification(input.HomeDir, component, path) {
 				continue
 			}
 			if _, dup := seenPath[path]; dup {

@@ -376,8 +376,10 @@ func managedSkillBackupPaths(homeDir string, adapter agents.Adapter, diagnostics
 		return nil
 	}
 
-	paths := make([]string, 0)
+	var paths []string
 	for _, id := range skills.AllSkillIDs() {
+		// Restoring a skill without its record would make it look edited.
+		paths = append(paths, filepath.Join(skillDir, string(id), skills.OwnershipLedgerFilename))
 		embedDir := filepath.ToSlash(filepath.Join("skills", string(id)))
 		walkEmbeddedFiles(embedDir, diagnostics, func(relPath string) {
 			paths = append(paths, filepath.Join(skillDir, string(id), relPath))

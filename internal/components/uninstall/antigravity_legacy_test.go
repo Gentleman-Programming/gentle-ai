@@ -35,6 +35,10 @@ func readAntigravityMCPServers(t *testing.T, path string) map[string]any {
 	return servers
 }
 
+// releasedSkill is a SKILL.md an earlier release installed: its author marks it
+// as Gentle AI's.
+const releasedSkill = "---\nname: go-testing\nmetadata:\n  author: gentleman-programming\n---\nmanaged\n"
+
 const antigravityLegacyMCPConfig = `{"mcpServers":{"context7":{"serverUrl":"https://mcp.context7.com/mcp"},"engram":{"command":"engram","args":["mcp"]},"mine":{"command":"mine"}}}` + "\n"
 
 // TestUninstallAntigravityCleansLegacyVariantRoots covers installs made
@@ -50,7 +54,7 @@ func TestUninstallAntigravityCleansLegacyVariantRoots(t *testing.T) {
 			skillDir := filepath.Join(root, "skills")
 			managedSkill := filepath.Join(skillDir, "go-testing", "SKILL.md")
 			userSkill := filepath.Join(skillDir, "my-skill", "SKILL.md")
-			writeAntigravityLegacyFile(t, managedSkill, "managed\n")
+			writeAntigravityLegacyFile(t, managedSkill, releasedSkill)
 			writeAntigravityLegacyFile(t, userSkill, "mine\n")
 			shared, err := skills.SharedReferencePaths(skillDir)
 			if err != nil || len(shared) == 0 {
@@ -145,11 +149,11 @@ func TestUninstallGeminiCLILeavesAntigravityLegacyRoots(t *testing.T) {
 	t.Setenv("HOME", home)
 	root := filepath.Join(home, ".gemini", "antigravity-cli")
 	legacySkill := filepath.Join(root, "skills", "go-testing", "SKILL.md")
-	writeAntigravityLegacyFile(t, legacySkill, "managed\n")
+	writeAntigravityLegacyFile(t, legacySkill, releasedSkill)
 	mcpPath := filepath.Join(root, "mcp_config.json")
 	writeAntigravityLegacyFile(t, mcpPath, antigravityLegacyMCPConfig)
 	geminiSkill := filepath.Join(home, ".gemini", "skills", "go-testing", "SKILL.md")
-	writeAntigravityLegacyFile(t, geminiSkill, "managed\n")
+	writeAntigravityLegacyFile(t, geminiSkill, releasedSkill)
 
 	svc, err := NewService(home, t.TempDir(), "dev")
 	if err != nil {

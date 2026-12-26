@@ -156,6 +156,22 @@ Skill files organized by category, embedded in the binary and injected into your
 
 Of these, `go-testing`, `skill-creator`, `skill-improver`, `skill-registry`, `chained-pr`, `cognitive-doc-design` and `work-unit-commits` are installed by default with both the `full-gentleman` (Dev Stack + Polish) and `ecosystem-only` (Dev Stack) presets. `branch-pr`, `issue-creation`, `comment-writer` and `rdd-defect-workflow` are opt-in collaboration/workflow skills: they remain selectable with an explicit `--skills <id>`, but no default preset installs them. The portable contribution skills follow the destination repository's policy; installing them does not require an issue before every PR, Gentle AI labels, naming regexes or YAML forms in unrelated projects. Gentle AI's own repository-specific contribution skill still enforces this repository's rules.
 
+#### Your own skills under the same name
+
+Install and sync replace only the skills Gentle AI can prove it installed, in each agent's skills directory, in a workspace, and in the shared `~/.agents/skills` (refreshed only by global runs, and only when it exists). Each skill directory it writes holds a record, `.gentle-ai-ownership.json`, with the SHA-256 of every file Gentle AI wrote there.
+
+- **Your skill has a managed name** (for example your own `skill-creator`): nothing in its directory is written. The other skills are installed as usual.
+- **You edited a skill Gentle AI installed:** it is kept too, and stops receiving updates. This includes files from an earlier release that the current one no longer ships.
+- **A skill from a release without the record** is recognized by the `metadata.author` in its `SKILL.md`, updated, and recorded. Edits made before that first run cannot be told apart, so install and sync replace them and uninstall removes them. Copy such a skill before you update: not every run keeps a backup of it.
+
+Deleting a file is not an edit: if a file of an otherwise unedited Gentle AI skill is missing, install and sync restore it. Converting line endings between CRLF and LF is not an edit either.
+
+If a skill directory is a link to another skills directory, both share the skill and its record: install and sync update it through the link, and an edit protects it in both. The shared `~/.agents/skills` is the exception: a global run stops with an error if a skill there is a link. Uninstall never deletes through such a link.
+
+Uninstall removes only the files Gentle AI wrote, and the record with them. Files you added to one of its skills stay, with their directory, and uninstall names it. From then on that directory is yours: a later install keeps it and does not reinstall the skill until you move it away.
+
+Every kept skill is listed under the manual actions with its name and path. To get the Gentle AI version, move that directory away and rerun the command. A skill whose record is invalid, for example after a merge conflict in a workspace, is kept and listed the same way: nothing proves it is Gentle AI's.
+
 ### Coding Skills (separate repository)
 
 For framework-specific skills (React 19, Angular, TypeScript, Tailwind 4, Zod 4, Playwright, etc.), see [Gentleman-Programming/Gentleman-Skills](https://github.com/Gentleman-Programming/Gentleman-Skills). These are maintained by the community and installed separately by cloning the repo and copying skills to your agent's skills directory.

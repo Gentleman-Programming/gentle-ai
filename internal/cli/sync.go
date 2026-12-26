@@ -601,6 +601,7 @@ func (r *syncRuntime) stagePlan() pipeline.StagePlan {
 			changedFiles: &r.changedFiles,
 			transaction:  r.state.compatibilityTransaction,
 			anchored:     usesAnchoredCompatibilityTransaction(),
+			state:        r.state,
 		})
 	}
 
@@ -1574,6 +1575,7 @@ func (s componentSyncStep) Run() error {
 				return fmt.Errorf("sync skills for %q: %w", adapter.Agent(), err)
 			}
 			s.countChanged(boolToInt(res.Changed), res.Files...)
+			s.state.recordKeptSkills(res.Kept)
 		}
 		return nil
 
@@ -2145,6 +2147,7 @@ func runSyncWithSelectionScope(homeDir string, selection model.Selection, scope 
 	}
 	result.ManualActions = append(result.ManualActions, rt.state.nativeReviewActions...)
 	result.ManualActions = append(result.ManualActions, rt.state.retiredSDDActions...)
+	result.ManualActions = append(result.ManualActions, rt.state.keptSkillActions()...)
 	result.ManualActions = append(result.ManualActions, rt.skippedActions...)
 	result.SkippedAgents = append(result.SkippedAgents, rt.skippedParts...)
 	result.ManualActions = append(result.ManualActions, rt.piCodeGraphActions...)
@@ -2771,7 +2774,7 @@ func runPostSyncVerificationWithState(homeDir, workspaceDir string, scope Instal
 			paths = verificationComponentPaths(homeDir, workspaceDir, scope, selection, componentAdapters, component)
 		}
 		for _, path := range paths {
-			if state.skipsGGAConfigVerification(homeDir, component, path) {
+			if state.skipsVerification(homeDir, component, path) {
 				continue
 			}
 			if workspace && pathUnderHomeOnly(path, homeDir, workspaceDir) {
