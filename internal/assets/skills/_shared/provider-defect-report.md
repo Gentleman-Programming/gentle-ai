@@ -44,6 +44,7 @@ When anything else produced it, there is no report and no handoff. That includes
   3. **Stop here**: Perform no GitHub operation and no decline invocation; preserve all consumer state and STOP.
 - Both continue choices execute that exact captured decline invocation exactly once: run the exact captured provider-owned START invocation, changing only its `--consent` value to `declined`. Never synthesize the decline command, target, token, or consumer continuation from prose.
 - If the captured exact START invocation, exact target identity, or consumer continuation context is unavailable or ambiguous, fail closed with all consumer state preserved and do not run a substitute command.
+- If the review already started for this candidate, there is no decline: a decline only answers a START that has not run. Both continue choices then run no decline and leave that review open; say so before the user chooses, and continue only work that does not depend on it.
 - On a successful exact decline, validate `action: "declined"`, `consent: "declined_this_candidate"`, and the exact target identity match; then re-enter through native negotiated STATUS, then resume the already-held consumer continuation.
 - The result carries no lineage or receipt; ordinary delivery is unmanaged by the candidate choice, and the next candidate is reviewed as usual.
 - Unless the user explicitly asks, do not invoke `gentle-ai review mode disable` at clone or global scope or turn RDD off or on within this handoff.

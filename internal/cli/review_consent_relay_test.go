@@ -112,6 +112,11 @@ func TestConsentDeclineOnLowRiskCandidateIsRefused(t *testing.T) {
 		!strings.Contains(output.String(), "rerun gentle-ai review start without --consent") {
 		t.Fatalf("low-risk decline must be refused with the reason and rerun: %v\n%s", err, output.String())
 	}
+	failure := decodeReviewIntegrationFailure(t, output.Bytes())
+	if failure.Phase != "pre_native" || failure.Code != "invalid_request" ||
+		failure.MutationOutcome != ReviewMutationNotStarted || failure.NextAction != "correct_request" {
+		t.Fatalf("low-risk decline never starts, so its failure must say so: %#v", failure)
+	}
 }
 
 func TestConsentFlagRequiresNegotiatedContract(t *testing.T) {

@@ -704,6 +704,17 @@ func newReviewIntegrationFailure(operation string, args []string, runErr error) 
 		failure.Cause = reviewIntegrationFailureCause(rddDisabled)
 		return failure
 	}
+	// Declining a low-risk candidate is refused before START prepares anything.
+	if errors.Is(runErr, errReviewDeclineWithoutReview) {
+		failure.Phase = "pre_native"
+		failure.Code = "invalid_request"
+		failure.Message = "This candidate runs no reviewer, so there is nothing to decline; this operation never started."
+		failure.MutationOutcome = ReviewMutationNotStarted
+		failure.RetrySafe = true
+		failure.Replayability = reviewtransaction.ReplayabilityNotReplayable
+		failure.NextAction = "correct_request"
+		return failure
+	}
 	var authorizationInexact *reviewtransaction.CompactRecoveryAuthorizationInexactError
 	if errors.As(runErr, &authorizationInexact) {
 		failure.Phase = "pre_native"
