@@ -23,6 +23,7 @@ func RenderInstallReviewMode(status reviewtransaction.RDDModeStatus, err error, 
 	b.WriteString(styles.SubtextStyle.Render("RDD adds an independent review of your code changes to help catch bugs and regressions before they reach your project.") + "\n")
 	b.WriteString(styles.SubtextStyle.Render("It records review findings and verifies corrections, helping you understand what was checked and build confidence in your changes.") + "\n\n")
 	b.WriteString(styles.HeadingStyle.Render("RDD is ON by default. You can opt out.") + "\n")
+	b.WriteString(styles.SubtextStyle.Render("While it is ON, reviews that are due run without asking and use your models.") + "\n")
 	b.WriteString(styles.SubtextStyle.Render("Your choice applies globally after installation succeeds. Existing project-specific settings are preserved.") + "\n\n")
 
 	if err != nil {

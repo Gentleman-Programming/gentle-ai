@@ -7,30 +7,9 @@
 
 `gentle-ai.review-integration/v2` coordinates one immutable review transaction at a time. Go owns the candidate snapshot, review admission, correction boundary, terminal burn, and all provider-facing bindings. Claude Code, OpenCode, Codex, and Pi transport provider-issued work; no runtime adapter decides review or delivery.
 
-## Allow reviews for one Codex session
-
-Configure the [synchronous hook](https://developers.openai.com/codex/hooks) `gentle-ai review mode session-hook`
-using a trusted absolute binary path for SessionStart, UserPromptSubmit and SessionEnd. Start a new session.
-Only root Codex relay requests with matching `CODEX_SESSION_ID` and `CODEX_THREAD_ID` qualify.
-Send **Allow RDD reviews for this session** as an exact standalone message before work, even outside Git.
-This applies to new review questions across **all repositories and worktrees** in this root session.
-Every START still checks the target repository, clone-local and global mode, and the frozen candidate.
-Existing worktree-only grants stay narrow until you explicitly grant again.
-Send **Ask before RDD reviews** to revoke, including before removing hooks. Compaction preserves consent;
-ending, clearing or resuming resets it. Revocation does not cancel in-flight checks.
-
-Known Codex sessions require writable `review-sessions` state even before hooks and in child threads.
-Only generations and hashes persist. Preserve the ledger and marker across resume; restore lost history.
-Ledgers are per worktree (shared for legacy sessions). Pending questions and full ledgers (1,024) still prompt.
-The grant binds to the session ID and active generation, not the launch directory. Missing identity
-cannot authorize a review. The exact user prompt is the decision; a hook notification is not a second
-confirmation. If output is interrupted, revoke before proceeding if you no longer want automatic reviews.
-Local state assumes a trusted OS user. Each candidate still gets independent checks; consent cannot
-enable disabled RDD, override a decline, approve findings or authorize delivery.
-
 ## RDD defaults to ON
 
-RDD is on by default and opt-out. With no configured preference, status reports `effective: on, source: default` without saving a user decision. Explicit global or clone-local OFF wins; use `gentle-ai review mode disable` to opt out. A global OFF never depends on reading the clone-local override: `review mode status` reports `off (decided by global)` and the stop hook stays silent even when the Git common directory cannot hold review authority, such as an SMB/UNC share on Windows. With reviews on, that directory is refused with a typed unsupported-filesystem error whose continuation is `gentle-ai review mode disable --scope global` or moving the repository to a local NTFS or ReFS volume. A local long-path form such as `\\?\C:\repo\.git` is refused the same way, but the refusal does not describe it as a remote share. When the mode cannot be resolved, `review mode status`, `enable`, and `disable` print `receipt-driven development: unavailable` instead of a deciding source; the `--json` result keeps the fail-closed `off` projection. Automation must not toggle the mode or persist a preference on the user's behalf. Candidate consent is separate, and delivery always follows ordinary repository policy. Enabling revalidates the current candidate; it never resumes stale authority.
+RDD is on by default and opt-out. With no configured preference, status reports `effective: on, source: default` without saving a user decision. Explicit global or clone-local OFF wins; use `gentle-ai review mode disable` to opt out. A global OFF never depends on reading the clone-local override: `review mode status` reports `off (decided by global)` and the stop hook stays silent even when the Git common directory cannot hold review authority, such as an SMB/UNC share on Windows. With reviews on, that directory is refused with a typed unsupported-filesystem error whose continuation is `gentle-ai review mode disable --scope global` or moving the repository to a local NTFS or ReFS volume. A local long-path form such as `\\?\C:\repo\.git` is refused the same way, but the refusal does not describe it as a remote share. When the mode cannot be resolved, `review mode status`, `enable`, and `disable` print `receipt-driven development: unavailable` instead of a deciding source; the `--json` result keeps the fail-closed `off` projection. Automation must not toggle the mode or persist a preference on the user's behalf. While RDD is on, a review that is due starts without asking and uses models. Delivery always follows ordinary repository policy. Enabling revalidates the current candidate; it never resumes stale authority.
 
 ## Quick path
 
@@ -59,7 +38,7 @@ A session in repository A may review a nested target in unrelated repository B o
 
 | Rule | Contract |
 | --- | --- |
-| Lifecycle root | After B is selected, the host keeps canonical B from STATUS through consent, collection, correction, targeted validation, and burn. A is never a fallback. |
+| Lifecycle root | After B is selected, the host keeps canonical B from STATUS through START, collection, correction, targeted validation, and burn. A is never a fallback. |
 | Commands | Run provider-issued tokens unchanged. If a command omits `--cwd`, run it with process cwd B. |
 | Opaque capture | `repository_context` can materialize or capture from another process cwd, but remains B-bound. |
 | Isolation | Equal lineage text in A and B names independent transactions. Approval burns B only; A remains untouched. |
@@ -120,7 +99,7 @@ Pass `--request-context <file>` to show the lenses what the change intends. Lens
 - The refuter prompt carries the same section, framed as untrusted evidence, so the refuter can tell behavior the request asked to change from unrequested scope. The section is part of the prompt only: the refuter request JSON and its `request_hash` are unchanged.
 - The request counts against the lens context budget and against the refuter prompt START measures. A request that cannot fit beside the evidence in either is refused by START before any authority exists; it is never truncated.
 - The request hash is bound into the capture phase revision, so every artifact subject commits to it. Replaying START on the same lineage with a different request is an `atomic_start_conflict`.
-- Recovery successors inherit the frozen request. A relayed consent answer repeats `--request-context`.
+- Recovery successors inherit the frozen request. A repeated START repeats `--request-context`.
 
 The file may end with an optional verify section opened by a line `## Verify` (per-spec verdicts and probes). Verify results are inside evidence, so the reviewers never see them: the lens context and the refuter prompt carry the request only up to that heading. The frozen bytes and their hash still include the whole file, and recovery successors inherit it unchanged.
 
@@ -135,9 +114,9 @@ Older binaries and the new fields: a binary released before `--request-context` 
 START accepts the same escalation pair as `review assess`, with the same validation: both flags or neither, an item from 1 to 6 of the shared high-risk list, and a non-empty reason of at most 500 bytes (UTF-8) on one line. Each flag may appear only once.
 
 - The escalation raises `passive` or `medium` to `high`, so START selects the canonical 4R lenses. It never lowers a tier.
-- `risk_reasons` gains an `agent_escalation` reason (signal `agent_escalation`, no path). Consent names it as "the agent that made this change flagged it as high risk" ("el agente que hizo este cambio lo marcó como de alto riesgo").
+- `risk_reasons` gains an `agent_escalation` reason (signal `agent_escalation`, no path). `risk_evidence` names it as "the agent that made this change flagged it as high risk".
 - START freezes the escalation with the authority (`agent_escalation` in the state and in its START binding) and binds it into the capture phase revision. Replaying START on the same lineage with a different escalation, or without it, is an `atomic_start_conflict`.
-- Recovery successors inherit the frozen escalation and stay `high`. A relayed consent answer repeats both flags.
+- Recovery successors inherit the frozen escalation and stay `high`. A repeated START repeats both flags.
 
 Without the flags, START and the persisted authority are unchanged. Authority that carries an escalation is not readable by older binaries; see the request-context compatibility note above. When an escalated `review assess` returns `next_transition`, its STATUS command already includes the item and reason. Add any lens selection to STATUS, not START. Run the fresh START exactly as returned; do not repeat the escalation on either command.
 
@@ -147,7 +126,7 @@ The agent names the 4R lenses pertinent to what it touched and how, instead of t
 
 - START runs exactly the named lenses, in canonical 4R order, on a `medium` or `high` candidate. A `high` candidate may run fewer than four. A candidate that selects no lenses (structural readback) refuses a selection.
 - START freezes the reason with the authority (`lens_selection_reason` in the state and in its START binding) and binds it into the capture phase revision. Replaying START on an active lineage keeps its frozen selection: a resume that names a different selection or reason replays the existing authority and returns the frozen `selected_lenses`. Any other immutable difference is still an `atomic_start_conflict`.
-- Recovery successors inherit the selection and its reason. A relayed consent answer repeats both flags.
+- Recovery successors inherit the selection and its reason. A repeated START repeats both flags.
 
 Without the flags, START keeps the tier default and the persisted authority is unchanged. Authority that carries a selection is not readable by older binaries; see the request-context compatibility note above.
 
@@ -288,7 +267,7 @@ The refuter may confirm or drop a severe claim with one isolated reproducing com
 
 The role submission descriptor is a negotiated status contract change, so the negotiated status schema for this lifecycle is `gentle-ai.review-integration.status/v9` (v5 forbade a `submission` field on role inputs). Go no longer owns a pi adapter or the `~/.pi/gentle-ai/models.json` model-routing lookup it used to read before spawning a role process for pi; `gentle-pi`'s own host relay owns that routing now, the same way it already owns routing for the lens path.
 
-## Corrections and consent
+## Corrections and START
 
 Native Go alone selects lenses, classifies candidate causality, performs refutation, derives repository evidence, and permits at most one bounded correction. A validator that cannot inspect its immutable trees has no verdict; report that block rather than submitting a failed validation.
 
@@ -319,9 +298,9 @@ When a review stops in `correction_required` or `escalated`, the correction requ
 - Without the opt-in, STATUS output is unchanged. The last-event closure is unchanged for every client: `advisory_findings` and `reviewer_results` stay approved-only.
 - The flag requires `--contract gentle-ai.review-integration/v2`; without it, or with v1, STATUS refuses. A provider older than this change refuses the unknown flag, so a client can fall back to plain STATUS.
 
-START checks the frozen lens context budget before asking for review consent. An oversized candidate returns `lens_context_budget_exceeded` without creating review authority. With a smaller commit checked out, run the STATUS command the refusal prints from the repository and follow the returned transition. It reviews only that last commit's committed changes.
+START checks the frozen lens context budget before creating a review. An oversized candidate returns `lens_context_budget_exceeded` without creating review authority. With a smaller commit checked out, run the STATUS command the refusal prints from the repository and follow the returned transition. It reviews only that last commit's committed changes.
 
-Medium and high-risk START may return the typed `gentle-ai.review-integration.consent/v3` envelope. Relay the complete choice envelope losslessly, preserve machine tokens and invocations exactly, and run only the invocation selected by the human. Global RDD mode permits review; it never grants per-candidate consent. A decline is not the kill switch.
+With RDD on, START never asks whether to review: `--consent relay` and `--consent granted` both start the review. `--consent declined` leaves that candidate unreviewed; it creates no authority and is not the kill switch. The `gentle-ai.review-integration.consent/v3` schema, its capability, and the three accepted values stay published for hosts that also drive older providers, whose START can still return that envelope.
 
 ## Read-only risk assessment (`gentle-ai review assess`)
 
@@ -406,7 +385,7 @@ When a last-event closure reports `targeted_validator_rejected`, its human-reada
 | `corrupted_or_unverifiable_authority` | Terminal — the authority is unreadable or unsupported. Ask a maintainer to inspect it, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
 | `manual_intervention_required` | Terminal — the authority state is outside the negotiated lifecycle. Ask a maintainer to inspect it, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
 | `missing_authority_binding` | Terminal — a current target had no authority binding. File a bounded defect with the lineage, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
-| `native_stop_required` | Terminal — there is no in-lineage continuation. After a rejected correction, a changed candidate can take a fresh START, with its own consent, from STATUS with the same target selectors and no `--lineage`. For an isolated canonical rejected-validator terminal, a maintainer can follow the [exact `review repair` disposition procedure](review-authority-threat-model.md#rejected-validator-terminal-disposition). Otherwise ask a maintainer to inspect the lineage, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. Disposition does not approve the candidate or authorize delivery. |
+| `native_stop_required` | Terminal — there is no in-lineage continuation. After a rejected correction, a changed candidate can take a fresh START from STATUS with the same target selectors and no `--lineage`. For an isolated canonical rejected-validator terminal, a maintainer can follow the [exact `review repair` disposition procedure](review-authority-threat-model.md#rejected-validator-terminal-disposition). Otherwise ask a maintainer to inspect the lineage, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. Disposition does not approve the candidate or authorize delivery. |
 | `recovery_scope_unchanged` | Change B so its target identity differs, then retry the exact returned `gentle-ai review recover` invocation. |
 | `staged_workspace_overlay_recovery_unavailable` | Terminal — pass `--lineage <id>` to recover an existing lineage, or drop `--workspace-overlay` and start a fresh target; otherwise run `gentle-ai review mode disable --scope clone --cwd <repo>`. |
 | `unachievable_lens_slot` | A host reported a selected reviewer slot unachievable under current conditions. If that was transient, re-run `gentle-ai review capture-unachievable` with the same binding and `--withdraw=true` so B re-offers the same slot. If it is not transient, reduce the B candidate scope and start a new `gentle-ai review start`, or run `gentle-ai review mode disable --scope clone --cwd <repo>`. |

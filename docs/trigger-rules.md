@@ -117,11 +117,10 @@ reported as decided by `default`:
 
 Any disabled source wins. A clone may opt out but cannot require review for the
 user. Automation must never toggle the mode automatically or persist the default
-as a user preference. Interactive starts ask before
-reviewer work; non-interactive tier-1/tier-2 starts proceed without prompting and
-report how to disable review mode. Interactive consent is asked
-once per clone. Accepting records that choice; **not now** applies only to that
-candidate and does not change review mode.
+as a user preference. While review mode is on, a review
+that is due starts without asking, in a terminal, a child session, or a headless
+run, and uses models. Telling the agent to leave a candidate unreviewed applies
+only to that candidate and does not change review mode.
 
 While review mode is disabled, continue through direct inline or delegated direct
 routing without starting, retrying, or re-enabling review on the
