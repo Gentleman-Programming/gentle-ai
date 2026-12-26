@@ -100,7 +100,7 @@ The binaries are on the prerelease page: **https://github.com/Gentleman-Programm
 
 1. [ ] With a tier 1/2 change ready, `review start` in an interactive terminal → **Expected**: the review starts. There is no question.
 2. [ ] ANOTHER change and `review start` with stdin and stderr redirected → **Expected**: the same result, with no notice on stderr.
-3. [ ] ANOTHER change and the START command that `review status --contract gentle-ai.review-integration/v2 --next-transition` prints, changing `--consent=relay` to `--consent=declined` → **Expected**: `"action": "declined"`; that candidate is not reviewed and review mode does not change.
+3. [ ] ANOTHER change, with any new file staged, and the START command that `review status --contract gentle-ai.review-integration/v2 --next-transition` prints, changing `--consent=relay` to `--consent=declined` → **Expected**: `"action": "declined"`; that candidate is not reviewed and review mode does not change.
 
 ### Flow 6: Delivery stays ordinary unmanaged
 
