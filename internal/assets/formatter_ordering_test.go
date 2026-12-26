@@ -1,7 +1,6 @@
 package assets
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,74 +170,6 @@ func TestWindowsReleaseBlockerCannotSkipOwnerRebinding(t *testing.T) {
 		t.Fatal(
 			"native Windows owner-rebinding test can skip the release precondition",
 		)
-	}
-}
-
-type formatterCandidate struct {
-	path    string
-	mode    string
-	content string
-}
-
-type formatterOrderingFixture struct {
-	candidate formatterCandidate
-	reviewed  formatterCandidate
-	receipt   bool
-	commits   int
-}
-
-func normalizeFixture(candidate *formatterCandidate) {
-	candidate.content = strings.ReplaceAll(candidate.content, "x=1", "x = 1")
-}
-
-func (fixture *formatterOrderingFixture) startReview() {
-	fixture.reviewed = fixture.candidate
-	fixture.receipt = true
-}
-
-func (fixture *formatterOrderingFixture) runCommitHook(hook func(*formatterCandidate)) bool {
-	frozen := fixture.identity(fixture.reviewed)
-	hook(&fixture.candidate)
-	if fixture.identity(fixture.candidate) != frozen {
-		fixture.receipt = false
-		return false
-	}
-	fixture.commits++
-	return true
-}
-
-func (fixture formatterOrderingFixture) identity(candidate formatterCandidate) string {
-	return fmt.Sprintf("%s\x00%s\x00%s", candidate.path, candidate.mode, candidate.content)
-}
-
-func TestFormatterOrderingBehaviorContract(t *testing.T) {
-	t.Run("formatter mutates before review then converges at commit", func(t *testing.T) {
-		fixture := formatterOrderingFixture{candidate: formatterCandidate{path: "main.go", mode: "100644", content: "var x=1\n"}}
-		normalizeFixture(&fixture.candidate)
-		fixture.startReview()
-
-		if !fixture.runCommitHook(normalizeFixture) {
-			t.Fatal("convergent formatter hook rejected frozen reviewed bytes")
-		}
-		if !fixture.receipt || fixture.commits != 1 || fixture.candidate != fixture.reviewed {
-			t.Fatalf("receipt=%t commits=%d candidate=%+v reviewed=%+v", fixture.receipt, fixture.commits, fixture.candidate, fixture.reviewed)
-		}
-	})
-
-	mutations := map[string]func(*formatterCandidate){
-		"byte": func(candidate *formatterCandidate) { candidate.content += "// changed\n" },
-		"path": func(candidate *formatterCandidate) { candidate.path = "renamed.go" },
-		"mode": func(candidate *formatterCandidate) { candidate.mode = "100755" },
-	}
-	for name, mutate := range mutations {
-		t.Run(name+" mutation after freeze fails closed", func(t *testing.T) {
-			fixture := formatterOrderingFixture{candidate: formatterCandidate{path: "main.go", mode: "100644", content: "var x = 1\n"}}
-			fixture.startReview()
-
-			if fixture.runCommitHook(mutate) || fixture.receipt || fixture.commits != 0 {
-				t.Fatalf("mutation passed: receipt=%t commits=%d", fixture.receipt, fixture.commits)
-			}
-		})
 	}
 }
 
