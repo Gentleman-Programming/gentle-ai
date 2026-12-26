@@ -2925,67 +2925,6 @@ func validateReviewTransitionSelectorFlagCounts(args []string, operation string)
 	return nil
 }
 
-// reviewConsentFollowUpBase reassembles the caller's own START invocation as
-// the runnable answer stem of the typed consent question. Every selector the
-// caller bound is reproduced, and --target pins the exact frozen candidate, so
-// the follow-up answers for this candidate and nothing else: if the workspace
-// moves, the negotiated freshness check refuses the stale target instead of
-// silently consenting to different bytes. The self-describing --target-evidence
-// token travels beside the identity hash (#4494), so that refusal names the
-// truthful cause instead of looping on an opaque mismatch.
-func reviewConsentFollowUpBase(
-	cwd, target, evidence string,
-	projection reviewtransaction.Projection,
-	lineage, baseRef, policy, focus, trace string,
-	committedOnly, workspaceOverlay bool,
-	contract, runtimeAgent string,
-	locale string, intendedScope reviewIntendedUntrackedScope,
-) string {
-	parts := []string{
-		"gentle-ai review start",
-		"--contract " + contract,
-		"--cwd " + reviewTransitionShellWord(cwd),
-		"--target " + target,
-	}
-	if evidence != "" {
-		parts = append(parts, "--target-evidence "+evidence)
-	}
-	parts = append(parts, "--projection "+string(projection))
-	if runtimeAgent != "" {
-		parts = append(parts, "--agent "+runtimeAgent)
-	}
-	if lineage != "" {
-		parts = append(parts, "--lineage "+lineage)
-	}
-	if baseRef != "" {
-		parts = append(parts, "--base-ref "+baseRef)
-	}
-	if committedOnly {
-		parts = append(parts, "--committed-only")
-	}
-	if workspaceOverlay {
-		parts = append(parts, "--workspace-overlay")
-	}
-	if policy != "" {
-		parts = append(parts, "--policy "+reviewTransitionShellWord(policy))
-	}
-	// The focus default never needs restating; only an explicit non-default
-	// focus changes what the answered start would select.
-	if focus != "" && focus != "reliability" {
-		parts = append(parts, "--focus "+focus)
-	}
-	if trace != "" {
-		parts = append(parts, "--trace "+reviewTransitionShellWord(trace))
-	}
-	if locale != "" {
-		parts = append(parts, "--locale "+locale)
-	}
-	for _, argument := range reviewStartIntendedUntrackedArguments(intendedScope) {
-		parts = append(parts, reviewTransitionShellWord("--"+argument.Name+"="+argument.Value))
-	}
-	return strings.Join(parts, " ")
-}
-
 // reviewFacadeStartDeclinedResult projects a consent decline as a typed START
 // outcome. No authority exists, so it carries only facts this start already
 // computed about the frozen candidate: no lineage, no state, no lenses, and a

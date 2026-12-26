@@ -116,7 +116,7 @@ func TestEscalateReviewStartAssessmentNeverLowersATier(t *testing.T) {
 
 // TestReviewStartContractValidatesAgentEscalationReason is S14's contract:
 // the agent_escalation reason has its own shape (its own signal, no path, no
-// modes), names the consent evidence in English and Spanish, and every
+// modes), names the START evidence, and every
 // published START schema that names reason codes admits it.
 func TestReviewStartContractValidatesAgentEscalationReason(t *testing.T) {
 	valid := agentEscalationReason
@@ -136,17 +136,9 @@ func TestReviewStartContractValidatesAgentEscalationReason(t *testing.T) {
 			t.Fatalf("validateReviewStartRiskReasons accepted malformed %s reason", name)
 		}
 	}
-	for locale, got := range map[string][]string{
-		"English": reviewConsentEvidencePhrases([]reviewtransaction.RiskReason{valid}),
-		"Spanish": reviewConsentSpanishEvidencePhrases([]reviewtransaction.RiskReason{valid}),
-	} {
-		want := map[string]string{
-			"English": "the agent that made this change flagged it as high risk",
-			"Spanish": "el agente que hizo este cambio lo marcó como de alto riesgo",
-		}[locale]
-		if !reflect.DeepEqual(got, []string{want}) {
-			t.Fatalf("%s agent-escalation evidence = %#v, want %#v", locale, got, []string{want})
-		}
+	want := []string{"the agent that made this change flagged it as high risk"}
+	if got := reviewConsentEvidencePhrases([]reviewtransaction.RiskReason{valid}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("agent-escalation evidence = %#v, want %#v", got, want)
 	}
 	reason, err := json.Marshal(valid)
 	if err != nil {
@@ -167,18 +159,6 @@ func TestReviewStartRefusesRepeatedEscalation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "repeats --"+flag) {
 			t.Fatalf("repeated --%s error = %v", flag, err)
 		}
-	}
-}
-
-// TestReviewConsentFollowUpKeepsEscalation proves the relayed consent answer
-// reruns START with the same escalation, never silently without it.
-func TestReviewConsentFollowUpKeepsEscalation(t *testing.T) {
-	if reviewEscalationFollowUpArguments(nil) != "" {
-		t.Fatal("absent escalation changed the consent follow-up")
-	}
-	got := reviewEscalationFollowUpArguments(&reviewtransaction.CompactAgentEscalation{Item: 2, Reason: "token parsing changed"})
-	if got != " --escalate-item 2 --escalate-reason 'token parsing changed'" {
-		t.Fatalf("consent follow-up escalation = %q", got)
 	}
 }
 

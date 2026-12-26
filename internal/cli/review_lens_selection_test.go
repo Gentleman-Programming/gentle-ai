@@ -142,20 +142,6 @@ func TestReviewStartRefusesRepeatedLensSelection(t *testing.T) {
 	}
 }
 
-// TestReviewConsentFollowUpKeepsLensSelection proves the relayed consent
-// answer reruns START with the same selection, never silently without it.
-func TestReviewConsentFollowUpKeepsLensSelection(t *testing.T) {
-	if reviewLensSelectionFollowUpArguments(nil) != "" {
-		t.Fatal("absent selection changed the consent follow-up")
-	}
-	got := reviewLensSelectionFollowUpArguments(&reviewLensSelection{
-		Lenses: []string{reviewtransaction.LensRisk, reviewtransaction.LensReliability}, Reason: "token parsing changed",
-	})
-	if got != " --lenses review-risk,review-reliability --lenses-reason 'token parsing changed'" {
-		t.Fatalf("consent follow-up selection = %q", got)
-	}
-}
-
 // TestReviewRecoverInheritsLensSelection proves recovery, which re-assesses
 // risk, keeps the predecessor's selection and reason instead of falling back
 // to the tier default.

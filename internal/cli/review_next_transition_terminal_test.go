@@ -32,7 +32,6 @@ func TestSelectorlessStatusDoesNotRestartEscalatedCandidate(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	writeReviewStartCandidate(t, repo, "tracked.txt", "base\none\ntwo\nthree\nfour\n", 0o644)
-	// v1 emits a direct START; v2 relays candidate consent before START.
 	fresh := negotiatedStartStatusForContract(t, repo, ReviewIntegrationContractV1)
 	started := executeStartTransition(t, repo, fresh)
 	lineage := started.LineageID
@@ -134,33 +133,14 @@ func TestSelectorlessStatusDoesNotRestartEscalatedCandidate(t *testing.T) {
 	for _, argument := range status.NextTransition.Execute.Arguments {
 		emitted = append(emitted, argument.Token)
 	}
-	if err := RunReview(emitted, &output); err != nil {
-		t.Fatalf("emitted START consent relay: %v\n%s", err, output.String())
-	}
-	question := decodeConsentQuestion(t, output.Bytes())
-	if question.Action != "consent_required" || question.TargetIdentity != status.TargetIdentity {
-		t.Fatalf("emitted START did not relay consent for the same candidate: %#v", question)
-	}
-	invocation := ""
-	for _, choice := range question.Choices {
-		if choice.Answer == "granted" {
-			invocation = choice.Invocation
-			break
-		}
-	}
-	if invocation == "" {
-		t.Fatalf("consent relay omitted granted invocation: %#v", question)
-	}
-	output.Reset()
-	err = RunReview(invocationArgs(t, invocation), &output)
-	if err == nil {
-		t.Fatalf("granted START unexpectedly succeeded: %s", output.String())
+	if err := RunReview(emitted, &output); err == nil {
+		t.Fatalf("emitted START unexpectedly succeeded: %s", output.String())
 	}
 	failure := decodeReviewIntegrationFailure(t, output.Bytes())
 	if failure.Code != "atomic_start_conflict" || failure.MutationOutcome != ReviewMutationNotStarted {
-		t.Fatalf("granted START failure = %#v, want atomic_start_conflict/not_started (error %v)", failure, err)
+		t.Fatalf("emitted START failure = %#v, want atomic_start_conflict/not_started", failure)
 	}
-	t.Fatalf("selectorless STATUS advertised fresh_target_ready for escalated lineage %q and target %q; exact granted START failed %s (%s)", lineage, status.TargetIdentity, failure.Code, failure.MutationOutcome)
+	t.Fatalf("selectorless STATUS advertised fresh_target_ready for escalated lineage %q and target %q; exact emitted START failed %s (%s)", lineage, status.TargetIdentity, failure.Code, failure.MutationOutcome)
 }
 
 func TestNextTransitionDerivedRangeAcknowledgementStaysTerminal(t *testing.T) {
@@ -259,8 +239,7 @@ func derivedRangeAssess(t *testing.T, repo, base string) ReviewAssessmentResult 
 	return result
 }
 
-// grantedDerivedRangeStart executes STATUS's offered START and, for a
-// medium or high candidate, the consent envelope's exact granted invocation.
+// grantedDerivedRangeStart executes STATUS's offered START.
 func grantedDerivedRangeStart(t *testing.T, repo string, offered ReviewTargetStatusResult) ReviewFacadeStartResult {
 	t.Helper()
 	args := []string{"start"}
@@ -270,25 +249,6 @@ func grantedDerivedRangeStart(t *testing.T, repo string, offered ReviewTargetSta
 	var output bytes.Buffer
 	if err := RunReview(args, &output); err != nil {
 		t.Fatalf("execute offered START: %v\n%s", err, output.String())
-	}
-	var consent struct {
-		Choices []struct {
-			Answer     string `json:"answer"`
-			Invocation string `json:"invocation"`
-		} `json:"choices"`
-	}
-	decodeStrictReviewJSONLoose(t, output.Bytes(), &consent)
-	for _, choice := range consent.Choices {
-		if choice.Answer != "granted" {
-			continue
-		}
-		// Printed invocations quote Windows paths; split them as a shell would.
-		args := invocationArgs(t, choice.Invocation)
-		output.Reset()
-		if err := RunReview(args, &output); err != nil {
-			t.Fatalf("granted START: %v\n%s", err, output.String())
-		}
-		break
 	}
 	var started ReviewFacadeStartResult
 	decodeStrictReviewJSONLoose(t, output.Bytes(), &started)
