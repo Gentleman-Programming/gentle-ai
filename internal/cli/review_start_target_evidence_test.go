@@ -113,6 +113,9 @@ func TestReviewConsentAnswerNamesMovedCandidate(t *testing.T) {
 	if !strings.Contains(cause, "moved between negotiation and answer") {
 		t.Fatalf("moved-candidate cause does not name the concurrent movement: %q", cause)
 	}
+	if !strings.Contains(cause, "`gentle-ai review status --cwd <repo> --contract") {
+		t.Fatalf("moved-candidate cause does not say to run STATUS in this repository: %q", cause)
+	}
 	contextMap, _ := failure["context"].(map[string]any)
 	if contextMap == nil {
 		t.Fatalf("moved-candidate failure carries no context: %s", stdout.String())
@@ -433,5 +436,25 @@ func TestReviewNegotiatedStaleIdentityOnlyDriftStopsInsteadOfRetrying(t *testing
 		t.Fatal(err)
 	} else if ok {
 		t.Fatal("an identity-only drift must not record the consent-stale marker")
+	}
+}
+
+// TestReviewStartStaleMarkerRecordsMovedRelayRefusal: relay is the START that
+// begins a review, so the stop hook stays quiet for it too while a concurrent
+// writer moves the candidate.
+func TestReviewStartStaleMarkerRecordsMovedRelayRefusal(t *testing.T) {
+	repo, granted, _ := reviewTargetEvidenceRelaySetup(t)
+	relay := strings.Replace(granted, "--consent granted", "--consent relay", 1)
+	if relay == granted {
+		t.Fatalf("no --consent granted in %q", granted)
+	}
+	writeReviewStartCandidate(t, repo, "scripts/second.sh", "echo more\n", 0o755)
+
+	var stdout bytes.Buffer
+	if err := RunReview(invocationArgs(t, relay), &stdout); err == nil {
+		t.Fatalf("START on a moved candidate must fail: %s", stdout.String())
+	}
+	if _, ok, err := readReviewConsentStaleMarker(repo); err != nil || !ok {
+		t.Fatalf("no marker for the moved relay START: ok=%t err=%v", ok, err)
 	}
 }
