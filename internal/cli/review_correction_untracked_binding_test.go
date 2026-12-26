@@ -78,7 +78,7 @@ func testWorkspaceCorrectionKeepsFrozenEmptyUntrackedExclusion(t *testing.T, kin
 		t.Fatalf("explicit exclusion did not yield START: %#v", ready.NextTransition)
 	}
 	startArgs := invocationArgs(t, ready.NextTransition.Execute.Command)
-	started := decodeNegotiatedReviewStart(t, []byte(runReviewStartFollowingConsent(t, startArgs[1:])))
+	started := decodeNegotiatedReviewStart(t, []byte(runOfferedReviewStart(t, startArgs[1:])))
 	manifest := startedChangedPathManifest(t, started)
 	frozenTarget := ready.TargetIdentity
 	if started.LineageID != lineage || started.Projection != reviewtransaction.ProjectionWorkspace ||

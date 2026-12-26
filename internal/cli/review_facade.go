@@ -2800,7 +2800,7 @@ func validateReviewStartBinding(args []string, negotiated bool, target, projecti
 			return errors.New("review start --target-evidence does not hash to --target; the token and the identity come from different negotiations")
 		}
 	}
-	if _, err := normalizeReviewConsentLocale(locale); err != nil {
+	if err := validateReviewConsentLocale(locale); err != nil {
 		return err
 	}
 	if counts["contract"] != 1 || counts["target"] != 1 || counts["projection"] != 1 {

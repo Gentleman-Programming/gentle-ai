@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"os"
 	"sync"
@@ -13,8 +12,7 @@ import (
 
 // captureReviewProcessStderr swaps the process stderr for a pipe so a test can
 // assert the machine-readable (negotiated) surface stays byte-silent. It
-// catches every writer that resolves os.Stderr at call time: the consent
-// console (defaultReviewConsole) and any direct fmt.Fprint(os.Stderr, ...)
+// catches every writer that resolves os.Stderr at call time, such as a direct fmt.Fprint(os.Stderr, ...)
 // site. The returned function restores stderr and yields the captured bytes.
 func captureReviewProcessStderr(t *testing.T) func() string {
 	t.Helper()
@@ -103,42 +101,6 @@ func TestNegotiatedStatusStopIsByteSilentOnStderr(t *testing.T) {
 	}
 }
 
-// TestNegotiatedStartUndeclaredConsentIsByteSilentOnStderr pins the START half
-// of the same contract: a negotiated START without a --consent declaration
-// reviews the candidate in the fail-safe direction, exactly like a headless
-// start, but announces nothing — the consent-skip notices are a human surface
-// and negotiated consent is carried by the typed consent envelope instead.
-// Neither the one-time consent latch nor the once-per-clone notice marker is
-// consumed, so a later plain (non-negotiated) start still shows the notice.
-func TestNegotiatedStartUndeclaredConsentIsByteSilentOnStderr(t *testing.T) {
-	reviewEnabledHome(t)
-	repo := initReviewCLIRepo(t)
-	console := stubReviewConsole(t, false, "")
-	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
-	stderr := captureReviewProcessStderr(t)
-
-	output := runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV1, "--cwd", repo,
-		"--lineage", "review-negotiated-silent",
-	}))
-	started := decodeNegotiatedReviewStart(t, output.Bytes())
-	if started.Action != "created" || len(started.SelectedLenses) != 4 {
-		t.Fatalf("undeclared negotiated START stopped reviewing: %#v", started)
-	}
-	if console.Len() != 0 {
-		t.Fatalf("undeclared negotiated START wrote to the console, want silence:\n%s", console.String())
-	}
-	if got := stderr(); got != "" {
-		t.Fatalf("undeclared negotiated START wrote stderr, want zero bytes:\n%q", got)
-	}
-	if asked, err := reviewtransaction.RDDConsentAsked(context.Background(), repo); err != nil || asked {
-		t.Fatalf("negotiated START consumed the one-time question: asked=%v err=%v", asked, err)
-	}
-	if shown, err := reviewConsentNoticeAlreadyShown(context.Background(), repo); err != nil || shown {
-		t.Fatalf("negotiated START burned the once-per-clone notice marker: shown=%v err=%v", shown, err)
-	}
-}
-
 // TestNegotiatedLifecycleOperationsAreByteSilentOnStderr walks a complete
 // low-risk negotiated lifecycle — STATUS, terminal START, unmanaged VALIDATE —
 // and requires zero stderr bytes from every successful operation, the exact
@@ -149,7 +111,6 @@ func TestNegotiatedLifecycleOperationsAreByteSilentOnStderr(t *testing.T) {
 	if err := RunReviewMode([]string{"enable", "--scope", "global", "--cwd", repo}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	stubReviewConsole(t, false, "")
 	writeReviewStartCandidate(t, repo, "docs/notes.md", "lifecycle\n", 0o644)
 	stderr := captureReviewProcessStderr(t)
 
@@ -181,38 +142,5 @@ func TestNegotiatedLifecycleOperationsAreByteSilentOnStderr(t *testing.T) {
 
 	if got := stderr(); got != "" {
 		t.Fatalf("negotiated lifecycle wrote stderr, want zero bytes:\n%q", got)
-	}
-}
-
-// TestNegotiatedStartUndeclaredAskedLatchProceedsSilently proves the machine
-// half stays intact: a non-interactive negotiated START with the one-time
-// question already answered proceeds, writes nothing to the console, and
-// leaves both the consent latch and the once-per-clone notice marker exactly
-// as it found them.
-func TestNegotiatedStartUndeclaredAskedLatchProceedsSilently(t *testing.T) {
-	reviewEnabledHome(t)
-	repo := initReviewCLIRepo(t)
-	console := stubReviewConsole(t, false, "")
-	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
-	if err := recordReviewConsentAsked(context.Background(), repo); err != nil {
-		t.Fatal(err)
-	}
-
-	output := runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV1, "--cwd", repo,
-		"--lineage", "review-negotiated-asked-latch",
-	}))
-	started := decodeNegotiatedReviewStart(t, output.Bytes())
-	if started.Action != "created" {
-		t.Fatalf("asked-latch negotiated START = %#v", started)
-	}
-	if console.Len() != 0 {
-		t.Fatalf("asked-latch negotiated START wrote to the console:\n%s", console.String())
-	}
-	if asked, err := reviewtransaction.RDDConsentAsked(context.Background(), repo); err != nil || !asked {
-		t.Fatalf("negotiated START changed the consent latch: asked=%v err=%v", asked, err)
-	}
-	if shown, err := reviewConsentNoticeAlreadyShown(context.Background(), repo); err != nil || shown {
-		t.Fatalf("negotiated START burned the notice marker: shown=%v err=%v", shown, err)
 	}
 }

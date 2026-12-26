@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -657,158 +655,20 @@ const (
 	reviewConsentModeDeclined reviewStartConsentMode = "declined"
 )
 
-// errReviewConsentQuestionRequired signals internally that a relay-declared
-// START stopped at the consent moment: the typed question is the response, and
-// nothing has been persisted.
-var errReviewConsentQuestionRequired = errors.New("the review consent question awaits a relayed answer; rerun gentle-ai review start with --consent granted or --consent declined for the exact frozen candidate")
-
 // errReviewDeclineWithoutReview refuses a decline for a low-risk candidate:
 // it runs no reviewer, so there is no review to leave out.
 var errReviewDeclineWithoutReview = errors.New("this low-risk candidate runs no reviewer, so there is nothing to decline; rerun gentle-ai review start without --consent")
 
-const (
-	reviewConsentAnswerRun    = "1"
-	reviewConsentAnswerNotNow = "2"
-)
-
-type reviewConsentLocale string
-
-const (
-	reviewConsentLocaleEnglish reviewConsentLocale = "en"
-	reviewConsentLocaleSpanish reviewConsentLocale = "es"
-)
-
-// normalizeReviewConsentLocale keeps the absent locale on the published English
-// projection while accepting the two native consent-envelope localizations.
-func normalizeReviewConsentLocale(value string) (reviewConsentLocale, error) {
+// validateReviewConsentLocale keeps accepting the locales hosts already send.
+// They localized the retired consent question and change nothing now.
+func validateReviewConsentLocale(value string) error {
 	switch strings.TrimSpace(value) {
-	case "", string(reviewConsentLocaleEnglish):
-		return reviewConsentLocaleEnglish, nil
-	case string(reviewConsentLocaleSpanish):
-		return reviewConsentLocaleSpanish, nil
+	case "", "en", "es":
+		return nil
 	default:
 		// refusal:by-design operator-knowledge: only the caller knows which supported locale matches the active conversation
-		return "", errors.New("review consent locale must be en or es")
+		return errors.New("review consent locale must be en or es")
 	}
-}
-
-const (
-	reviewConsentHeadline = "Gentle AI can review this change before you call it done."
-	reviewConsentValue    = "Reviewing takes a little longer and makes the result safer."
-
-	// reviewConsentAnswerRunLabel and reviewConsentAnswerNotNowLabel are the
-	// single wording source for the two offered answers: the interactive
-	// prompt and the relayed consent envelope both speak them, so the two
-	// surfaces cannot drift.
-	reviewConsentAnswerRunLabel    = "Review this change"
-	reviewConsentAnswerNotNowLabel = "Skip this time"
-	reviewConsentAnswers           = "  1) " + reviewConsentAnswerRunLabel + "\n  2) " + reviewConsentAnswerNotNowLabel + "\n"
-
-	// reviewConsentOffPath keeps the permanent disable reachable but deliberate.
-	// It is a trailing line rather than a numbered answer because turning a
-	// safety net off for good must cost more than pressing a number in a hurry.
-	// The relayed consent envelope carries the same note as a documented off
-	// path outside the choice set, for exactly the same reason.
-	reviewConsentOffPathCommand = "gentle-ai review mode disable"
-	reviewConsentOffPathNote    = "To turn reviews off for good, run '" + reviewConsentOffPathCommand + "'."
-	reviewConsentOffPath        = reviewConsentOffPathNote + "\n"
-	reviewConsentQuestion       = "Choose 1 or 2 [1]: "
-
-	// reviewConsentSkippedNotice keeps the fail-safe default discoverable: an
-	// unanswerable question must never look like a silent yes. It carries no
-	// provenance sentence about how reviews got switched on: either the unset
-	// default or an explicit enable may permit review. Explicit OFF is refused
-	// before this point.
-	reviewConsentSkippedNotice = "Gentle AI reviewed this change without asking, because this session has no terminal to answer on. " +
-		"Run 'gentle-ai review mode disable' to turn reviews off, or 'gentle-ai review mode status' to see the current setting."
-
-	reviewConsentUnreadableNotice = "Gentle AI could not read an answer, so it reviewed this change and will ask again next time."
-	reviewConsentUnknownNotice    = "Gentle AI did not recognize that answer, so it reviewed this change and will ask again next time."
-
-	// reviewConsentDeclinedNotice confirms a decline in the user's own terms.
-	// It goes to the console stream, never stdout: stdout stays pure JSON.
-	reviewConsentDeclinedNotice = "Review skipped for this candidate at your request. It will be offered again on the next change."
-)
-
-// reviewConsentNoticeDirName and reviewConsentNoticeMarkerFile locate the
-// once-per-clone marker for reviewConsentSkippedNotice, mirroring the
-// existing <GitCommonDir>/gentle-ai/<subdir> convention this package already
-// uses for clone-local, uncommitted state (see writeReviewDefectReport).
-const (
-	reviewConsentNoticeDirName    = "review-mode"
-	reviewConsentNoticeMarkerFile = "non-interactive-notice-shown"
-)
-
-// reviewConsentNoticeAlreadyShown reports whether this clone already saw
-// reviewConsentSkippedNotice. An error resolving the marker is treated as
-// "not shown" so a broken marker can never silently suppress the notice.
-func reviewConsentNoticeAlreadyShown(ctx context.Context, repo string) (bool, error) {
-	path, err := reviewConsentNoticeMarkerPath(ctx, repo)
-	if err != nil {
-		return false, err
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		if os.IsNotExist(statErr) {
-			return false, nil
-		}
-		return false, statErr
-	}
-	return true, nil
-}
-
-// recordReviewConsentNoticeShown persists that this clone saw the notice.
-// It is best-effort: a write failure here must never fail review start, the
-// same fail-open posture the rest of this consent flow already uses for the
-// consent-asked latch and the other console notices.
-func recordReviewConsentNoticeShown(ctx context.Context, repo string) error {
-	path, err := reviewConsentNoticeMarkerPath(ctx, repo)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), 0o644)
-}
-
-func reviewConsentNoticeMarkerPath(ctx context.Context, repo string) (string, error) {
-	lease, err := reviewtransaction.OpenRepositoryIdentityLease(ctx, repo)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(lease.Identity().GitCommonDir, "gentle-ai", reviewConsentNoticeDirName, reviewConsentNoticeMarkerFile), nil
-}
-
-// reviewConsentSession is the console the one-time question uses.
-type reviewConsentSession struct {
-	Interactive bool
-	Input       io.Reader
-	Output      io.Writer
-}
-
-// reviewConsole is a variable so the question can be driven in tests without a
-// real terminal; production always resolves the process console.
-var reviewConsole = defaultReviewConsole
-
-// defaultReviewConsole never writes the question to the command's stdout: that
-// stream carries the machine-readable review result, and a prompt mixed into it
-// would corrupt every caller that parses it.
-func defaultReviewConsole() reviewConsentSession {
-	return reviewConsentSession{Interactive: reviewConsoleInteractive(), Input: os.Stdin, Output: os.Stderr}
-}
-
-// reviewConsoleInteractive requires a real terminal on both ends and no CI
-// marker. A question nobody can answer must never become a blocking read.
-func reviewConsoleInteractive() bool {
-	if strings.TrimSpace(os.Getenv("CI")) != "" {
-		return false
-	}
-	return reviewConsoleTerminal(os.Stdin) && reviewConsoleTerminal(os.Stderr)
-}
-
-func reviewConsoleTerminal(file *os.File) bool {
-	info, err := file.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // authorizeReviewStart runs the read-only gates before preparing the candidate.
@@ -843,183 +703,12 @@ func authorizeReviewStart(
 	return prepare()
 }
 
-// A consent declaration selects candidate-scoped negotiated semantics: relay
-// returns the typed question for an admitted candidate, while granted and
-// declined apply only to the exact frozen candidate and never touch the legacy
-// clone-wide latch. An undeclared plain START keeps the one-time console
-// behavior; an undeclared negotiated START authorizes silently (see below).
-func authorizeReviewStartConsent(ctx context.Context, repo string, assessment reviewtransaction.RiskAssessment, consent reviewStartConsentMode, negotiated bool) error {
-	if assessment.Level == reviewtransaction.RiskLow {
-		return nil
-	}
-	switch consent {
-	case reviewConsentModeRelay:
-		// The caller declared it can relay a blocking question, so the typed
-		// envelope is the question. Candidate-scoped consent must not be
-		// suppressed by the legacy clone-wide console latch.
-		return errReviewConsentQuestionRequired
-	case reviewConsentModeGranted:
-		// The exact target binding was revalidated before this call. Authorize
-		// only that candidate; later candidates must receive their own question.
-		return nil
-	}
-	console := reviewConsole()
-	if negotiated && !console.Interactive {
-		// A non-interactive negotiated invocation is machine-readable end to
-		// end: stdout carries the typed envelope and a successful operation
-		// writes zero bytes to stderr (gentle-pi fails closed on any stderr a
-		// successful START writes), and machine listeners only ever spawn
-		// non-interactive processes. Negotiated consent is carried by the
-		// typed consent envelope (--consent relay/granted/declined), so this
-		// route returns before the latch read: neither the one-time consent
-		// latch nor the once-per-clone notice marker is consumed, and a later
-		// plain start in this clone can still ask and still announce. A human
-		// at a real terminal falls through to the unchanged one-time ceremony
-		// below and keeps the power to refuse.
-		return nil
-	}
-	asked, err := reviewtransaction.RDDConsentAsked(ctx, repo)
-	if err != nil {
-		// A damaged latch must neither block the review nor silently disable it:
-		// review the candidate, and say why the question was skipped.
-		_, _ = fmt.Fprintf(console.Output, "Gentle AI reviewed this change without asking: %v.\n", err)
-		return nil
-	}
-	if asked {
-		return nil
-	}
-	if !console.Interactive {
-		// The notice carries the same information every time (issue #1848), so
-		// a clone that already saw it once does not need it again. This is
-		// deliberately a separate marker from the RDDConsentAsked latch above:
-		// that latch means the one-time consent question is resolved, but a
-		// non-interactive run never actually asked anyone, so a later
-		// interactive session in this same clone must still be free to ask.
-		// An unreadable marker fails open to showing the notice — the first
-		// occurrence must never be silently suppressed.
-		if shown, shownErr := reviewConsentNoticeAlreadyShown(ctx, repo); shownErr != nil || !shown {
-			_, _ = fmt.Fprintln(console.Output, reviewConsentSkippedNotice)
-			_ = recordReviewConsentNoticeShown(ctx, repo)
-		}
-		return nil
-	}
-	_, _ = fmt.Fprint(console.Output, reviewConsentPrompt(assessment))
-	answer, err := readReviewConsentAnswer(console.Input)
-	if err != nil {
-		// Leaving the latch unset is deliberate: the human never got to answer,
-		// so the one-time question must survive for a session that can ask it.
-		_, _ = fmt.Fprintln(console.Output, reviewConsentUnreadableNotice)
-		return nil
-	}
-	// The two answers persist asymmetrically. Accepting the review is the safe
-	// direction, so it is latched and never asked again. Declining is not: each
-	// work unit carries different risk, and today's README says nothing about
-	// tomorrow's migration, so the next candidate gets its own question.
-	switch answer {
-	case reviewConsentAnswerRun:
-		return recordReviewConsentAsked(ctx, repo)
-	case reviewConsentAnswerNotNow:
-		_, _ = fmt.Fprintln(console.Output, reviewConsentDeclinedNotice)
-		return fmt.Errorf("%w: the next candidate is asked again", errReviewDeclinedForCandidate)
-	default:
-		_, _ = fmt.Fprintln(console.Output, reviewConsentUnknownNotice)
-		return nil
-	}
-}
-
-func recordReviewConsentAsked(ctx context.Context, repo string) error {
-	if err := reviewtransaction.RecordRDDConsentAsked(ctx, repo); err != nil {
-		return fmt.Errorf("record the review question as asked: %w", err)
-	}
-	return nil
-}
-
-// readReviewConsentAnswer reads exactly one line. An empty line accepts the
-// offered default, which is the safe direction: review the change.
-func readReviewConsentAnswer(input io.Reader) (string, error) {
-	if input == nil {
-		return "", errors.New("review consent console has no input")
-	}
-	line, err := bufio.NewReader(input).ReadString('\n')
-	answer := strings.TrimSpace(line)
-	if err != nil && answer == "" {
-		return "", err
-	}
-	if answer == "" {
-		return reviewConsentAnswerRun, nil
-	}
-	return answer, nil
-}
-
-func reviewConsentPrompt(assessment reviewtransaction.RiskAssessment) string {
-	return fmt.Sprintf("%s\nWhy: %s\n%s\n%s%s%s",
-		reviewConsentHeadline, reviewConsentReason(assessment), reviewConsentValue,
-		reviewConsentAnswers, reviewConsentOffPath, reviewConsentQuestion)
-}
-
-// reviewConsentMediumReason remains the first medium-tier risk_evidence item.
-// The brief consent reason below deliberately does not repeat this detailed
-// evidence, which stays available in its own field for relays that need it.
+// reviewConsentMediumReason is the first medium-tier risk_evidence item.
 const reviewConsentMediumReason = "this change is not purely passive documentation, so it gets one consolidated review."
 
-type reviewConsentReasonCategory string
-
-const (
-	reviewConsentReasonBehavior  reviewConsentReasonCategory = "behavior"
-	reviewConsentReasonSecurity  reviewConsentReasonCategory = "security"
-	reviewConsentReasonExecution reviewConsentReasonCategory = "execution"
-	reviewConsentReasonUpdates   reviewConsentReasonCategory = "updates"
-)
-
-// reviewConsentReasonCategoryFor uses only the classifier's structured signals,
-// never the human-readable evidence phrases. Security signals take precedence,
-// followed by execution and update signals; absent or unknown signals fall back
-// to behavior, so a high tier alone never claims a security concern.
-func reviewConsentReasonCategoryFor(reasons []reviewtransaction.RiskReason) reviewConsentReasonCategory {
-	security, execution, updates := false, false, false
-	for _, reason := range reasons {
-		switch reason.Signal {
-		case reviewtransaction.SignalAuth, reviewtransaction.SignalSecurity,
-			reviewtransaction.SignalPayments, reviewtransaction.SignalDataExposure,
-			reviewtransaction.SignalDataLoss, reviewtransaction.SignalPermissions:
-			security = true
-		case reviewtransaction.SignalShellProcess:
-			execution = true
-		case reviewtransaction.SignalUpdate:
-			updates = true
-		}
-	}
-	switch {
-	case security:
-		return reviewConsentReasonSecurity
-	case execution:
-		return reviewConsentReasonExecution
-	case updates:
-		return reviewConsentReasonUpdates
-	default:
-		return reviewConsentReasonBehavior
-	}
-}
-
-// reviewConsentReason explains the broad concern and review benefit without
-// exposing paths or duplicating detailed risk evidence.
-func reviewConsentReason(assessment reviewtransaction.RiskAssessment) string {
-	switch reviewConsentReasonCategoryFor(assessment.Reasons) {
-	case reviewConsentReasonSecurity:
-		return "Review can help identify potential security issues."
-	case reviewConsentReasonExecution:
-		return "Review can help detect execution issues in these changes."
-	case reviewConsentReasonUpdates:
-		return "Review can help detect update-related issues."
-	default:
-		return "Review can help detect regressions in these changes."
-	}
-}
-
 // reviewConsentRiskEvidence projects an already-classified assessment into
-// the detailed risk_evidence phrases a non-interactive START result carries.
-// It remains separate from the brief generic consent reason: tier 2 names the
-// triggering evidence, tier 1 retains its consolidated-review sentence and
+// the detailed risk_evidence phrases a START result carries. Tier 2 names the
+// triggering evidence, tier 1 carries its consolidated-review sentence and
 // appends the path that made the candidate non-passive (issue #1827), and tier
 // 0 stays nil so the omitempty field is absent rather than empty-string noise.
 func reviewConsentRiskEvidence(assessment reviewtransaction.RiskAssessment) []string {
@@ -1033,9 +722,7 @@ func reviewConsentRiskEvidence(assessment reviewtransaction.RiskAssessment) []st
 	}
 }
 
-// reviewConsentEvidencePhrases is the single phrasing source for risk
-// evidence: the interactive consent prompt and the machine-readable START
-// result both project reasons through it, so the two surfaces cannot drift.
+// reviewConsentEvidencePhrases is the single phrasing source for risk evidence.
 // It returns nil when no reason carries speakable evidence, which keeps the
 // omitempty START field absent instead of empty-string noise.
 func reviewConsentEvidencePhrases(reasons []reviewtransaction.RiskReason) []string {
