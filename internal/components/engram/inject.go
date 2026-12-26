@@ -1632,7 +1632,19 @@ func isStableHomebrewEngramPath(path string) bool {
 // args shapes (the default invocation, or the pre-#797 agent tool profile).
 // Anything else may be user-authored or third-party and is left untouched.
 func isManagedAntigravityGlobalEngramServer(server map[string]any) bool {
-	if len(server) != 2 {
+	// The managed entry is authored with command+args; a legacy write also
+	// carried the boolean "disabled" flag. That third key must not turn our
+	// own entry into a foreign one, or it is preserved forever and agy
+	// exposes native mem_* tools beside Pi. Any other extra key still means
+	// user-authored or third-party and is left untouched.
+	managedKeys := 2
+	if disabled, hasDisabled := server["disabled"]; hasDisabled {
+		if _, ok := disabled.(bool); !ok {
+			return false
+		}
+		managedKeys = 3
+	}
+	if len(server) != managedKeys {
 		return false
 	}
 	command, ok := server["command"].(string)
