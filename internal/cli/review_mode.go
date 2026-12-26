@@ -45,12 +45,14 @@ type ReviewModeResult struct {
 // never mutates, and enabling applies to future candidates only.
 func RunReviewMode(args []string, stdout io.Writer) error {
 	if len(args) == 1 && args[0] == "session-hook" {
-		return runSessionHook(os.Stdin, stdout)
+		// Retired with the consent question. Codex hooks already set up for it
+		// must not fail: read the event they send and do nothing.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return nil
 	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		_, _ = fmt.Fprintln(stdout, "Codex hook: gentle-ai review mode session-hook (SessionStart, UserPromptSubmit and SessionEnd JSON on stdin; see docs/review-integration.md)")
 		_, _ = fmt.Fprintln(stdout, "Usage: gentle-ai review mode <enable|disable|status> [--cwd <repo>] [--scope <global|clone>] [--expected-revision <revision>] [--global-only] [--json]")
-		_, _ = fmt.Fprintln(stdout, "User-owned switch. Receipt-driven development is on by default: run 'gentle-ai review mode disable' to opt out. Any off wins: a repository may disable it for this clone but can never require it, and no other clone inherits the override. status is read-only and reports both sources plus the effective mode. Enabling applies to future candidates only.")
+		_, _ = fmt.Fprintln(stdout, "User-owned switch. Receipt-driven development is on by default. While it is on, due reviews run without asking and use models: run 'gentle-ai review mode disable' to opt out. Any off wins: a repository may disable it for this clone but can never require it, and no other clone inherits the override. status is read-only and reports both sources plus the effective mode. Enabling applies to future candidates only.")
 		_, _ = fmt.Fprintln(stdout, "--global-only reads or writes only the global HOME source, without repository resolution; it requires global scope and no --expected-revision. This is a global-source view, not a project override: clone-local off still wins in ordinary status and later review operations.")
 		return nil
 	}
@@ -637,28 +639,20 @@ func reviewModeLabel(mode reviewtransaction.RDDMode) string {
 	return string(mode)
 }
 
-// errReviewDeclinedForCandidate signals internally that the user declined the
-// review for this candidate only. Nothing is persisted, so the next candidate
-// asks again. It never surfaces as a command error: START reports the decline
-// as a typed consent outcome, because a deliberate user choice is not a
-// failure — the same principle that keeps disabled/unmanaged delivery a
-// reported disposition rather than a veto.
+// errReviewDeclinedForCandidate signals internally that an explicit
+// `--consent declined` left this candidate without review. Nothing is
+// persisted. It never surfaces as a command error: START reports the decline as
+// a typed outcome, because a deliberate user choice is not a failure.
 var errReviewDeclinedForCandidate = errors.New("review declined for this candidate")
 
-// reviewStartConsentMode is the caller's --consent declaration on a negotiated
-// START. Empty means undeclared: today's behavior, byte for byte.
+// reviewStartConsentMode is the --consent value existing hosts send on a
+// negotiated START. START never asks: an enabled review mode already decides
+// that a review runs, so only declined changes the outcome.
 type reviewStartConsentMode string
 
 const (
-	reviewConsentModeNone reviewStartConsentMode = ""
-	// reviewConsentModeRelay declares that the caller can relay a blocking
-	// question to a human. Only under this declaration does START answer with
-	// the typed consent question instead of the console prompt or the silent
-	// skip-and-notice.
-	reviewConsentModeRelay reviewStartConsentMode = "relay"
-	// reviewConsentModeGranted and reviewConsentModeDeclined carry the relayed
-	// human answer back for the exact frozen candidate. They are the two
-	// runnable follow-up invocations the consent question names.
+	reviewConsentModeNone     reviewStartConsentMode = ""
+	reviewConsentModeRelay    reviewStartConsentMode = "relay"
 	reviewConsentModeGranted  reviewStartConsentMode = "granted"
 	reviewConsentModeDeclined reviewStartConsentMode = "declined"
 )
@@ -668,10 +662,9 @@ const (
 // nothing has been persisted.
 var errReviewConsentQuestionRequired = errors.New("the review consent question awaits a relayed answer; rerun gentle-ai review start with --consent granted or --consent declined for the exact frozen candidate")
 
-// errReviewConsentDeclineWithoutQuestion refuses a decline for a candidate
-// that asks no question: tier 0 is silent structural readback, so there is no
-// consent moment to answer.
-var errReviewConsentDeclineWithoutQuestion = errors.New("this low-risk candidate asks no consent question, so there is nothing to decline; rerun gentle-ai review start without --consent")
+// errReviewDeclineWithoutReview refuses a decline for a low-risk candidate:
+// it runs no reviewer, so there is no review to leave out.
+var errReviewDeclineWithoutReview = errors.New("this low-risk candidate runs no reviewer, so there is nothing to decline; rerun gentle-ai review start without --consent")
 
 const (
 	reviewConsentAnswerRun    = "1"
@@ -819,11 +812,11 @@ func reviewConsoleTerminal(file *os.File) bool {
 }
 
 // authorizeReviewStart runs the read-only gates before preparing the candidate.
-// Consent runs only after preparation admits the candidate, and the prepared
-// request is returned unchanged for the atomic START.
+// It never asks: with review mode on, START runs. The prepared request is
+// returned unchanged for the atomic START.
 func authorizeReviewStart(
 	ctx context.Context, repo string, assessment reviewtransaction.RiskAssessment, consent reviewStartConsentMode,
-	negotiated bool, runtimeAgent string, prepare func() (reviewtransaction.CompactAtomicStartRequest, error),
+	runtimeAgent string, prepare func() (reviewtransaction.CompactAtomicStartRequest, error),
 ) (reviewtransaction.CompactAtomicStartRequest, error) {
 	global, err := readGlobalRDDMode()
 	if err != nil {
@@ -841,29 +834,13 @@ func authorizeReviewStart(
 		return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightRefusalWithContinuation(reviewPreflightManagedAssetsReason, provenance.refusal(), continuation)
 	}
 	if consent == reviewConsentModeDeclined {
-		// Tier 0 is silent structural readback, with no question to decline.
 		if assessment.Level == reviewtransaction.RiskLow {
-			return reviewtransaction.CompactAtomicStartRequest{}, errReviewConsentDeclineWithoutQuestion
+			return reviewtransaction.CompactAtomicStartRequest{}, errReviewDeclineWithoutReview
 		}
-		// An explicit relayed "no" needs no preparation or persisted state.
-		return reviewtransaction.CompactAtomicStartRequest{}, fmt.Errorf("%w: the next candidate is asked again", errReviewDeclinedForCandidate)
+		// An explicit "no" needs no preparation or persisted state.
+		return reviewtransaction.CompactAtomicStartRequest{}, errReviewDeclinedForCandidate
 	}
-	request, err := prepare()
-	if err != nil {
-		return reviewtransaction.CompactAtomicStartRequest{}, err
-	}
-	// Only replace the relay question. All mode, preparation, explicit
-	// decline and downstream live-snapshot checks still apply.
-	if negotiated && runtimeAgent == "codex" && consent == reviewConsentModeRelay && assessment.Level != reviewtransaction.RiskLow {
-		allowed, err := sessionAllowsReview(repo, request.Binding.WorktreeIdentity, request.Binding.TargetIdentity)
-		if err != nil || allowed {
-			return request, err
-		}
-	}
-	if err := authorizeReviewStartConsent(ctx, repo, assessment, consent, negotiated); err != nil {
-		return reviewtransaction.CompactAtomicStartRequest{}, err
-	}
-	return request, nil
+	return prepare()
 }
 
 // A consent declaration selects candidate-scoped negotiated semantics: relay

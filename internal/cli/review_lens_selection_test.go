@@ -235,15 +235,6 @@ func TestReviewStatusPreflightCarriesLensSelectionIntoStart(t *testing.T) {
 	if err := RunReview(startPreflightTokens(status), &output); err != nil {
 		t.Fatal(negotiatedReviewStartFailure(err, output.String()))
 	}
-	var question ReviewIntegrationConsentResult
-	decodeStrictReviewJSON(t, output.Bytes(), &question)
-	if question.Action == "consent_required" {
-		words := reviewShellWords(t, question.Choices[0].Invocation)
-		output.Reset()
-		if err := RunReview(words[2:], &output); err != nil {
-			t.Fatal(negotiatedReviewStartFailure(err, output.String()))
-		}
-	}
 	started := decodeNegotiatedReviewStart(t, output.Bytes())
 	want := []string{reviewtransaction.LensRisk, reviewtransaction.LensReadability}
 	if started.LineageID != lineage || !reflect.DeepEqual(started.SelectedLenses, want) {

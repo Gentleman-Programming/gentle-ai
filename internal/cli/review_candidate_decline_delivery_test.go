@@ -19,16 +19,11 @@ import (
 func TestCandidateDeclineNeverAuthorizesPrePushOrPrePRDelivery(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
-	stubReviewConsole(t, false, "")
 	branch := strings.TrimSpace(runReviewCLIGit(t, repo, "symbolic-ref", "--short", "HEAD"))
 	configureCLIReviewPublicationRemote(t, repo, branch)
 	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
 
-	question := decodeConsentQuestion(t, runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo,
-		"--lineage", "review-candidate-decline-delivery", "--consent", "relay",
-	})).Bytes())
-	runConsentRelayStart(t, invocationArgs(t, question.Choices[1].Invocation))
+	declineReviewCandidate(t, repo, ReviewIntegrationContractV2, "review-candidate-decline-delivery")
 	runReviewCLIGit(t, repo, "add", "scripts/deploy.sh")
 	runReviewCLIGit(t, repo, "commit", "-qm", "declined candidate")
 

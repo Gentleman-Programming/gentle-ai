@@ -40,21 +40,9 @@ import (
 func TestCandidateDeclineDowngrade_DeniesLikeAnyNeverReviewedCandidate(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
-	stubReviewConsole(t, false, "")
 	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
 
-	relayArgs := boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV1, "--cwd", repo,
-		"--lineage", "review-decline-characterization", "--consent", "relay",
-	})
-	question := decodeConsentQuestion(t, runConsentRelayStart(t, relayArgs).Bytes())
-	declineArgs := invocationArgs(t, question.Choices[1].Invocation)
-	declined := runConsentRelayStart(t, declineArgs)
-	var declinedResult ReviewFacadeStartResult
-	decodeStrictReviewJSON(t, declined.Bytes(), &declinedResult)
-	if declinedResult.Action != "declined" {
-		t.Fatalf("decline did not report: %#v", declinedResult)
-	}
+	declineReviewCandidate(t, repo, ReviewIntegrationContractV1, "review-decline-characterization")
 
 	// The identical declined candidate is now a supported pre-commit
 	// target: the (now-deleted) decline-gate matcher only ever covered

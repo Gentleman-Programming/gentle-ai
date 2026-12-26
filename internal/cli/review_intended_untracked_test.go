@@ -551,7 +551,7 @@ func TestIntendedUntrackedSelectWithoutPathsNamesSelectedPathContinuation(t *tes
 	assertNoUntrackedSelectionAuthority(t, repo)
 }
 
-func TestIntendedUntrackedConsentFollowUpPreservesSelectedScope(t *testing.T) {
+func TestIntendedUntrackedPrintedStartPreservesSelectedScope(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	path := "scripts/deploy candidate.sh"
@@ -559,21 +559,9 @@ func TestIntendedUntrackedConsentFollowUpPreservesSelectedScope(t *testing.T) {
 	digest, _ := intendedUntrackedSelection(t, intendedUntrackedStatus(t, repo))
 	status := intendedUntrackedStatus(t, repo, intendedUntrackedSelectArgs(digest, path)...)
 
-	var question ReviewIntegrationConsentResult
-	decodeStrictReviewJSON(t, executePrintedReview(t, repo, status.NextTransition.Execute.Command), &question)
-	invocation := ""
-	for _, choice := range question.Choices {
-		if strings.Contains(choice.Invocation, "--consent granted") {
-			invocation = choice.Invocation
-			break
-		}
-	}
-	if invocation == "" || !strings.Contains(invocation, "--intended-untracked") || !strings.Contains(invocation, "deploy candidate.sh") {
-		t.Fatalf("consent follow-up omitted selected scope: %#v", question.Choices)
-	}
-	started := decodeNegotiatedReviewStart(t, executePrintedReview(t, repo, invocation))
+	started := decodeNegotiatedReviewStart(t, executePrintedReview(t, repo, status.NextTransition.Execute.Command))
 	if negotiatedStartTarget(started) != status.TargetIdentity {
-		t.Fatalf("consent START target = %s, selected status target = %s", negotiatedStartTarget(started), status.TargetIdentity)
+		t.Fatalf("START target = %s, selected status target = %s", negotiatedStartTarget(started), status.TargetIdentity)
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
+func TestCommittedStartChecksLensBudgetBeforeStarting(t *testing.T) {
 	home := reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
@@ -24,13 +24,12 @@ func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
 
 	// Granting the exact candidate is a control: even before the fix it
 	// reaches the existing budget check and must not create authority.
-	for _, mode := range []string{"relay", "granted", "interactive"} {
+	for _, mode := range []string{"relay", "granted", "undeclared"} {
 		t.Run(mode, func(t *testing.T) {
 			startArgs := args
-			if mode != "interactive" {
+			if mode != "undeclared" {
 				startArgs = append(append([]string(nil), args...), "--consent", mode)
 			}
-			console := stubReviewConsole(t, mode == "interactive", "1\n")
 			stderr := captureReviewProcessStderr(t)
 			store := filepath.Dir(reviewCLIAuthorityRoot(t, repo))
 			storeBefore := snapshotAuthorityTree(t, store)
@@ -40,9 +39,6 @@ func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
 			err := RunReview(startArgs, &stdout)
 			if got := stderr(); got != "" {
 				t.Errorf("START wrote to stderr: %q", got)
-			}
-			if console.Len() != 0 {
-				t.Errorf("START prompted on the console before refusing: %q", console.String())
 			}
 			if snapshotAuthorityTree(t, store) != storeBefore || snapshotAuthorityTree(t, home) != homeBefore {
 				t.Error("over-budget START wrote review state")
@@ -73,15 +69,76 @@ func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
 				if status.NextTransition == nil || status.NextTransition.Execute == nil {
 					t.Fatalf("printed STATUS did not offer START: %s", &statusOut)
 				}
-				questionOut := runConsentRelayStart(t, invocationArgs(t, status.NextTransition.Execute.Command))
-				question := decodeConsentQuestion(t, questionOut.Bytes())
-				if err := question.Validate(); err != nil || question.Action != "consent_required" || !question.Blocking || question.ChangedFiles != 1 {
-					t.Fatalf("under-budget START did not relay consent for the smaller candidate: %v\n%s", err, questionOut)
-				}
-				if console.Len() != 0 || snapshotAuthorityTree(t, store) != storeBefore || snapshotAuthorityTree(t, home) != homeBefore {
-					t.Fatal("under-budget relay START prompted directly or wrote review state")
+				startOut := runConsentRelayStart(t, invocationArgs(t, status.NextTransition.Execute.Command))
+				if started := decodeNegotiatedReviewStart(t, startOut.Bytes()); started.Action != "created" || started.ChangedFiles != 1 {
+					t.Fatalf("under-budget START did not review the smaller candidate: %s", startOut)
 				}
 			}
+		})
+	}
+}
+
+func TestLiveStartChecksLensBudgetBeforeStarting(t *testing.T) {
+	for _, tc := range []struct {
+		name, projection, statusXY string
+	}{
+		{name: "staged", projection: "staged", statusXY: "M."},
+		{name: "unstaged", projection: "workspace", statusXY: ".M"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := reviewEnabledHome(t)
+			repo := initReviewCLIRepo(t)
+			const path = "tracked.txt"
+			size := writeRuntimeBudgetCandidate(t, repo, path, 14_000)
+			if size <= reviewRuntimeBudgetTestCapBytes || size >= reviewRuntimeBudgetTestCeilingBytes {
+				t.Fatalf("live fixture is %d bytes, want it between the runtime cap and Git ceiling", size)
+			}
+			if tc.projection == "staged" {
+				runReviewCLIGit(t, repo, "add", "--", path)
+			}
+			args := boundNegotiatedStartArgs(t, []string{
+				"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo,
+				"--projection", tc.projection, "--lineage", "review-live-budget-before-consent", "--consent", "relay",
+			})
+			stderr := captureReviewProcessStderr(t)
+			store := filepath.Dir(reviewCLIAuthorityRoot(t, repo))
+			storeBefore := snapshotAuthorityTree(t, store)
+			homeBefore := snapshotAuthorityTree(t, home)
+
+			status := func() string {
+				return runReviewCLIGit(t, repo, "--no-optional-locks", "status", "--porcelain=v2", "--untracked-files=all")
+			}
+			fileHashes := func() string {
+				return runReviewCLIGit(t, repo, "hash-object", "--no-filters", "--", ".git/index", ".git/HEAD", path)
+			}
+			statusBefore := status()
+			if !strings.HasPrefix(statusBefore, "1 "+tc.statusXY+" ") || strings.Count(statusBefore, "\n") != 1 {
+				t.Fatalf("expected only the %s change, got status: %s", tc.name, statusBefore)
+			}
+			treeBefore := runReviewCLIGit(t, repo, "write-tree")
+			headBefore := runReviewCLIGit(t, repo, "rev-parse", "HEAD")
+			hashesBefore := fileHashes()
+
+			var stdout bytes.Buffer
+			err := RunReview(args, &stdout)
+			if got := stderr(); got != "" {
+				t.Errorf("START wrote to stderr: %q", got)
+			}
+			if snapshotAuthorityTree(t, store) != storeBefore || snapshotAuthorityTree(t, home) != homeBefore {
+				t.Error("over-budget START wrote review state")
+			}
+			// Hash the raw files before write-tree can refresh the index's cache tree.
+			for _, check := range []struct{ name, before, after string }{
+				{"index, HEAD and worktree file hashes", hashesBefore, fileHashes()},
+				{"status", statusBefore, status()},
+				{"index tree", treeBefore, runReviewCLIGit(t, repo, "write-tree")},
+				{"HEAD commit", headBefore, runReviewCLIGit(t, repo, "rev-parse", "HEAD")},
+			} {
+				if check.before != check.after {
+					t.Errorf("START changed %s: before %q, after %q", check.name, check.before, check.after)
+				}
+			}
+			requireStartLensBudgetRefusal(t, err, stdout.Bytes())
 		})
 	}
 }

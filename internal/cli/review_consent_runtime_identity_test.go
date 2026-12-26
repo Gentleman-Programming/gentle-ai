@@ -11,45 +11,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
-
-// TestNegotiatedConsentEnvelopeBindsTheDeclaredRuntimeIdentity drives a
-// negotiated v2 START explicitly bound to each supported immutable-transport
-// runtime and asserts the consent envelope's top-level agent matches the
-// declared binding, exactly like its follow-up invocations already did. The
-// claude-code case is the regression check: it must stay exactly as today.
-func TestNegotiatedConsentEnvelopeBindsTheDeclaredRuntimeIdentity(t *testing.T) {
-	for _, agent := range []string{"opencode", "codex", "claude-code"} {
-		t.Run(agent, func(t *testing.T) {
-			reviewEnabledHome(t)
-			repo := initReviewCLIRepo(t)
-			stubReviewConsole(t, false, "")
-			writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
-
-			output := runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-				"start", "--contract", ReviewIntegrationContractV2, "--agent", agent, "--cwd", repo,
-				"--lineage", "review-consent-runtime-" + agent, "--consent", "relay",
-			}))
-			question := decodeConsentQuestion(t, output.Bytes())
-			if err := question.Validate(); err != nil {
-				t.Fatalf("consent envelope bound to %q does not validate: %v\n%s", agent, err, output.String())
-			}
-			if question.Schema != ReviewIntegrationConsentSchemaV3 || question.Contract != ReviewIntegrationContractV2 || question.Agent != agent {
-				t.Fatalf("consent envelope identity = %#v, want top-level agent %q", question, agent)
-			}
-			// The reported bug was exactly this divergence: the follow-up
-			// invocations were already bound to the real runtime while the
-			// top-level identity lied about it. Assert both stay bound together.
-			for _, choice := range question.Choices {
-				if !strings.Contains(choice.Invocation, "--agent "+agent) {
-					t.Fatalf("choice invocation for %q diverges from its own consent envelope identity: %#v", agent, choice)
-				}
-			}
-		})
-	}
-}
 
 // TestConsentValidateRejectsUnknownOrEmptyRuntimeIdentity keeps Validate()
 // fail-closed: the v3 shape must name a runtime that actually carries the
