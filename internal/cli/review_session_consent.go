@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
-	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 )
 
@@ -34,7 +32,7 @@ func sessionConsentPath(id string) (string, error) {
 }
 
 // A concurrent grant can only publish for the generation it observed.
-// Ending or revoking never waits for the grant's repository checks.
+// Ending or revoking never waits for the grant write.
 func readSessionValue(path string) string {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != 64 {
@@ -49,6 +47,12 @@ func readSessionValue(path string) string {
 
 func sessionScope(generation, root string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("review-start:"+generation+":"+root)))
+}
+
+// Keep the new grant distinct from every legacy worktree digest. An upgrade
+// cannot turn a previously narrow decision into session-wide consent.
+func sessionGrant(generation, id string) string {
+	return sessionScope(generation, "codex-session:"+id)
 }
 
 func sessionWorktree(root, worktree string) (string, error) {
@@ -125,7 +129,13 @@ func sessionAllowsReview(root, worktree, target string) (bool, error) {
 	}
 	grant, generation := readSessionValue(path), readSessionValue(path+".active")
 	if id == os.Getenv("CODEX_THREAD_ID") && generation != "" && worktree != "" && grant != "" {
-		if identity, err := sessionWorktree(root, worktree); err == nil && grant == sessionScope(generation, identity) {
+		allowed := grant == sessionGrant(generation, id)
+		if !allowed {
+			// Grants written before session-wide consent remain worktree-only.
+			identity, err := sessionWorktree(root, worktree)
+			allowed = err == nil && grant == sessionScope(generation, identity)
+		}
+		if allowed {
 			// Only authorize against an unchanged append-only question history.
 			if latest, err := f.Stat(); err == nil && latest.Size() == int64(len(data)) {
 				return true, nil
@@ -167,7 +177,6 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 		Event  string `json:"hook_event_name"`
 		ID     string `json:"session_id"`
 		Source string `json:"source"`
-		Cwd    string `json:"cwd"`
 		Prompt string `json:"prompt"`
 	}
 	// Ignore unknown fields and never persist prompt or transcript data.
@@ -216,7 +225,7 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 		}
 		message := "RDD preference revoked. Restore any unavailable question history before retrying START."
 		if event.Event == "SessionStart" {
-			message = fmt.Sprintf("RDD: send %q in a Git workspace to allow reviews for this session only, or %q to revoke.", allowSessionPrompt, revokeSessionPrompt)
+			message = fmt.Sprintf("RDD: send %q to allow reviews across all repositories in this session only, or %q to revoke.", allowSessionPrompt, revokeSessionPrompt)
 		}
 		return json.NewEncoder(out).Encode(map[string]string{"systemMessage": message})
 	}
@@ -225,28 +234,16 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 		// refusal:by-design world-action: Codex must issue SessionStart before granting.
 		return errors.New("no active Codex review session; check SessionStart and restart Codex")
 	}
-	if !filepath.IsAbs(event.Cwd) {
-		// refusal:by-design world-action: The host supplies the workspace in the hook payload.
-		return errors.New("review consent requires an absolute workspace; check the Codex hook cwd")
-	}
-	ctx := context.Background()
-	lease, err := reviewtransaction.OpenRepositoryIdentityLease(ctx, event.Cwd)
-	if err != nil {
-		return err
-	}
-	root := lease.Identity().RepositoryRoot
+	// No repository is required at prompt time. START still enforces both
+	// global and clone-local policy before consulting this preference.
 	global, err := readGlobalRDDMode()
 	if err != nil {
 		return err
 	}
-	if _, err = reviewtransaction.AuthorizeRDDOperation(ctx, root, global, reviewtransaction.RDDOperationStart); err != nil {
-		return err
+	if globalOnlyReviewModeStatus(global).Effective != "on" {
+		return errors.New("RDD is disabled or unavailable globally; run gentle-ai review mode status --global-only before granting session consent")
 	}
-	identity, err := sessionWorktree(root, lease.Identity().RepositoryRef)
-	if err != nil {
-		return err
-	}
-	scope := sessionScope(generation, identity)
+	scope := sessionGrant(generation, event.ID)
 	result, err := filemerge.WriteFileAtomicMode(path, []byte(scope), 0600)
 	if err != nil && !result.Changed && readSessionValue(path) != scope {
 		return err
@@ -255,7 +252,7 @@ func runSessionHook(in io.Reader, out io.Writer) error {
 		// refusal:by-design human-authority: Only the user can renew consent in a new generation.
 		return errors.New("Codex review session changed; confirm your preference in the current session")
 	}
-	message := fmt.Sprintf("RDD preference recorded for %s. Restore any unavailable question history before START. No delivery permission. Send %q to revoke.", root, revokeSessionPrompt)
+	message := fmt.Sprintf("RDD preference recorded for all repositories in this Codex session. Restore any unavailable question history before START. No delivery permission. Send %q to revoke.", revokeSessionPrompt)
 	if err != nil {
 		message += " Grant may be active despite a storage error; durability not confirmed."
 	}

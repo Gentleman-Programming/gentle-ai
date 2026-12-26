@@ -12,14 +12,17 @@
 Configure the [synchronous hook](https://developers.openai.com/codex/hooks) `gentle-ai review mode session-hook`
 using a trusted absolute binary path for SessionStart, UserPromptSubmit and SessionEnd. Start a new session.
 Only root Codex relay requests with matching `CODEX_SESSION_ID` and `CODEX_THREAD_ID` qualify.
-Send **Allow RDD reviews for this session** as an exact standalone message in a Git worktree before work.
+Send **Allow RDD reviews for this session** as an exact standalone message before work, even outside Git.
+This applies to new review questions across **all repositories and worktrees** in this root session.
+Every START still checks the target repository, clone-local and global mode, and the frozen candidate.
+Existing worktree-only grants stay narrow until you explicitly grant again.
 Send **Ask before RDD reviews** to revoke, including before removing hooks. Compaction preserves consent;
 ending, clearing or resuming resets it. Revocation does not cancel in-flight checks.
 
 Known Codex sessions require writable `review-sessions` state even before hooks and in child threads.
 Only generations and hashes persist. Preserve the ledger and marker across resume; restore lost history.
 Ledgers are per worktree (shared for legacy sessions). Pending questions and full ledgers (1,024) still prompt.
-The grant binds to the physical worktree and Git control entry, not just the path. Missing identity
+The grant binds to the session ID and active generation, not the launch directory. Missing identity
 cannot authorize a review. The exact user prompt is the decision; a hook notification is not a second
 confirmation. If output is interrupted, revoke before proceeding if you no longer want automatic reviews.
 Local state assumes a trusted OS user. Each candidate still gets independent checks; consent cannot
