@@ -32,7 +32,7 @@ jobs:
       MINISIGN_PUBLIC_KEYS: ${{ vars.MINISIGN_PUBLIC_KEYS }}
     steps:
       - name: Checkout exact tag
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           # The preflight requires refs/tags/<tag> to be the annotated tag
@@ -106,7 +106,7 @@ jobs:
     # only GoReleaser receives it explicitly for the publication boundary.
     steps:
       - name: Checkout exact tag
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           # The preflight requires refs/tags/<tag> to be the annotated tag
@@ -198,7 +198,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout exact tag
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           # The preflight requires refs/tags/<tag> to be the annotated tag
