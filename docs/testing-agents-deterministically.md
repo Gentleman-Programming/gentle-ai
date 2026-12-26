@@ -56,7 +56,7 @@ Everything except the model's reasoning:
 | OpenCode binary | Yes | Pinned to `versions.OpenCode`; `requireExecutableVersion` fails the test on a mismatch |
 | OpenCode plugin | Yes | `@opencode-ai/plugin` installed with `npm install` at the pinned version |
 | Orchestrator prompt | No | The `organic` agent is defined without a `prompt`; the scripted model turns drive its decisions |
-| `gentle-ai` binary | Yes | Compiled from the working tree, exposed as `GENTLE_AI_TEST_BINARY` |
+| `gentle-ai` binary | Yes | Compiled from the working tree (or prebuilt, via `GENTLE_AI_ORGANIC_TEST_BINARY`) and exposed to the agent as `GENTLE_AI_ORGANIC_BINARY` |
 | Git repository | Yes | A real repository plus a bare remote; delivery ends in an `update-ref` CAS with exact tree and blob proof |
 | Filesystem effects | Yes | Real files, real commits, isolated `$HOME` with `--pure` and per-test `XDG_*` directories |
 | Model reasoning | **No** | A local HTTP server returning a scripted sequence |
@@ -180,7 +180,7 @@ A separate TLS server (`httptest.NewTLSServer`) stands in for the delivery desti
 ```
 Go test
  ├─ start httptest server                → http://127.0.0.1:<port>
- ├─ compile gentle-ai                    → GENTLE_AI_TEST_BINARY
+ ├─ compile gentle-ai                    → GENTLE_AI_ORGANIC_BINARY
  ├─ create a real Git repo + bare remote + isolated $HOME
  ├─ write the OpenCode config pointing at that URL (the organic agent has no prompt)
  └─ exec: opencode run --agent organic ...

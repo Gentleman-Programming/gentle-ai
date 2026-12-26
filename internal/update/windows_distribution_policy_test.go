@@ -40,6 +40,15 @@ func TestOfficialReleaseOmitsUnsignedWindowsDistribution(t *testing.T) {
 			t.Errorf("Windows source-compatibility CI is missing %q", required)
 		}
 	}
+	// Its organic journeys build the product, so this leg is what compiles
+	// cmd/gentle-ai on Windows in the workflow that gates releases.
+	_, organic, found := strings.Cut(strings.ReplaceAll(ci, "\r\n", "\n"), "\n  organic-runtime-e2e:\n")
+	organic, _, closed := strings.Cut(organic, "\n  e2e-tests:\n")
+	if !found || !closed || !strings.Contains(organic, "          - windows-latest\n") ||
+		!strings.Contains(organic, "./e2e/organicruntime -count=1") ||
+		strings.Contains(organic, "GENTLE_AI_ORGANIC_TEST_BINARY") {
+		t.Error("ci.yml no longer compiles cmd/gentle-ai on Windows")
+	}
 
 	verify := readRepositoryFile(t, "scripts", "verify-release-assets.sh")
 	if strings.Contains(strings.ToLower(verify), "_windows_") {
