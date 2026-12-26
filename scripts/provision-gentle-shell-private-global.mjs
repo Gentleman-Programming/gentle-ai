@@ -870,7 +870,10 @@ if (action === 'restore') {
       if (declaration && !(settings.packages ?? []).includes(declaration)) declarations.push(declaration);
     }
     settings.packages = [...(settings.packages ?? []), ...declarations];
-    settings.npmCommand = [path.join(finalRoot, 'runtime/node/bin/node'), path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js'), '--prefix', finalPrefix];
+    // Pi prepends this npmCommand to every npm call. Its npm: installs pass their
+    // own --prefix, but a git extension's dependency install runs npm in the clone
+    // without one; a --prefix here is npm's local prefix and prunes the managed one.
+    settings.npmCommand = [path.join(finalRoot, 'runtime/node/bin/node'), path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js')];
     const stage = path.join(agent, `.gentle-shell-settings-${process.pid}`);
     writeExclusive(stage, `${JSON.stringify(settings, null, 2)}\n`);
     fs.renameSync(stage, settingsPath);
@@ -879,8 +882,15 @@ if (action === 'restore') {
   } else {
     const selectedPackageRoot = verifyingSelectedSDK ? mainPackageRoot : packageRoot;
     const declaration = settings.packages?.some(entry => (typeof entry === 'string' ? entry : entry?.source) === selectedPackageRoot);
-    const command = [path.join(finalRoot, 'runtime/node/bin/node'), path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js'), '--prefix', finalPrefix];
-    if (!declaration || JSON.stringify(settings.npmCommand) !== JSON.stringify(command)) reject('selected settings bindings changed');
+    const command = [path.join(finalRoot, 'runtime/node/bin/node'), path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js')];
+    // Pre-#6528 installations record the managed prefix inside npmCommand.
+    // Update flows migrate that exact value before verification
+    // (userMigrateLegacyNpmCommand in internal/shellinstaller); read-only
+    // verification still accepts it so an untouched installation keeps
+    // launching. Any other value is refused.
+    const legacy = [...command, '--prefix', finalPrefix];
+    const recordedCommand = JSON.stringify(settings.npmCommand);
+    if (!declaration || (recordedCommand !== JSON.stringify(command) && recordedCommand !== JSON.stringify(legacy))) reject('selected settings bindings changed');
     if (preparing) {
       if (!read(settingsPath).equals(priorSettings)) reject('fixture changed selected settings');
       writeExclusive(graphPath, `${JSON.stringify(observed)}\n`);

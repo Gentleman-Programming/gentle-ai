@@ -516,6 +516,30 @@ func userRunInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	if err = userNativeReadback(ctx, filepath.Join(pkg, ".gentle-ai")); err != nil {
 		return result, fmt.Errorf("native supplier readback: %w", err)
 	}
+	// The reused-SDK readback below verifies settings.npmCommand against the
+	// current two-element command. Migrate exactly the pre-#6528 legacy value
+	// here: after the fresh selection confirmation and, for the Agent mode,
+	// after its preimage and rollback image were recorded.
+	restoreNpmCommand, err := userMigrateReusedSDKNpmCommand(agent, finalPrefix, req.Destination, scope)
+	if restoreNpmCommand != nil && req.Mode == "shared" {
+		// A Shared reused-SDK update writes the selected live agent before
+		// publication; restore the recorded settings if the update fails
+		// before publication commits, including a committed replacement whose
+		// tail failed. A published installation keeps the migrated command.
+		// Agent mode is restored by its rollback image and Separate migrates
+		// only its discarded private stage.
+		defer func() {
+			if err == nil || *published {
+				return
+			}
+			if restoreErr := restoreNpmCommand(); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("legacy npmCommand restore: %w", restoreErr))
+			}
+		}()
+	}
+	if err != nil {
+		return result, err
+	}
 	if err = userPostNativeReadback(ctx, root, prefix, agent, finalPrefix, req.Destination, req.Mode, scope, existing); err != nil {
 		return result, fmt.Errorf("post-native global readback: %w", err)
 	}

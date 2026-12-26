@@ -39,7 +39,7 @@ foreach ($path in @('R:\', $work)) {
     }
 }
 # Gate above precedes all product operations. No SDK, network helper, or replacement installer here.
-if ((Get-FileHash -LiteralPath 'C:\lab-input\windows-owned-settings.test.mjs' -Algorithm SHA256).Hash.ToLowerInvariant() -cne '72e3c4685a9d240ca5e49f96a97008a7f4cb7f3fc21cae341e54fcfa3ca633ea') {
+if ((Get-FileHash -LiteralPath 'C:\lab-input\windows-owned-settings.test.mjs' -Algorithm SHA256).Hash.ToLowerInvariant() -cne '192822fdf331e346c9f3d23d9287e3e4fae631417abe284c8ebf83c394885ee6') {
     throw 'Owned settings fixture digest differs; no product execution'
 }
 $channel = (Read-Bounded 'C:\lab-input\selected-channel.data-only.txt' 32).Trim()
@@ -181,7 +181,7 @@ try {
     $fixtureSummary = Read-Bounded $fixtureReport 4096
     $fixtures = $fixtureSummary | ConvertFrom-Json
     $badOutcomes = @($fixtures.outcomes | Where-Object { $_.expected -cnotin @('accept','reject') -or $_.observed -cne $_.expected -or $_.infrastructure -eq $true -or $_.assertionCode })
-    $result.SettingsFixturePassed = $fixtures.schema -ceq 'windows-owned-settings-fixtures/v2' -and $fixtures.total -eq 37 -and $fixtures.passed -eq 37 -and $fixtures.failed -eq 0 -and @($fixtures.outcomes).Count -eq 37 -and @($fixtures.outcomes.name | Sort-Object -Unique).Count -eq 37 -and $badOutcomes.Count -eq 0 -and $fixtureView -match ('(?m)^G35_' + $marker + '_settings_RC=0 *$')
+    $result.SettingsFixturePassed = $fixtures.schema -ceq 'windows-owned-settings-fixtures/v2' -and $fixtures.total -eq 43 -and $fixtures.passed -eq 43 -and $fixtures.failed -eq 0 -and @($fixtures.outcomes).Count -eq 43 -and @($fixtures.outcomes.name | Sort-Object -Unique).Count -eq 43 -and $badOutcomes.Count -eq 0 -and $fixtureView -match ('(?m)^G35_' + $marker + '_settings_RC=0 *$')
     if (-not $result.SettingsFixturePassed) { throw 'Owned-settings fixture assertion failed; complete typed report retained' }
     foreach ($entry in @(@('gentle-shell','gentle1','Gentle'),@('pi','pi1','Pi'),@('gentle-shell','gentle2','Gentle'),@('pi','pi2','Pi'))) {
         $app = $entry[0]; $phase = $entry[1]; $property = $entry[2]
