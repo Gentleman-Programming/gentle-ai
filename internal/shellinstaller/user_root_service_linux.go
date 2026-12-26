@@ -22,7 +22,7 @@ func rootServiceEnvironment() ([]string, error) {
 	if err := privateNativeHome(home); err != nil {
 		return nil, err
 	}
-	return []string{"HOME=" + home, "PATH=/usr/bin:/bin", "TERM=xterm-256color", AcceptRootRiskEnvironment()}, nil
+	return []string{"HOME=" + home, "PATH=" + userSystemPath, "TERM=xterm-256color", AcceptRootRiskEnvironment()}, nil
 }
 
 // rootUnitEnvironment is the `env -i` allowlist of the root system unit: the
@@ -47,7 +47,7 @@ func rootUnitEnvironment(ctx context.Context, env []string, unit, receipt string
 }
 
 func rootSystemManagerProbe(ctx context.Context) *exec.Cmd {
-	return exec.CommandContext(ctx, "/usr/bin/systemctl", "--system", "show", "--property=Version", "--value")
+	return exec.CommandContext(ctx, userSystemTool("systemctl"), "--system", "show", "--property=Version", "--value")
 }
 
 // rootSystemService runs the accepted root workload inside a transient system
@@ -66,8 +66,8 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	if _, err := userSupervisorSHA(ctx, userCapabilityDrop); err != nil {
-		return fmt.Errorf("qualify capability-clearing helper %s: %w", userCapabilityDrop, err)
+	if _, err := userSupervisorSHA(ctx, UserCapabilityDrop()); err != nil {
+		return fmt.Errorf("qualify capability-clearing helper %s: %w", UserCapabilityDrop(), err)
 	}
 	env, err := rootServiceEnvironment()
 	if err != nil {
@@ -119,13 +119,13 @@ func rootSystemService(ctx context.Context, self string, args []string, stdin io
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", rootServiceArgs(unit, interactive, self, cwd, args, env)...)
+	cmd := exec.CommandContext(ctx, userSystemTool("systemd-run"), rootServiceArgs(unit, interactive, self, cwd, args, env)...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Cancel = func() error {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stopCancel()
-		stop := exec.CommandContext(stopCtx, "/usr/bin/systemctl", "stop", unit)
+		stop := exec.CommandContext(stopCtx, userSystemTool("systemctl"), "stop", unit)
 		stop.Env = env
 		stop.Stdout, stop.Stderr = io.Discard, io.Discard
 		if err := stop.Run(); err != nil {

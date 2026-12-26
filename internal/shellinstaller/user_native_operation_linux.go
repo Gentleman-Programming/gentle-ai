@@ -73,7 +73,7 @@ func (s *userNativeSlice) stop(ctx context.Context) error {
 	if err := s.read(); err != nil {
 		return s.uncertain(err)
 	}
-	if _, err := s.run(ctx, "/usr/bin/systemctl", "--user", "stop", s.name); err != nil {
+	if _, err := s.run(ctx, "systemctl", "--user", "stop", s.name); err != nil {
 		return s.uncertain(err)
 	}
 	if _, err := os.Lstat(s.group.Path); !os.IsNotExist(err) {

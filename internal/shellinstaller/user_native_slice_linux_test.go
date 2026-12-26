@@ -143,3 +143,48 @@ func TestUserNativeSlicePrivate(t *testing.T) {
 	}
 	t.Log("created bounded slice, verified child, settled exact identity", slice.name)
 }
+
+// A NixOS rebuild repoints the system profile while a session is open. The
+// slice must keep running the file it resolved when it was created (#6429).
+func TestUserNativeSliceKeepsTheToolItResolved(t *testing.T) {
+	env, err := userBusEnvironment()
+	if err != nil {
+		t.Skip("no user session bus on this host")
+	}
+	identity, err := userIdentity(userRuntimeDirEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, err := os.Lstat(filepath.Join(userRuntimeDirEnv(), "bus"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := filepath.Join(root, "systemctl")
+	if err := os.WriteFile(resolved, []byte("#!/bin/sh\necho resolved at creation\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := userSupervisorSHA(context.Background(), resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slice := &userNativeSlice{
+		name: "gentleshell0123456789abcdef.slice", env: env, runtimeIdentity: identity, busStamp: privateStamp(socket),
+		tools: map[string]userNativeSliceTool{"systemctl": {path: resolved, sha: digest}},
+	}
+	if output, err := slice.run(context.Background(), "systemctl"); err != nil || output != "resolved at creation\n" {
+		t.Fatalf("run = %q, %v; want the file resolved at creation", output, err)
+	}
+	if err := os.WriteFile(resolved, []byte("#!/bin/sh\necho replaced\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := slice.run(context.Background(), "systemctl"); err == nil {
+		t.Fatalf("a replaced tool ran and printed %q", output)
+	}
+	if output, err := slice.run(context.Background(), "busctl"); err == nil {
+		t.Fatalf("a tool the slice never resolved ran and printed %q", output)
+	}
+}

@@ -60,7 +60,7 @@ func userLaunchPNPM(ctx context.Context, root, role string, args []string, stdin
 	cmd.Env = userEnvironment(root, manifest.Prefix, manifest.Agent)
 	for i, entry := range cmd.Env {
 		if strings.HasPrefix(entry, "PATH=") {
-			cmd.Env[i] = "PATH=" + manifest.Prefix + "/bin:/usr/bin:/bin"
+			cmd.Env[i] = "PATH=" + manifest.Prefix + "/bin:" + userSystemPath
 		} else if strings.HasPrefix(entry, "NPM_CONFIG_CACHE=") {
 			cmd.Env[i] = "NPM_CONFIG_CACHE=" + root + "/data/cache"
 		}

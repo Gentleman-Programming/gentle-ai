@@ -3,6 +3,7 @@ package shellinstaller
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -46,7 +47,33 @@ type userManifest struct {
 }
 
 const userSchema = "gentle-shell-user-install/v1"
-const userCapabilityDrop = "/usr/bin/setpriv"
+
+// userSystemPath is the fixed PATH of every private process. NixOS keeps its
+// system tools only in the last entry; /run is root-owned, so where that
+// directory does not exist nobody else can supply it (#6429).
+const userSystemPath = "/usr/bin:/bin:" + userNixOSSystemBin
+const userNixOSSystemBin = "/run/current-system/sw/bin"
+
+// userSystemTool returns the stock /usr/bin path of a system tool or, only when
+// that is absent, the physical file behind its NixOS system profile entry. It
+// never consults PATH and does not qualify the file: like /usr/bin, the profile
+// is trusted because only root can change it.
+func userSystemTool(name string) string {
+	return userSystemToolIn("/usr/bin", userNixOSSystemBin, name)
+}
+
+func userSystemToolIn(stockBin, nixosBin, name string) string {
+	stock := stockBin + "/" + name
+	if _, err := os.Lstat(stock); os.IsNotExist(err) {
+		if physical, err := filepath.EvalSymlinks(filepath.Join(nixosBin, name)); err == nil {
+			return physical
+		}
+	}
+	return stock
+}
+
+// UserCapabilityDrop is the setpriv every supervised launch starts through.
+func UserCapabilityDrop() string { return userSystemTool("setpriv") }
 
 func userBinding(root, name string) string {
 	root = strings.ReplaceAll(root, "'", "'\\''")
@@ -127,7 +154,7 @@ func userServiceArgs(unit string, interactive bool, self, cwd string, args, env 
 	result := append([]string{"--user"}, userServicePropertyBase(unit, interactive, cwd, env)...)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
-	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
+	return append(append(result, UserCapabilityDrop(), "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
 }
 
 // rootServiceArgs mirrors the user unit for the system manager: root has no
@@ -137,7 +164,7 @@ func rootServiceArgs(unit string, interactive bool, self, cwd string, args, env 
 	result := userServicePropertyBase(unit, interactive, cwd, env)
 	result = append(result, "/usr/bin/env", "-i")
 	result = append(result, env...)
-	return append(append(result, userCapabilityDrop, "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
+	return append(append(result, UserCapabilityDrop(), "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "shell"), args...)
 }
 
 // Keep npm bytes intact; construct the PNPM command without rewriting path text.

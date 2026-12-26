@@ -868,3 +868,56 @@ func TestUserManagerVersionRefusalNamesFoundVersion(t *testing.T) {
 		t.Fatalf("oversized version admitted or echoed whole: %d bytes", len(err.Error()))
 	}
 }
+
+// NixOS resolves every system tool into /nix/store, which is root-owned, sticky
+// and writable by the nixbld group (#6429).
+func TestUserSupervisorAcceptsNixStoreTool(t *testing.T) {
+	tools, _ := filepath.Glob("/nix/store/*/bin/*")
+	for _, tool := range tools {
+		info, err := os.Lstat(tool)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+			continue
+		}
+		if physical, err := filepath.EvalSymlinks(tool); err != nil || physical != tool {
+			continue
+		}
+		if _, err := userSupervisorSHA(context.Background(), tool); err != nil {
+			t.Fatalf("root-owned Nix store tool refused: %v", err)
+		}
+		return
+	}
+	t.Skip("no Nix store on this host")
+}
+
+func TestUserSystemToolPrefersStockThenNixOSProfile(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, profile, store := filepath.Join(root, "usr"), filepath.Join(root, "profile"), filepath.Join(root, "store")
+	for _, dir := range []string{stock, profile, store} {
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tool := range []string{filepath.Join(stock, "both"), filepath.Join(store, "both"), filepath.Join(store, "nixos")} {
+		if err := os.WriteFile(tool, nil, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"both", "nixos"} {
+		if err := os.Symlink(filepath.Join(store, name), filepath.Join(profile, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", store)
+	for name, want := range map[string]string{
+		"both":   filepath.Join(stock, "both"),
+		"nixos":  filepath.Join(store, "nixos"),
+		"absent": filepath.Join(stock, "absent"),
+	} {
+		if got := userSystemToolIn(stock, profile, name); got != want {
+			t.Errorf("%s resolved to %q, want %q", name, got, want)
+		}
+	}
+}

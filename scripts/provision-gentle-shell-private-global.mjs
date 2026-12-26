@@ -203,7 +203,7 @@ const priorGraph = path.join(state, 'prior-global-graph.json');
 const env = {
   HOME: path.join(root, 'home'), TMPDIR: path.join(root, 'tmp'),
   XDG_CONFIG_HOME: path.join(root, 'config'), XDG_STATE_HOME: state,
-  PATH: `${path.dirname(node)}:/usr/bin:/bin`, NODE_USE_SYSTEM_CA: '1',
+  PATH: `${path.dirname(node)}:/usr/bin:/bin:/run/current-system/sw/bin`, NODE_USE_SYSTEM_CA: '1',
   NPM_CONFIG_USERCONFIG: path.join(root, 'config/user.npmrc'),
   NPM_CONFIG_GLOBALCONFIG: path.join(root, 'config/global.npmrc'),
   NPM_CONFIG_IGNORE_SCRIPTS: 'true', npm_config_ignore_scripts: 'true',
@@ -431,7 +431,7 @@ if (action === 'restore') {
         stockNpm(['pack', `gentle-pi@${resolved.version}`, `--pack-destination=${packed}`, '--ignore-scripts', '--registry=https://registry.npmjs.org/']);
         const tarball = read(path.join(packed, `gentle-pi-${resolved.version}.tgz`));
         if (`sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}` !== resolved.integrity) reject('stock supplier pack SRI');
-        const member = spawnSync('/usr/bin/tar', ['-xOzf', '-', 'package/runtime/gentle-shell-bundled.mjs'], { input: tarball, env, shell: false, timeout: 60000, maxBuffer: 8388608, encoding: 'utf8' });
+        const member = spawnSync('tar', ['-xOzf', '-', 'package/runtime/gentle-shell-bundled.mjs'], { input: tarball, env, shell: false, timeout: 60000, maxBuffer: 8388608, encoding: 'utf8' });
         companion = member.status === 0 ? companionPin(member.stdout) : null;
         fs.unlinkSync(path.join(packed, `gentle-pi-${resolved.version}.tgz`));
         fs.rmdirSync(packed);

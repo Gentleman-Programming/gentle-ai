@@ -159,7 +159,7 @@ func TestUserEngramUnixStartDetachesWithRealHomeAndMinimalEnv(t *testing.T) {
 		}
 	}
 	slices.Sort(env)
-	if want := []string{"ENGRAM_NO_UPDATE_CHECK=1", "HOME=" + home, "PATH=/usr/bin:/bin"}; !reflect.DeepEqual(env, want) {
+	if want := []string{"ENGRAM_NO_UPDATE_CHECK=1", "HOME=" + home, "PATH=/usr/bin:/bin:/run/current-system/sw/bin"}; !reflect.DeepEqual(env, want) {
 		t.Fatalf("core environment = %q, want exactly %q", env, want)
 	}
 	if err := syscall.Kill(pid, 0); err != nil {
