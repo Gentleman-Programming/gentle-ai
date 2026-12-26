@@ -43,6 +43,7 @@ func MVPGraph() Graph {
 		// internal/components/skills.IsSDDSkill and internal/components/sdd.
 		model.ComponentSkills:             nil,
 		model.ComponentContext7:           nil,
+		model.ComponentFloo:               nil,
 		model.ComponentPersona:            nil,
 		model.ComponentPermission:         nil,
 		model.ComponentGGA:                nil,
