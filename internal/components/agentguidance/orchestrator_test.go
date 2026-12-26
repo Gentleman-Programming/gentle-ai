@@ -439,22 +439,24 @@ func TestRenderOrchestratorRejectsPi(t *testing.T) {
 	}
 }
 
-func TestRenderOrchestratorOpenCodeCarriesConsentV3QuestionRoute(t *testing.T) {
+// TestRenderOrchestratorNeverAsksWhetherToReview proves no runtime is told to
+// present a review question: with review enabled, START starts.
+func TestRenderOrchestratorNeverAsksWhetherToReview(t *testing.T) {
 	t.Parallel()
 
-	opencode, err := RenderOrchestrator(model.AgentOpenCode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(opencode, "For `gentle-ai.review-integration.consent/v3`: Display labels") {
-		t.Fatal("OpenCode orchestrator lost the consent-v3 native question route")
-	}
-	kilo, err := RenderOrchestrator(model.AgentKilocode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(kilo, "For `gentle-ai.review-integration.consent/v3`: Display labels") {
-		t.Fatal("Kilo must keep the shared OpenCode question route, as in v3.7.0")
+	for _, agent := range []model.AgentID{model.AgentClaudeCode, model.AgentCodex, model.AgentOpenCode} {
+		content, err := RenderOrchestrator(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(content, "never ask whether to review a candidate") {
+			t.Errorf("%s orchestrator does not say that an enabled review starts without asking", agent)
+		}
+		for _, retired := range []string{"consent/v3", "consent envelope", "usual consent", "declined consent"} {
+			if strings.Contains(content, retired) {
+				t.Errorf("%s orchestrator still carries the retired review question %q", agent, retired)
+			}
+		}
 	}
 }
 

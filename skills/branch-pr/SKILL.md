@@ -36,7 +36,7 @@ Before any target-host read, obtain explicit authorization for the remote destin
 
 1. Confirm the base-repository issue has `status:approved` on the authorized target. Resolve its current default/base branch from target metadata; do not assume `main`.
 2. Ask the human whether the PR should close the issue on merge. Preserve the human-selected `Closes/Fixes/Resolves #N` closing intent or `Refs #N` non-closing intent; do not substitute one for the other.
-3. Implement authorized work and run applicable local checks. Do not auto commit, push, create a PR, merge, select a chain strategy or exception, or give native RDD consent. Each operation needs its own human authority.
+3. Implement authorized work and run applicable local checks. Do not auto commit, push, create a PR, merge, select a chain strategy or exception. Each operation needs its own human authority.
 4. Draft against the template. Declare one `type:*` result; any label mutation follows the canonical issue-creation workflow contract and exact direct instruction. Mark checkboxes only after observed readback.
 5. Determine REQUIRED CI from current target branch rulesets/branch protection and current run status before calling a PR merge-ready. CodeRabbit is optional unless target policy makes it required; a pending optional run is not a blocker. Unknown requiredness is not merge-ready.
 

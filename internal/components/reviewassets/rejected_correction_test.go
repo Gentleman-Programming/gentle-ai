@@ -25,9 +25,9 @@ func TestReviewContractContinuesAfterARejectedCorrection(t *testing.T) {
 		for _, want := range []string{
 			"permits at most one bounded correction",
 			"A correction the targeted validator rejects closes that lineage `escalated`; the finding is still work, not a stop.",
-			"With an untried fix, change the candidate, " + freshStart + " through the usual consent",
+			"With an untried fix, change the candidate, " + freshStart,
 			"never reuse the escalated lineage or resubmit the rejected bytes.",
-			"With no new hypothesis, or a declined consent, stop and report the attempts.",
+			"With no new hypothesis, or when the user leaves the candidate unreviewed, stop and report the attempts.",
 			"After a rejected correction, a changed candidate continues in a fresh review, as above.",
 		} {
 			if strings.Count(contract, want) != 1 {
