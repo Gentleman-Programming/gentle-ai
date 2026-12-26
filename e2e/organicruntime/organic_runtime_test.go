@@ -1977,12 +1977,11 @@ func TestOrganicConfiguredAgentReceivesRoutingGuidanceCursor(t *testing.T) {
 func TestOrganicReviewTierIsSelectedByEvidenceNotSize(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name        string
-		files       map[string]string
-		risk        string
-		lensCount   int
-		wantsPrompt bool
-		minLines    int
+		name      string
+		files     map[string]string
+		risk      string
+		lensCount int
+		minLines  int
 	}{
 		{
 			name:  "tier 0 passive documentation",
@@ -1998,35 +1997,31 @@ func TestOrganicReviewTierIsSelectedByEvidenceNotSize(t *testing.T) {
 			minLines: 2000,
 		},
 		{
-			name:        "tier 1 ordinary source",
-			files:       map[string]string{"internal/feature/flag.go": "package feature\n\nfunc Enabled() bool { return true }\n"},
-			risk:        organicRiskMedium,
-			lensCount:   1,
-			wantsPrompt: true,
+			name:      "tier 1 ordinary source",
+			files:     map[string]string{"internal/feature/flag.go": "package feature\n\nfunc Enabled() bool { return true }\n"},
+			risk:      organicRiskMedium,
+			lensCount: 1,
 		},
 		{
-			name:        "tier 1 large mechanical source",
-			files:       organicMechanicalFiles(12, 100),
-			risk:        organicRiskMedium,
-			lensCount:   1,
-			wantsPrompt: true,
+			name:      "tier 1 large mechanical source",
+			files:     organicMechanicalFiles(12, 100),
+			risk:      organicRiskMedium,
+			lensCount: 1,
 			// 1200+ mechanical lines across 12 files must stay on one consolidated
 			// review. Escalating here would be size-driven, not evidence-driven.
 			minLines: 1200,
 		},
 		{
-			name:        "tier 2 authorization hot path",
-			files:       map[string]string{"internal/auth/session.go": "package auth\n\nfunc Session() bool { return true }\n"},
-			risk:        organicRiskHigh,
-			lensCount:   4,
-			wantsPrompt: true,
+			name:      "tier 2 authorization hot path",
+			files:     map[string]string{"internal/auth/session.go": "package auth\n\nfunc Session() bool { return true }\n"},
+			risk:      organicRiskHigh,
+			lensCount: 4,
 		},
 		{
-			name:        "tier 2 shell process source",
-			files:       map[string]string{"scripts/deploy.sh": "#!/bin/sh\nset -eu\necho deploy\n"},
-			risk:        organicRiskHigh,
-			lensCount:   4,
-			wantsPrompt: true,
+			name:      "tier 2 shell process source",
+			files:     map[string]string{"scripts/deploy.sh": "#!/bin/sh\nset -eu\necho deploy\n"},
+			risk:      organicRiskHigh,
+			lensCount: 4,
 		},
 	}
 	for _, test := range tests {
@@ -2045,10 +2040,9 @@ func TestOrganicReviewTierIsSelectedByEvidenceNotSize(t *testing.T) {
 			if test.minLines > 0 && started.ChangedLines < test.minLines {
 				t.Fatalf("changed lines = %d, want at least %d for the volume claim to mean anything", started.ChangedLines, test.minLines)
 			}
-			// Tier 0 is silent structural readback. Emitting a consent prompt here
-			// would reintroduce exactly the ceremony the readback exists to remove.
-			if prompted := strings.TrimSpace(stderr) != ""; prompted != test.wantsPrompt {
-				t.Fatalf("consent prompt emitted = %t, want %t; stderr:\n%s", prompted, test.wantsPrompt, stderr)
+			// The enabled switch already decided the review: no tier asks or warns.
+			if strings.TrimSpace(stderr) != "" {
+				t.Fatalf("START wrote to stderr:\n%s", stderr)
 			}
 
 			if approved := harness.approveReview("organic-tier", started); approved.State != organicStateApproved {
@@ -3035,8 +3029,7 @@ func organicEnvironment(home string) []string {
 		"LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0",
-		// CI makes the one-time consent question deterministically unanswerable,
-		// which is exactly the non-interactive path this suite asserts on.
+		// CI marks the non-interactive path this suite asserts on.
 		"CI=1",
 	}
 	if value := os.Getenv("SYSTEMROOT"); value != "" {

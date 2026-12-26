@@ -26,8 +26,8 @@ test: it is the finding.** The worst thing a tester can do is resolve the block
 on their own and write down PASS.
 
 **3. `CI=1` on every command.** Many agent harnesses allocate a
-pseudo-terminal, so the tool thinks there is someone there to answer the
-consent question and waits forever. The session is lost.
+pseudo-terminal, so a tool that prompts thinks there is someone there to answer
+and waits forever. The session is lost.
 
 ---
 
@@ -61,8 +61,8 @@ this:
 
   CI=1 PATH=/tmp/session-guide.jsonl.shim:$PATH gentle-ai <whatever>
 
-`CI=1` is mandatory: without it, when the tool asks whether you want to review,
-your shell hangs waiting for an answer nobody is going to give.
+`CI=1` is mandatory: without it, a tool that prompts hangs your shell waiting for
+an answer nobody is going to give.
 
 Verify the shim before continuing:
 
@@ -95,17 +95,6 @@ Two measurement traps that ruined earlier reports:
   pipeline. `gentle-ai ... | tee log` always gives 0 even if the binary failed.
   Use redirection to a file: `gentle-ai ... > out.txt 2> err.txt` and then
   `echo $?`.
-- **The consent flow needs a real terminal.** If your environment does not have
-  one, mark that flow N/A. If you want to try it: on Linux you can use `expect`
-  over a pseudo-terminal, on Windows ConPTY. Do not simulate it with redirected
-  stdin: it is not the same thing and the result does not count.
-- **Answer the consent prompt with a trailing newline.** The answer is read as
-  one whole line. Writing the bare character `2` to the pseudo-terminal gets
-  echoed after `Choose 1 or 2 [1]:` but never completes the read, so the command
-  waits until your harness kills it and the flow looks like a hang. Send `2\n`.
-  There is no timeout on this prompt, so "no newline" and "product hung" are
-  indistinguishable from the outside. Verified: `2\n` returns
-  `"consent": "declined_this_candidate"`; a bare `2` blocks indefinitely.
 
 ## Step 3 — Close the recording
 

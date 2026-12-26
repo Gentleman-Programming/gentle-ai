@@ -94,7 +94,9 @@ func decodeAtomicReviewStart(observation Observation, wantLineage string) (atomi
 	return started, nil
 }
 
-// resolveAtomicStartConsentAt executes the granted invocation emitted by the
+// resolveAtomicStartConsentAt returns the review START created. A build from
+// before START stopped asking returns a question instead, so the bench can still
+// compare it: this then executes the granted invocation emitted by the
 // product only after the exact rendered START has returned its consent envelope.
 // The benchmark never substitutes --consent itself or hand-assembles a START.
 func resolveAtomicStartConsentAt(r *journeyRun, cwd string, status statusEnvelope, relay Observation) (Observation, error) {
