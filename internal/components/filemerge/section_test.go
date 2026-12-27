@@ -152,6 +152,76 @@ func TestInjectMarkdownSection_CollapsesDuplicateTargetSections(t *testing.T) {
 	}
 }
 
+func TestInjectMarkdownSection_MentionedMarkersAreUserText(t *testing.T) {
+	const (
+		open  = "<!-- gentle-ai:sdd -->"
+		close = "<!-- /gentle-ai:sdd -->"
+		old   = open + "\nold\n" + close + "\n"
+		fresh = open + "\nnew\n" + close + "\n"
+	)
+
+	tests := []struct {
+		name           string
+		before, after  string // user text around the block
+		block, updated string
+	}{
+		{name: "opening marker in a sentence before the block", before: "Starts with `" + open + "`.\n\nMy rules.\n\n", block: old, updated: fresh},
+		{name: "opening marker first in a sentence before the block", before: open + " starts it.\n\nMy rules.\n\n", block: old, updated: fresh},
+		{name: "closing marker in a sentence before the block", before: "Ends with `" + close + "`.\n\nMy rules.\n\n", block: old, updated: fresh},
+		{name: "both markers in a sentence after the block", block: old, updated: fresh, after: "\nBetween `" + open + "` and `" + close + "` is generated.\n"},
+		{name: "both markers in a sentence, no block yet", before: "Between `" + open + "` and `" + close + "` is generated.\n", updated: "\n" + fresh},
+		{name: "only the opening marker in a sentence, no block yet", before: "Starts with `" + open + "`.\n", updated: "\n" + fresh},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := tt.before + tt.updated + tt.after
+			got := InjectMarkdownSection(tt.before+tt.block+tt.after, "sdd", "new\n")
+			if got != want {
+				t.Fatalf("InjectMarkdownSection() = %q, want %q", got, want)
+			}
+			if again := InjectMarkdownSection(got, "sdd", "new\n"); again != want {
+				t.Fatalf("second injection = %q, want %q", again, want)
+			}
+		})
+	}
+
+	t.Run("removing the block keeps the sentence", func(t *testing.T) {
+		got := InjectMarkdownSection("Starts with `"+open+"`.\n\nMy rules.\n\n"+old, "sdd", "")
+		if want := "Starts with `" + open + "`.\n\nMy rules.\n"; got != want {
+			t.Fatalf("InjectMarkdownSection() = %q, want %q", got, want)
+		}
+	})
+}
+
+// Editors rewrite the bytes around a marker gentle-ai wrote alone on its line.
+// The block must still be found, or every sync would add a second one.
+func TestInjectMarkdownSection_FindsBlockAfterEditorChanges(t *testing.T) {
+	const (
+		open  = "<!-- gentle-ai:sdd -->"
+		close = "<!-- /gentle-ai:sdd -->"
+		fresh = open + "\nnew\n" + close
+	)
+
+	tests := []struct {
+		name, existing, want string
+	}{
+		{"CRLF", "Mine.\r\n\r\n" + open + "\r\nold\r\n" + close + "\r\n", "Mine.\r\n\r\n" + fresh + "\r\n"},
+		{"no final newline", open + "\nold\n" + close, fresh},
+		{"trailing spaces", open + "  \nold\n" + close + "  \n", fresh + "  \n"},
+		{"text appended to a file without final newline", open + "\nold\n" + close + "- my rule\n", fresh + "- my rule\n"},
+		{"byte order mark before the first marker", "\ufeff" + open + "\nold\n" + close + "\n", "\ufeff" + fresh + "\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := InjectMarkdownSection(tt.existing, "sdd", "new\n"); got != tt.want {
+				t.Fatalf("InjectMarkdownSection() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestInjectMarkdownSection_MultipleSectionsOnlyTargetedOneUpdated(t *testing.T) {
 	existing := "# Config\n\n<!-- gentle-ai:persona -->\nPersona content.\n<!-- /gentle-ai:persona -->\n\n<!-- gentle-ai:sdd -->\nOld SDD.\n<!-- /gentle-ai:sdd -->\n\n<!-- gentle-ai:skills -->\nSkills content.\n<!-- /gentle-ai:skills -->\n"
 

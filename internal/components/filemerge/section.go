@@ -219,6 +219,30 @@ func closeMarker(sectionID string) string {
 	return closePrefix + sectionID + markerSuffix
 }
 
+// markerIndex returns the index of the first marker that delimits a section, or
+// -1. Users quote markers in their own sentences, so only one that starts its
+// line counts, as gentle-ai writes them (a byte order mark may precede the
+// first line). Text after an opening marker makes it a sentence too; after a
+// closing marker it may be the user's, appended to a file without a final
+// newline.
+func markerIndex(content, marker string) int {
+	for offset := 0; ; {
+		idx := strings.Index(content[offset:], marker)
+		if idx < 0 {
+			return -1
+		}
+		idx += offset
+		offset = idx + len(marker)
+		if before := content[:idx]; before != "" && before != "\ufeff" && !strings.HasSuffix(before, "\n") {
+			continue
+		}
+		rest, _, _ := strings.Cut(content[offset:], "\n")
+		if strings.HasPrefix(marker, closePrefix) || strings.TrimSpace(rest) == "" {
+			return idx
+		}
+	}
+}
+
 // stripOrphanMarkers removes unpaired opening or closing markers for the given
 // sectionID from content before injection logic runs.
 //
@@ -235,8 +259,8 @@ func closeMarker(sectionID string) string {
 // clean state after a single sync run.
 func stripOrphanMarkers(content, open, close string) string {
 	for {
-		openIdx := strings.Index(content, open)
-		closeIdx := strings.Index(content, close)
+		openIdx := markerIndex(content, open)
+		closeIdx := markerIndex(content, close)
 
 		switch {
 		case openIdx < 0 && closeIdx < 0:
@@ -285,8 +309,8 @@ func InjectMarkdownSection(existing, sectionID, content string) string {
 	// attempting replacement. This is the core fix for issue #301.
 	existing = stripOrphanMarkers(existing, open, close)
 
-	openIdx := strings.Index(existing, open)
-	closeIdx := strings.Index(existing, close)
+	openIdx := markerIndex(existing, open)
+	closeIdx := markerIndex(existing, close)
 
 	// If both markers are found and in the correct order, replace the section.
 	if openIdx >= 0 && closeIdx >= 0 && closeIdx > openIdx {
@@ -295,14 +319,14 @@ func InjectMarkdownSection(existing, sectionID, content string) string {
 
 		var preservedAfter strings.Builder
 		for {
-			duplicateOpen := strings.Index(after, open)
+			duplicateOpen := markerIndex(after, open)
 			if duplicateOpen < 0 {
 				preservedAfter.WriteString(after)
 				break
 			}
 
 			bodyStart := duplicateOpen + len(open)
-			duplicateCloseOffset := strings.Index(after[bodyStart:], close)
+			duplicateCloseOffset := markerIndex(after[bodyStart:], close)
 			if duplicateCloseOffset < 0 {
 				preservedAfter.WriteString(after)
 				break
