@@ -80,7 +80,7 @@ func replaceCodexMCPServerBlock(content, header, block string) string {
 			// Skip the old block header and all its key-value lines.
 			i++
 			for i < len(lines) {
-				if !inString[i] && isTOMLTableHeader(strings.TrimSpace(lines[i])) {
+				if !inString[i] && IsTOMLTableHeader(strings.TrimSpace(lines[i])) {
 					break
 				}
 				i++
@@ -142,7 +142,7 @@ func UpsertTOMLTableKey(content, section, key, rawValue string) string {
 		}
 		if inSection {
 			// A new [header] ends the current section.
-			if isTOMLTableHeader(trimmed) {
+			if IsTOMLTableHeader(trimmed) {
 				inSection = false
 				continue
 			}
@@ -234,7 +234,7 @@ func RemoveTOMLTableKeys(content, section string, keys []string) string {
 			out = append(out, line)
 			continue
 		}
-		if inSection && isTOMLTableHeader(trimmed) {
+		if inSection && IsTOMLTableHeader(trimmed) {
 			inSection = false
 		}
 		if inSection {
@@ -278,7 +278,7 @@ func RemoveTOMLTable(content, tableName string) string {
 		if !inString[i] && trimmed == header {
 			i++
 			for i < len(lines) {
-				if !inString[i] && isTOMLTableHeader(strings.TrimSpace(lines[i])) {
+				if !inString[i] && IsTOMLTableHeader(strings.TrimSpace(lines[i])) {
 					break
 				}
 				i++
@@ -322,7 +322,7 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 			continue
 		}
 		cleaned = append(cleaned, line)
-		if rootArrayDepth == 0 && multilineQuote == 0 && isTOMLTableHeader(trimmed) {
+		if rootArrayDepth == 0 && multilineQuote == 0 && IsTOMLTableHeader(trimmed) {
 			inTopLevel = false
 		}
 		multilineQuote = updateTOMLMultilineString(line, multilineQuote, &rootArrayDepth)
@@ -334,7 +334,7 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 	multilineQuote = 0
 	for i, line := range cleaned {
 		trimmed := strings.TrimSpace(line)
-		if rootArrayDepth == 0 && multilineQuote == 0 && isTOMLTableHeader(trimmed) {
+		if rootArrayDepth == 0 && multilineQuote == 0 && IsTOMLTableHeader(trimmed) {
 			insertAt = i
 			break
 		}
@@ -444,7 +444,9 @@ func escapedTOMLCharacter(line string, index int) bool {
 	return backslashes%2 == 1
 }
 
-func isTOMLTableHeader(line string) bool {
+// IsTOMLTableHeader reports whether line, already trimmed, is a table header,
+// with or without a trailing comment.
+func IsTOMLTableHeader(line string) bool {
 	if !strings.HasPrefix(line, "[") {
 		return false
 	}

@@ -1107,7 +1107,7 @@ func codexTOMLTableBool(content, section, key string) (bool, bool) {
 		}
 
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		if filemerge.IsTOMLTableHeader(trimmed) {
 			inSection = trimmed == header
 			continue
 		}

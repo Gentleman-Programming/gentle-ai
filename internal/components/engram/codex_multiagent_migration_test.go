@@ -82,6 +82,16 @@ func TestCodexMultiAgentMigratesDisablementWrittenWithTabs(t *testing.T) {
 	}
 }
 
+func TestCodexMultiAgentReadsOptOutOnlyFromItsTable(t *testing.T) {
+	for _, assignment := range []string{"multi_agent = true", "multi_agent\t= true"} {
+		other := "[profiles.review.features] # mine\n" + assignment + "\n"
+		got := injectCodexMultiAgentConfig(t, "[features]\nmulti_agent = false\n\n"+other, InjectOptions{})
+		if !strings.Contains(got, "enabled = false") || !strings.Contains(got, other) {
+			t.Fatalf("config.toml did not keep the opt-out and the profile:\n%s", got)
+		}
+	}
+}
+
 func TestCodexMultiAgentPreservesExplicitModernValue(t *testing.T) {
 	tests := []struct {
 		name string
