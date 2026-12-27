@@ -230,16 +230,16 @@ func TestOpenCodePermissionsMirrorPiSafetyModel(t *testing.T) {
 		{"bash", "rm notes.txt", "allow"},
 		{"bash", "git reset HEAD~1", "allow"},
 		// Pi hard deny.
-		{"bash", "rm -rf /", "ask"},
-		{"bash", "rm -rf ~", "ask"},
-		{"bash", "rm -rf ~/projects", "ask"},
-		{"bash", "rm -rf $HOME", "ask"},
-		{"bash", "rm -rf $HOME/projects", "ask"},
-		{"bash", "rm -rf ${HOME}", "ask"},
-		{"bash", "rm -rf .", "ask"},
-		{"bash", "rm -rf ..", "ask"},
-		{"bash", "rm -fr /", "ask"},
-		{"bash", "rm -r ~", "ask"},
+		{"bash", "rm -rf /", "deny"},
+		{"bash", "rm -rf ~", "deny"},
+		{"bash", "rm -rf ~/projects", "deny"},
+		{"bash", "rm -rf $HOME", "deny"},
+		{"bash", "rm -rf $HOME/projects", "deny"},
+		{"bash", "rm -rf ${HOME}", "deny"},
+		{"bash", "rm -rf .", "deny"},
+		{"bash", "rm -rf ..", "deny"},
+		{"bash", "rm -fr /", "deny"},
+		{"bash", "rm -r ~", "deny"},
 		{"bash", "git reset --hard", "deny"},
 		{"bash", "git reset --hard HEAD~1", "deny"},
 		{"bash", "git clean -fd", "deny"},
@@ -257,23 +257,23 @@ func TestOpenCodePermissionsMirrorPiSafetyModel(t *testing.T) {
 		{"bash", "git clean --force", "deny"},
 		{"bash", "git reset HEAD~1 --hard", "deny"},
 		{"bash", "git reset -q --hard", "deny"},
-		{"bash", "rm -Rf ./", "ask"},
-		{"bash", "rm -fR ../", "ask"},
-		{"bash", "rm -rfv ~", "ask"},
-		{"bash", "rm -vrf /", "ask"},
-		{"bash", "rm -Rfv .", "ask"},
-		{"bash", "rm -rf build /", "ask"},
-		{"bash", `rm -rf "$HOME"`, "ask"},
-		{"bash", "sudo rm -rf /", "ask"},
+		{"bash", "rm -Rf ./", "deny"},
+		{"bash", "rm -fR ../", "deny"},
+		{"bash", "rm -rfv ~", "deny"},
+		{"bash", "rm -vrf /", "deny"},
+		{"bash", "rm -Rfv .", "deny"},
+		{"bash", "rm -rf build /", "deny"},
+		{"bash", `rm -rf "$HOME"`, "deny"},
+		{"bash", "sudo rm -rf /", "deny"},
 		{"bash", "git -C repo push --force", "deny"},
 		{"bash", "git -C repo reset --hard", "deny"},
 		{"bash", "git push -uf origin main", "deny"},
 		{"bash", "git clean -xdf", "deny"},
 		{"bash", "git clean -x -f", "deny"},
-		{"bash", "sudo rm -R /", "ask"},
-		{"bash", "sudo rm -fR /", "ask"},
-		{"bash", "rm -frv ~", "ask"},
-		{"bash", "rm -rvf /", "ask"},
+		{"bash", "sudo rm -R /", "deny"},
+		{"bash", "sudo rm -fR /", "deny"},
+		{"bash", "rm -frv ~", "deny"},
+		{"bash", "rm -rvf /", "deny"},
 		// Forms that must stay allowed.
 		{"bash", "git clean -n", "allow"},
 		{"bash", "git clean -n -- fixtures/", "allow"},
@@ -719,7 +719,7 @@ func TestInjectClaudeCodePreservesAskWithoutDeny(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask := got["permissions"].(map[string]any)["ask"].([]any)
-	want := []any{"Bash(git push *)", "Bash(rm -rf /)", "Bash(sudo rm -rf /)", "Bash(rm -rf ~)", "Bash(sudo rm -rf ~)"}
+	want := []any{"Bash(git push *)"}
 	if !reflect.DeepEqual(ask, want) {
 		t.Errorf("ask = %#v; want %#v", ask, want)
 	}
@@ -770,7 +770,7 @@ func TestInjectClaudeCodePreservesExistingDeny(t *testing.T) {
 			want := map[string]any{
 				"permissions": map[string]any{
 					"deny": wantDeny, "allow": []any{"Read(public.txt)"},
-					"ask": []any{"Bash(git push *)", "Bash(rm -rf /)", "Bash(sudo rm -rf /)", "Bash(rm -rf ~)", "Bash(sudo rm -rf ~)"}, "defaultMode": "bypassPermissions",
+					"ask": []any{"Bash(git push *)"}, "defaultMode": "bypassPermissions",
 				},
 				"unrelated": "keep",
 			}

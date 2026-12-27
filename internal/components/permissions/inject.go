@@ -36,13 +36,11 @@ func TargetPath(homeDir string, adapter agents.Adapter) string {
 var claudeCodeOverlayJSON = []byte(`{
   "permissions": {
     "defaultMode": "bypassPermissions",
-    "ask": [
+    "deny": [
       "Bash(rm -rf /)",
       "Bash(sudo rm -rf /)",
       "Bash(rm -rf ~)",
-      "Bash(sudo rm -rf ~)"
-    ],
-    "deny": [
+      "Bash(sudo rm -rf ~)",
       "Read(.env)",
       "Read(.env.*)",
       "Edit(.env)",
