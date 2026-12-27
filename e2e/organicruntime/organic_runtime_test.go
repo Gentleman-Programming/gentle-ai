@@ -4228,7 +4228,6 @@ func TestRealAgentOrganicJourneys(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), organicAgentTimeout)
 			defer cancel()
 			command := organicCommandContext(ctx, "opencode", "run", "--pure",
-				"--print-logs", "--log-level", "DEBUG",
 				"--format", "json", "--agent", "organic", "--model", "fixture/fixture",
 				"--dir", harness.repo.worktree, test.outcome,
 			)
@@ -4237,14 +4236,8 @@ func TestRealAgentOrganicJourneys(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			command.Stdout = &stdout
 			command.Stderr = &stderr
-			started := time.Now()
-			processes := watchWindowsProcesses(started)
-			err := command.Run()
-			t.Logf("processes alive during the run:\n%s", processes())
-			// OpenCode's own timestamped log shows which step a slow run waits on (#6449).
-			t.Logf("opencode run took %s, log:\n%s", time.Since(started).Round(time.Millisecond), stderr.String())
-			if err != nil {
-				t.Fatalf("opencode run: %v\nstdout:\n%s", err, stdout.String())
+			if err := command.Run(); err != nil {
+				t.Fatalf("opencode run: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 			}
 			model.assertComplete(t, test.wantSubagent)
 
@@ -4306,36 +4299,6 @@ func organicReviewToolCommand(t *testing.T, arguments ...string) string {
 // 'review'), so the argv is baked by Go into a generated .cmd trampoline
 // and the command becomes that script's bare path: a single token that
 // PowerShell and cmd both resolve as a plain invocation.
-// watchWindowsProcesses lists every five seconds the processes created since started,
-// to show what keeps a slow tool call open (#6449). Temporary diagnostic.
-func watchWindowsProcesses(started time.Time) func() string {
-	if runtime.GOOS != "windows" {
-		return func() string { return "" }
-	}
-	var output bytes.Buffer
-	stop, stopped := make(chan struct{}), make(chan struct{})
-	query := fmt.Sprintf(`$since = [DateTimeOffset]::FromUnixTimeSeconds(%d).LocalDateTime; `+
-		`Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $since -and $_.ProcessId -ne $PID } | `+
-		`ForEach-Object { '{0} pid={1} ppid={2} {3}' -f $_.CreationDate.ToUniversalTime().ToString('HH:mm:ss.fff'), $_.ProcessId, $_.ParentProcessId, $_.CommandLine }`, started.Unix())
-	go func() {
-		defer close(stopped)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Second):
-			}
-			list, err := exec.Command("powershell", "-NoProfile", "-Command", query).CombinedOutput()
-			fmt.Fprintf(&output, "== %s err=%v\n%s", time.Now().UTC().Format("15:04:05.000"), err, list)
-		}
-	}()
-	return func() string {
-		close(stop)
-		<-stopped
-		return output.String()
-	}
-}
-
 func organicToolCommand(t *testing.T, binaryEnvironment string, arguments ...string) string {
 	t.Helper()
 	if runtime.GOOS != "windows" {
@@ -4575,8 +4538,8 @@ func organicOpenCodeConfig(t *testing.T, serverURL string) string {
 }
 
 // prepareOpenCodeRipgrep makes OpenCode download and unpack its own ripgrep into
-// the shared cache. On Windows, doing that during the first journey froze OpenCode
-// for minutes (#6449).
+// the shared cache. On Windows that takes minutes, and during the first journey
+// it could use up organicAgentTimeout (#6449).
 func prepareOpenCodeRipgrep(t *testing.T, config, cache string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), organicSetupTimeout)
@@ -4589,11 +4552,8 @@ func prepareOpenCodeRipgrep(t *testing.T, config, cache string) {
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
 		"OPENCODE_DISABLE_MODELS_FETCH=1",
 	)
-	started := time.Now()
-	output, err := command.CombinedOutput()
-	t.Logf("opencode debug rg took %s (%v):\n%s", time.Since(started).Round(time.Millisecond), err, output)
-	if err != nil {
-		t.Fatal("prepare OpenCode's ripgrep")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("prepare OpenCode's ripgrep: %v\n%s", err, output)
 	}
 }
 
