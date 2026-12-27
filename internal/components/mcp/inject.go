@@ -226,7 +226,7 @@ func injectOpenClawMergeIntoSettings(settingsPath string) (InjectionResult, erro
 	if entry, exists := context7Entry(root, "mcp", "servers"); exists && !legacy && !isManagedContext7Entry(entry) {
 		return InjectionResult{Files: []string{settingsPath}}, nil
 	}
-	normalized, err := migrateOpenClawLegacyMCPServers(baseJSON)
+	normalized, err := migrateOpenClawLegacyMCPServers(settingsPath, baseJSON)
 	if err != nil {
 		return InjectionResult{}, err
 	}
@@ -244,8 +244,8 @@ func injectOpenClawMergeIntoSettings(settingsPath string) (InjectionResult, erro
 	return InjectionResult{Changed: settingsWrite.Changed, Files: []string{settingsPath}}, nil
 }
 
-func migrateOpenClawLegacyMCPServers(baseJSON []byte) ([]byte, error) {
-	normalized, err := filemerge.MergeJSONObjects(baseJSON, []byte("{}"))
+func migrateOpenClawLegacyMCPServers(settingsPath string, baseJSON []byte) ([]byte, error) {
+	normalized, err := filemerge.MergeJSONObjectsForPath(settingsPath, baseJSON, []byte("{}"))
 	if err != nil {
 		return nil, err
 	}

@@ -18,7 +18,7 @@ import (
 
 // openCodeRuntimeCommand matches every review verb that negotiates the runtime
 // identity: assess and STATUS carry it onto the next transition, and START
-// binds consent to it. Without --agent the consent envelope defaults to
+// binds the review to it. Without --agent the runtime defaults to
 // claude-code (a documented contract), so an OpenCode asset that omits it hands
 // an OpenCode session a Claude Code review (#4805, #4808). The tail is the rest
 // of the inline command, up to its closing backtick or the end of the line.

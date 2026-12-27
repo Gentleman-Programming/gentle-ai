@@ -409,6 +409,10 @@ func releasedOpenCodeAgent(t *testing.T, spec opencodeagents.Spec) map[string]an
 		t.Fatal(err)
 	}
 	entry["prompt"] = prompt
+	if spec.Name == "gentle-ai-explore" {
+		// Releases through v5.3.1 also denied the explorer's shell.
+		entry["permission"] = map[string]any{"write": "deny", "edit": "deny", "bash": "deny", "task": "deny"}
+	}
 	return entry
 }
 

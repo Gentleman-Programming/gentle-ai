@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/managedownership"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
 // #5256 U1a covers only the private module install helpers against a
@@ -20,11 +21,12 @@ import (
 
 func moduleInstallFixture(t *testing.T) (base, configDir, dir string, modules []orchestratorModule) {
 	t.Helper()
-	modules = buildClaudeTestModules(t).modules
+	// The installer needs two modules; the review module, first, is left out.
+	modules = buildTestModules(t, model.AgentCodex).modules[1:]
 	// harness-continuity S8 retired the delegation module (the Key Learnings
-	// ritual was its only fragment): the Claude bundle is writer plus skills.
+	// ritual was its only fragment): the Codex bundle is writer plus skills.
 	if len(modules) != 2 || modules[0].name != "writer" || modules[1].name != "skills" {
-		t.Fatalf("Claude bundle modules = %d, want writer then skills", len(modules))
+		t.Fatalf("Codex bundle modules = %d, want writer then skills", len(modules))
 	}
 	base = t.TempDir()
 	configDir = filepath.Join(base, "claude")

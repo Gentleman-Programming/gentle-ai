@@ -329,8 +329,7 @@ func (b *battery) committedMediumCandidate(lane, name, path, base, candidate str
 }
 
 // startCommittedMedium follows STATUS's structured START operation for an exact
-// base tree and committed-only candidate, then runs the consent envelope's
-// provider-owned granted invocation through the product's quoting-aware splitter.
+// base tree and committed-only candidate, which starts the review without asking.
 func (b *battery) startCommittedMedium(lane, repo, agent, baseTree string) bool {
 	statusDoc, stderr, code := b.status(repo, agent, "--base-ref", baseTree, "--committed-only")
 	execution := getMap(statusDoc, "next_transition", "execute")
@@ -341,31 +340,20 @@ func (b *battery) startCommittedMedium(lane, repo, agent, baseTree string) bool 
 			transitionCarriesToken(execution, "--committed-only=true"), firstLine(stderr)))
 		return false
 	}
-	consent, stderr, code := b.runTransitionExecution("start", repo, nil, execution)
-	if code != 0 || getString(consent, "schema") != "gentle-ai.review-integration.consent/v3" || getString(consent, "action") != "consent_required" {
-		b.fail(lane, "committed START consent", fmt.Sprintf("exit=%d schema=%q action=%q %s",
-			code, getString(consent, "schema"), getString(consent, "action"), firstLine(stderr)))
-		return false
-	}
-	granted := grantedInvocation(consent)
-	if granted == "" {
-		b.fail(lane, "committed START consent", "no granted choice invocation in envelope")
-		return false
-	}
-	started, stderr, code := b.runCommandLine("start", repo, granted)
+	started, stderr, code := b.runTransitionExecution("start", repo, nil, execution)
 	if code != 0 || getString(started, "state") != "reviewing" || getString(started, "risk_level") != "medium" || len(getSlice(started, "selected_lenses")) != 1 {
-		b.fail(lane, "committed START consent", fmt.Sprintf("exit=%d state=%q risk=%q lenses=%d %s",
+		b.fail(lane, "committed START", fmt.Sprintf("exit=%d state=%q risk=%q lenses=%d %s",
 			code, getString(started, "state"), getString(started, "risk_level"), len(getSlice(started, "selected_lenses")), firstLine(stderr)))
 		return false
 	}
 	if err := b.rememberStarted(repo, getString(statusDoc, "target_identity"), started); err != nil {
-		b.fail(lane, "committed START consent", err.Error())
+		b.fail(lane, "committed START", err.Error())
 		return false
 	}
 	scope := b.lineages[repo]
 	scope.BaseRef, scope.CommittedOnly = baseTree, true
 	b.lineages[repo] = scope
-	b.pass(lane, "committed START consent", "immutable base tree and committed-only candidate created a reviewing medium lineage")
+	b.pass(lane, "committed START", "immutable base tree and committed-only candidate created a reviewing medium lineage")
 	return true
 }
 

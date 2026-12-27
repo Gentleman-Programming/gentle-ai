@@ -30,7 +30,7 @@ func NewSnapshotter() Snapshotter {
 }
 
 func (s Snapshotter) Create(snapshotDir string, paths []string) (Manifest, error) {
-	if err := os.MkdirAll(snapshotDir, 0o755); err != nil {
+	if err := os.MkdirAll(snapshotDir, 0o700); err != nil {
 		return Manifest{}, fmt.Errorf("create snapshot directory %q: %w", snapshotDir, err)
 	}
 

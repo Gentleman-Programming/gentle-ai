@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -1120,27 +1121,15 @@ func declineCandidateFromStatus(r *journeyRun) error {
 	r.sandbox.Scratch["decline-tree"] = projection.CurrentCandidateTree
 	r.sandbox.Scratch["decline-paths"] = projection.PathsDigest
 
-	relayArgs, err := waveReviewInvocationArgs(status.NextTransition.Execute.Command)
+	declineArgs, err := waveReviewInvocationArgs(status.NextTransition.Execute.Command)
 	if err != nil {
 		return err
 	}
-	var consent waveConsentResult
-	if err := decodeWaveObservation(r.run(relayArgs, false), &consent, "candidate consent relay"); err != nil {
-		return err
+	relay := slices.Index(declineArgs, "--consent=relay")
+	if relay < 0 {
+		return fmt.Errorf("printed START carries no consent value to decline: %q", status.NextTransition.Execute.Command)
 	}
-	declineInvocation := ""
-	for _, choice := range consent.Choices {
-		if choice.Answer == "declined" {
-			declineInvocation = choice.Invocation
-		}
-	}
-	if consent.Action != "consent_required" || consent.TargetIdentity != status.TargetIdentity || declineInvocation == "" {
-		return fmt.Errorf("consent relay did not preserve the status target: %+v", consent)
-	}
-	declineArgs, err := waveReviewInvocationArgs(declineInvocation)
-	if err != nil {
-		return err
-	}
+	declineArgs[relay] = "--consent=declined"
 	var declined waveDeclinedStart
 	if err := decodeWaveObservation(r.run(declineArgs, false), &declined, "candidate decline"); err != nil {
 		return err

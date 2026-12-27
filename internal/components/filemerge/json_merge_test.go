@@ -443,51 +443,43 @@ func TestMergeOpenCodeJSONCObjectsRejectsDuplicateTouchedTopLevelKey(t *testing.
 	}
 }
 
-func TestMergeJSONObjectsMalformedBaseReturnsOverlayOnly(t *testing.T) {
-	// Real user machines (e.g. Windows) may have a malformed ~/.cursor/mcp.json.
-	// The installer should recover by treating the broken base as {} and continuing.
-	tests := []struct {
-		name    string
-		base    []byte
-		overlay []byte
-		wantKey string
-	}{
-		{
-			name:    "base starting with letter",
-			base:    []byte(`allow: all`),
-			overlay: []byte(`{"mcpServers": {"context7": {"type": "remote"}}}`),
-			wantKey: "mcpServers",
-		},
-		{
-			name:    "unclosed json object",
-			base:    []byte(`{"ok": true`),
-			overlay: []byte(`{"chat.tools.autoApprove": true}`),
-			wantKey: "chat.tools.autoApprove",
-		},
-		{
-			name:    "arbitrary text",
-			base:    []byte(`a`),
-			overlay: []byte(`{"servers": {"engram": {"command": "engram"}}}`),
-			wantKey: "servers",
-		},
-	}
-
-	for _, tt := range tests {
+// A base that does not parse may still hold every setting the user has, so it is
+// refused instead of being replaced by the overlay (#5975, #6555).
+func TestMergeJSONObjectsRefusesUnparsableBase(t *testing.T) {
+	overlay := []byte(`{"mcpServers":{"context7":{"type":"remote"}}}`)
+	for _, tt := range []struct{ name, base string }{
+		{"text", `allow: all`},
+		{"single letter", `a`},
+		{"unclosed object", `{"ok": true`},
+		{"array", `["mine"]`},
+		{"trailing content", `{"ok":true} {"mine":true}`},
+		{"JSON5 unquoted key", `{gateway: {"port": 18789}}`},
+		{"JSON5 single quotes", `{"mode": 'token'}`},
+		{"BOM before text", utf8BOM + `a`},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			merged, err := MergeJSONObjects(tt.base, tt.overlay)
-			if err != nil {
-				t.Fatalf("MergeJSONObjects() error = %v; want nil (malformed base should be treated as {})", err)
+			merged, err := MergeJSONObjects([]byte(tt.base), overlay)
+			if err == nil || merged != nil {
+				t.Fatalf("MergeJSONObjects() = %q, %v; want a refusal and no document", merged, err)
 			}
-
-			var got map[string]any
-			if err := json.Unmarshal(merged, &got); err != nil {
-				t.Fatalf("merged result is not valid JSON: %v", err)
+			if !strings.Contains(err.Error(), "move the file away") {
+				t.Fatalf("refusal does not say what to do: %v", err)
 			}
-
-			if _, ok := got[tt.wantKey]; !ok {
-				t.Fatalf("merged result missing key %q from overlay; got keys: %v", tt.wantKey, got)
+			for _, path := range []string{"/home/me/mcp.json", "/home/me/opencode.jsonc"} {
+				if merged, err := MergeJSONObjectsForPath(path, []byte(tt.base), overlay); err == nil || merged != nil || !strings.Contains(err.Error(), path) {
+					t.Fatalf("MergeJSONObjectsForPath(%q) = %q, %v; want a refusal naming the file", path, merged, err)
+				}
 			}
 		})
+	}
+}
+
+func TestMergeJSONObjectsAcceptsBlankBase(t *testing.T) {
+	for _, base := range []string{"", " \r\n\t\n"} {
+		merged, err := MergeJSONObjects([]byte(base), []byte(`{"a":1}`))
+		if err != nil || string(merged) != "{\n  \"a\": 1\n}\n" {
+			t.Fatalf("MergeJSONObjects(%q) = %q, %v; want the overlay", base, merged, err)
+		}
 	}
 }
 

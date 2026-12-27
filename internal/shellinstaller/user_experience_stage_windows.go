@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 )
 
 // userStageExperience writes only an unpublished installer stage. The caller
@@ -142,4 +144,26 @@ func userStageWindowsAdvancedChoices(ctx context.Context, root string, profile *
 		}
 	}
 	return ctx.Err()
+}
+
+// userStageTelemetryOptOut keeps the installing user's telemetry opt-out in
+// the private home this installation runs with, before its first launch. The
+// worker has no USERPROFILE, so the profile comes from the user's token.
+func userStageTelemetryOptOut(root string) error {
+	home, err := userWindowsProfileFolder()
+	if err != nil {
+		return err
+	}
+	optOut, err := telemetry.CarriedOptOut(home, os.Getenv)
+	if err != nil || optOut == nil {
+		return err
+	}
+	folder := filepath.Join(root, "home", ".gentle-ai")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		return err
+	}
+	if err := userWindowsPrivate(folder); err != nil {
+		return err
+	}
+	return userWindowsWrite(filepath.Join(folder, "telemetry.json"), append(optOut, '\n'))
 }

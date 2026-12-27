@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -913,6 +914,9 @@ type Model struct {
 	CommunityToolStatusErr      error
 	CommunityToolResults        []communitytool.Result
 	CommunityToolErr            error
+
+	// installTelemetry is the choice on the confirm screen of a new install.
+	installTelemetry *cli.InstallTelemetry
 }
 
 // NewModel constructs the initial TUI model for the given detection result.
@@ -926,14 +930,15 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 		s = installState[0]
 	}
 	agents := preselectedAgents(detection, s)
-	components := componentsForPreset(model.PresetFullGentleman, model.PersonaGentleman)
+	persona := installStatePersona(s.Persona)
+	components := componentsForPreset(model.PresetFullGentleman, persona)
 	if isPiOnlyAgents(agents) {
 		components = piOnlyComponents()
 	}
 
 	selection := model.Selection{
 		Agents:                      agents,
-		Persona:                     model.PersonaGentleman,
+		Persona:                     persona,
 		Preset:                      model.PresetFullGentleman,
 		Components:                  components,
 		ClaudeModelAssignments:      installStateClaudeAssignments(s.ClaudeModelAssignments),
@@ -941,6 +946,10 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 		KiroModelAssignments:        installStateKiroAssignments(s.KiroModelAssignments),
 		AntigravityModelAssignments: model.AntigravityModelTiersFromStrings(s.AntigravityModelAssignments),
 		ModelAssignments:            installStateModelAssignments(s.ModelAssignments),
+		CodexModelAssignments:       installStateCodexEfforts(s.CodexModelAssignments),
+		CodexOrchestratorAssignment: installStateCodexOrchestrator(s.CodexOrchestratorAssignment),
+		CodexCarrilModelAssignments: installStateCodexCarrils(s.CodexCarrilModelAssignments),
+		CodexPhaseModelAssignments:  installStateCodexModels(s.CodexPhaseModelAssignments),
 		// The persisted tier is both the pre-selection and what Gentle manages.
 		CodexServiceTier:        validCodexServiceTier(s.CodexServiceTier),
 		CodexManagedServiceTier: validCodexServiceTier(s.CodexServiceTier),
@@ -967,6 +976,72 @@ func NewModel(detection system.DetectionResult, version string, installState ...
 			"Inject ecosystem components",
 		}),
 	}
+}
+
+// installStatePersona returns the saved persona, or the Gentleman default when
+// none is saved or the picker does not offer it.
+func installStatePersona(saved string) model.PersonaID {
+	persona := model.PersonaID(saved)
+	if persona == model.PersonaGentlemanNeutralArtifacts {
+		return model.PersonaNeutral
+	}
+	if !slices.Contains(screens.PersonaOptions(), persona) {
+		return model.PersonaGentleman
+	}
+	return persona
+}
+
+func installStateCodexEfforts(assignments map[string]string) map[string]model.CodexEffort {
+	if len(assignments) == 0 {
+		return nil
+	}
+	out := make(map[string]model.CodexEffort, len(assignments))
+	for role, saved := range assignments {
+		if effort := model.CodexEffort(saved); effort.Valid() {
+			out[role] = effort
+		}
+	}
+	return out
+}
+
+// installStateCodexModels drops saved model ids that are empty or would break
+// the table of the Codex instructions they are rendered into.
+func installStateCodexModels(assignments map[string]string) map[string]string {
+	if len(assignments) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(assignments))
+	for role, id := range assignments {
+		if id != "" && !strings.ContainsFunc(id, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || r == '`' || r == '|'
+		}) {
+			out[role] = id
+		}
+	}
+	return out
+}
+
+// installStateCodexCarrils returns nil when none are saved and an empty map when
+// every saved one is dropped: nil would let a sync bring the dropped ones back.
+func installStateCodexCarrils(assignments map[string]string) map[string]string {
+	models := installStateCodexModels(assignments)
+	if models == nil {
+		return nil
+	}
+	return model.MigrateLegacyCodexCarrilDefaults(models)
+}
+
+// installStateCodexOrchestrator drops an assignment that is not a usable model
+// and effort: an install writes both into config.toml.
+func installStateCodexOrchestrator(saved *state.CodexOrchestratorAssignmentState) *model.CodexOrchestratorAssignment {
+	if saved == nil {
+		return nil
+	}
+	effort := model.CodexEffort(saved.Effort)
+	if !model.ValidCodexReviewModel(saved.Model) || !effort.Valid() {
+		return nil
+	}
+	return &model.CodexOrchestratorAssignment{Model: saved.Model, Effort: effort}
 }
 
 func installStateClaudeAssignments(assignments map[string]string) map[string]model.ClaudeModelAlias {
@@ -1588,7 +1663,7 @@ func (m Model) View() string {
 	case ScreenInstallReviewMode:
 		return screens.RenderInstallReviewMode(m.InstallReviewModeStatus, m.InstallReviewModeLoadErr, m.Cursor)
 	case ScreenReview:
-		out := screens.RenderReview(m.Review, m.Cursor, m.installReviewModeSummary())
+		out := screens.RenderReview(m.Review, m.Cursor, m.installReviewModeSummary(), m.installTelemetry.Lines()...)
 		if m.Err != nil {
 			label := "Error: "
 			var sdkErr openCodeSDKError
@@ -1795,8 +1870,11 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if assignments != nil {
 				// Retired SDD rows are not editable, but existing persisted choices
 				// remain intact until a separate migration owns their removal.
+				// Custom edits the current choices, so a row without an effort of its
+				// own keeps the current one instead of the preset default (#6042).
+				custom := m.CodexModelPicker.CustomConfirmed
 				for role, effort := range m.Selection.CodexModelAssignments {
-					if strings.HasPrefix(role, "sdd-") {
+					if strings.HasPrefix(role, "sdd-") || custom && m.CodexModelPicker.CustomAssignments[role].Effort == "" {
 						assignments[role] = effort
 					}
 				}
@@ -1804,9 +1882,12 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.Selection.CodexServiceTier = m.CodexModelPicker.ServiceTier
 				// Derive carril model assignments from the selected preset so each
 				// preset writes the same model matrix the UI displayed.
-				presetCarrilModels := model.CodexCarrilModelsForPreset(string(m.CodexModelPicker.Preset))
-				m.Selection.CodexCarrilModelAssignments = presetCarrilModels
-				if m.CodexModelPicker.CustomConfirmed {
+				carrilModels := model.CodexCarrilModelsForPreset(string(m.CodexModelPicker.Preset))
+				if custom {
+					carrilModels = m.Selection.CodexCarrilModelAssignments
+				}
+				m.Selection.CodexCarrilModelAssignments = carrilModels
+				if custom {
 					m.Selection.CodexOrchestratorAssignment = nil
 					m.Selection.ClearCodexOrchestratorAssignment = true
 				} else {
@@ -1823,7 +1904,7 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// When the user confirmed Custom per-phase assignments, also
 				// persist the per-phase model map so the inject layer can render
 				// a per-phase table instead of the carril table.
-				if m.CodexModelPicker.CustomConfirmed {
+				if custom {
 					phaseModels := codexPhaseModelsFromCustomAssignments(m.CodexModelPicker.CustomAssignments)
 					m.Selection.CodexPhaseModelAssignments = phaseModels
 				} else {
@@ -1856,7 +1937,7 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 						CodexModelAssignments:            assignments,
 						CodexOrchestratorAssignment:      m.Selection.CodexOrchestratorAssignment,
 						ClearCodexOrchestratorAssignment: m.Selection.ClearCodexOrchestratorAssignment,
-						CodexCarrilModelAssignments:      presetCarrilModels,
+						CodexCarrilModelAssignments:      carrilModels,
 						CodexPhaseModelAssignments:       phaseOverride,
 						CodexServiceTier:                 &serviceTier,
 					}
@@ -2029,6 +2110,11 @@ func (m Model) handleKeyPress(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case "t":
+		if m.Screen == ScreenReview {
+			m.installTelemetry = m.installTelemetry.Toggle()
+			return m, nil
+		}
 	case "r":
 		// Rename: only when on ScreenBackups and cursor is on a backup item (not "Back").
 		if m.Screen == ScreenBackups && m.Cursor < len(m.Backups) {
@@ -2728,6 +2814,7 @@ func (m Model) confirmSelection() (tea.Model, tea.Cmd) {
 		m.InstallReviewModeChoiceSet = true
 		m.InstallReviewModeEnabled = m.Cursor == 0
 		m.InstallReviewModePersistErr = nil
+		m = m.offerInstallTelemetry()
 		m.setScreen(ScreenReview)
 		return m, nil
 	case ScreenReview:
@@ -3010,6 +3097,12 @@ func (m Model) continueToSDKOrInstall() (tea.Model, tea.Cmd) {
 // startInstalling initializes the progress state from the resolved plan and
 // starts the pipeline execution in a goroutine if ExecuteFn is provided.
 func (m Model) startInstalling() (tea.Model, tea.Cmd) {
+	saved, ok := m.installTelemetry.Save()
+	if m.installTelemetry = saved; !ok {
+		m.sdkConsent = nil
+		m.setScreen(ScreenReview)
+		return m, nil
+	}
 	m.setScreen(ScreenInstalling)
 	m.SpinnerFrame = 0
 
@@ -3928,6 +4021,9 @@ func (m *Model) setScreen(next Screen) {
 	// Enter press does not trigger an upgrade.
 	if next == ScreenUpdatePrompt {
 		m.Cursor = 2
+	}
+	if next == ScreenPersona {
+		m.Cursor = max(0, slices.Index(screens.PersonaOptions(), m.Selection.Persona))
 	}
 	if next == ScreenBackups {
 		m.BackupScroll = 0

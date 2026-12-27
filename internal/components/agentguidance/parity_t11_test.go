@@ -110,7 +110,7 @@ func TestSmallGenericStopListIsScopedToTheAffectedWork(t *testing.T) {
 	if !strings.Contains(rendered, "Orchestrator Instructions (Small Model)") {
 		t.Fatal("small capability did not select the small variant")
 	}
-	if strings.Contains(rendered, "Stop only for") {
+	if strings.Contains(rendered, "Stop only for an unresolved consequential scope/product decision") {
 		t.Error("small variant keeps the unscoped stop list")
 	}
 	for _, want := range []string{

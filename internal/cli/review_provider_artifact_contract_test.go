@@ -643,28 +643,6 @@ func TestReviewProviderArtifactV2FixturesValidate(t *testing.T) {
 	if err := v5Status.Validate(); err != nil {
 		t.Fatalf("v5 STATUS fixture: %v", err)
 	}
-	consentPayload, err := os.ReadFile(filepath.Join(root, "consent.fixture.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var consent ReviewIntegrationConsentResult
-	if err := json.Unmarshal(consentPayload, &consent); err != nil {
-		t.Fatal(err)
-	}
-	if err := consent.Validate(); err != nil {
-		t.Fatalf("v2 consent fixture: %v", err)
-	}
-	consentV3Payload, err := os.ReadFile(filepath.Join(root, "consent-v3.fixture.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var consentV3 ReviewIntegrationConsentResult
-	if err := json.Unmarshal(consentV3Payload, &consentV3); err != nil {
-		t.Fatal(err)
-	}
-	if err := consentV3.Validate(); err != nil || consentV3.Agent != "claude-code" {
-		t.Fatalf("v2.1 consent fixture: %#v, %v", consentV3, err)
-	}
 }
 
 func schemaStringArray(t *testing.T, value any) []string {

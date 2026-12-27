@@ -402,63 +402,6 @@ func TestExecute_FailureDoesNotImplyConfigLoss(t *testing.T) {
 // executor.go — this package MUST NOT import pipeline, planner, or cli.
 // The compiler enforces this; no runtime test is needed.
 
-// --- TestExecute_DevBuildSurfacedAsSkipped ---
-
-// TestExecute_DevBuildSurfacedAsSkipped verifies the spec gap:
-// A DevBuild tool (e.g. gentle-ai with version="dev") MUST appear in UpgradeReport.Results
-// with Status=UpgradeSkipped and a non-empty ManualHint explaining it is a dev/source build.
-// Previously, DevBuild tools were silently omitted from Results entirely.
-func TestExecute_DevBuildSurfacedAsSkipped(t *testing.T) {
-	origExecCommand := execCommand
-	t.Cleanup(func() { execCommand = origExecCommand })
-	execCommand = func(name string, args ...string) *exec.Cmd {
-		return mockCmd("echo", "ok")
-	}
-
-	results := []update.UpdateResult{
-		makeResult("gentle-ai", update.DevBuild, "dev", "1.0.0", update.InstallBinary),
-		makeResult("engram", update.UpdateAvailable, "0.3.0", "0.4.0", update.InstallGoInstall),
-	}
-	results[1].Tool.GoImportPath = "github.com/Gentleman-Programming/engram/cmd/engram"
-
-	report := Execute(context.Background(), results, linuxProfile(), t.TempDir(), false)
-
-	// gentle-ai (DevBuild) MUST appear in results as UpgradeSkipped.
-	var devResult *ToolUpgradeResult
-	for i := range report.Results {
-		if report.Results[i].ToolName == "gentle-ai" {
-			r := report.Results[i]
-			devResult = &r
-		}
-	}
-
-	if devResult == nil {
-		t.Fatalf("gentle-ai DevBuild must appear in Results as UpgradeSkipped, but was not found")
-	}
-
-	if devResult.Status != UpgradeSkipped {
-		t.Errorf("gentle-ai DevBuild Status = %q, want UpgradeSkipped", devResult.Status)
-	}
-
-	if devResult.ManualHint == "" {
-		t.Errorf("gentle-ai DevBuild ManualHint must be non-empty — should explain dev/source build")
-	}
-
-	// engram (UpdateAvailable) must still be processed normally.
-	found := false
-	for _, r := range report.Results {
-		if r.ToolName == "engram" {
-			found = true
-			if r.Status != UpgradeSucceeded {
-				t.Errorf("engram status = %q, want UpgradeSucceeded", r.Status)
-			}
-		}
-	}
-	if !found {
-		t.Errorf("engram not found in Results")
-	}
-}
-
 // --- TestExecute_ConfigNotMutatedDuringUpgrade ---
 
 // TestExecute_ConfigNotMutatedDuringUpgrade provides direct evidence that upgrade

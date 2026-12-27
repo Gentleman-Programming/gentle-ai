@@ -149,24 +149,6 @@ func TestReviewStatusPreflightsStartOptionsIntoTheFreshStart(t *testing.T) {
 			if err := RunReview(startPreflightTokens(status), &output); err != nil {
 				t.Fatal(negotiatedReviewStartFailure(err, output.String()))
 			}
-			if contract == ReviewIntegrationContractV2 {
-				// The v2 vector relays consent, and the escalation makes the
-				// candidate high: answer through the granted follow-up START
-				// itself printed, which repeats the options.
-				var question ReviewIntegrationConsentResult
-				decodeStrictReviewJSON(t, output.Bytes(), &question)
-				if question.Action != "consent_required" || question.RiskLevel != reviewtransaction.RiskHigh || len(question.Choices) == 0 {
-					t.Fatalf("relayed START = %s", output.String())
-				}
-				words := reviewShellWords(t, question.Choices[0].Invocation)
-				if len(words) < 3 || words[0] != "gentle-ai" || words[1] != "review" {
-					t.Fatalf("granted follow-up = %q", question.Choices[0].Invocation)
-				}
-				output.Reset()
-				if err := RunReview(words[2:], &output); err != nil {
-					t.Fatal(negotiatedReviewStartFailure(err, output.String()))
-				}
-			}
 			if started := decodeNegotiatedReviewStart(t, output.Bytes()); started.RiskLevel != reviewtransaction.RiskHigh || started.LineageID != lineage {
 				t.Fatalf("START from the preflighted vector = risk %q lineage %q, want high %q", started.RiskLevel, started.LineageID, lineage)
 			}

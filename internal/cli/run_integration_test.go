@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1575,7 +1576,7 @@ func TestRunInstallEngramDefaultModeAttemptsClaudeSetup(t *testing.T) {
 	}
 }
 
-func TestRunInstallAntigravityInitializesCLISettingsAfterEngramSetup(t *testing.T) {
+func TestRunInstallAntigravityInitializesCLISettings(t *testing.T) {
 	home := t.TempDir()
 	restoreHome := osUserHomeDir
 	restoreCommand := runCommand
@@ -1590,21 +1591,12 @@ func TestRunInstallAntigravityInitializesCLISettingsAfterEngramSetup(t *testing.
 	cmdLookPath = func(name string) (string, error) {
 		return "/usr/local/bin/" + name, nil
 	}
-	runCommand = func(name string, args ...string) error {
-		if name == "engram" && len(args) == 2 && args[0] == "setup" && args[1] == "gemini-cli" {
-			settingsPath := filepath.Join(home, ".gemini", "settings.json")
-			if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-				return err
-			}
-			return os.WriteFile(settingsPath, []byte("{\"theme\":\"dark\"}\n"), 0o644)
-		}
-		return nil
-	}
+	runCommand = func(string, ...string) error { return nil }
 
-	// This test targets antigravity settings initialization after engram
-	// setup, not agent install behavior, so simulate Antigravity as already
-	// installed (its Detect looks for ~/.gemini/antigravity) — otherwise
-	// gentle-ai correctly refuses to proceed for an undetected agent.
+	// This test targets antigravity settings initialization, not agent
+	// install behavior, so simulate Antigravity as already installed (its
+	// Detect looks for ~/.gemini/antigravity) — otherwise gentle-ai correctly
+	// refuses to proceed for an undetected agent.
 	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity"), 0o755); err != nil {
 		t.Fatalf("MkdirAll(.gemini/antigravity): %v", err)
 	}
@@ -1630,64 +1622,54 @@ func TestRunInstallAntigravityInitializesCLISettingsAfterEngramSetup(t *testing.
 	}
 }
 
-func TestRunInstallDeduplicatesSharedEngramSetupSlugs(t *testing.T) {
-	home := t.TempDir()
-	restoreHome := osUserHomeDir
-	restoreCommand := runCommand
-	restoreLookPath := cmdLookPath
-	t.Cleanup(func() {
-		osUserHomeDir = restoreHome
-		runCommand = restoreCommand
-		cmdLookPath = restoreLookPath
-	})
-
-	osUserHomeDir = func() (string, error) { return home, nil }
-	cmdLookPath = func(name string) (string, error) {
-		return "/usr/local/bin/" + name, nil
+// TestRunInstallRunsGeminiEngramSetupOnlyForGeminiCLI covers #6563: `engram
+// setup gemini-cli` overwrites ~/.gemini/system.md, so only selecting Gemini CLI
+// may run it.
+func TestRunInstallRunsGeminiEngramSetupOnlyForGeminiCLI(t *testing.T) {
+	const geminiSetup = "/usr/local/bin/engram setup gemini-cli"
+	tests := []struct {
+		name   string
+		agents []string
+		want   []string
+	}{
+		{name: "antigravity only", agents: []string{"antigravity"}},
+		{name: "gemini-cli only", agents: []string{"gemini-cli"}, want: []string{geminiSetup}},
+		{name: "both", agents: []string{"gemini-cli", "antigravity"}, want: []string{geminiSetup}},
 	}
-
-	recorder := &commandRecorder{}
-	runCommand = func(name string, args ...string) error {
-		if err := recorder.record(name, args...); err != nil {
-			return err
-		}
-		if name == "engram" && len(args) == 2 && args[0] == "setup" && args[1] == "gemini-cli" {
-			settingsPath := filepath.Join(home, ".gemini", "settings.json")
-			if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
-				return err
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stubAntigravityHome(t, true)
+			// Keep the expected command independent of an engram installed on this host.
+			restoreProbe := probeEngramProtocolFlagCommand
+			t.Cleanup(func() { probeEngramProtocolFlagCommand = restoreProbe })
+			probeEngramProtocolFlagCommand = func(context.Context, string) (string, error) {
+				return "Usage: engram setup <slug>", nil
 			}
-			return os.WriteFile(settingsPath, []byte("{\"theme\":\"dark\"}\n"), 0o644)
-		}
-		return nil
-	}
+			recorder := &commandRecorder{}
+			runCommand = recorder.record
 
-	// This test targets shared-slug engram setup dedup, not agent install
-	// behavior, so simulate Antigravity as already installed (its Detect
-	// looks for ~/.gemini/antigravity) — otherwise gentle-ai correctly
-	// refuses to proceed for an undetected agent.
-	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity"), 0o755); err != nil {
-		t.Fatalf("MkdirAll(.gemini/antigravity): %v", err)
-	}
+			args := []string{"--component", "engram", "--component", "context7", "--component", "permissions"}
+			for _, agent := range tt.agents {
+				args = append(args, "--agent", agent)
+			}
+			result, err := RunInstall(args, macOSDetectionResult())
+			if err != nil {
+				t.Fatalf("RunInstall() error = %v", err)
+			}
+			if !result.Verify.Ready {
+				t.Fatalf("verification ready = false")
+			}
 
-	result, err := RunInstall(
-		[]string{"--agent", "gemini-cli", "--agent", "antigravity", "--component", "engram", "--component", "context7", "--component", "permissions"},
-		macOSDetectionResult(),
-	)
-	if err != nil {
-		t.Fatalf("RunInstall() error = %v", err)
-	}
-	if !result.Verify.Ready {
-		t.Fatalf("verification ready = false")
-	}
-
-	var setupCount int
-	for _, cmd := range recorder.get() {
-		if strings.Contains(cmd, "engram setup gemini-cli") {
-			setupCount++
-		}
-	}
-	if setupCount != 1 {
-		t.Fatalf("engram setup gemini-cli count = %d, want 1", setupCount)
+			var got []string
+			for _, cmd := range recorder.get() {
+				if strings.Contains(cmd, "engram setup") {
+					got = append(got, cmd)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("engram setup commands = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

@@ -314,6 +314,12 @@ func RunUserEntry(ctx context.Context, self string, args []string, stdin io.Read
 			if candidate := userWindowsSystemGoCandidate(); candidate != "" {
 				command.Env = append(command.Env, userWindowsSystemGoCandidateEnv+"="+candidate)
 			}
+			// Install only: a launch follows the installed home's own setting.
+			profile, profileErr := userWindowsProfileFolder()
+			if profileErr != nil {
+				return profileErr
+			}
+			command.Env = append(command.Env, userTelemetryOptOutEnvironment(profile)...)
 		}
 		if args[0] == "launch" {
 			// The single caller context item for Git: the absolute git.exe

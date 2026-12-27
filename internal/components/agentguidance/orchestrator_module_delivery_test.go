@@ -1,7 +1,9 @@
 package agentguidance
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -221,6 +223,92 @@ func TestClaudeModuleDeliveryLeavesDefaultAndOtherAgentsMonolithic(t *testing.T)
 	}
 }
 
+// Module delivery is the default for global Claude Code, so whatever a user
+// keeps where the modules go must not stop an installation that never had them:
+// it keeps the full orchestrator, says why, and leaves the user's files alone.
+func TestClaudeModuleDeliveryKeepsFullTextWhenModulesCannotBeInstalled(t *testing.T) {
+	const module = "orchestrator/orchestrator-verification.md"
+	readOnly := func(sub string) func(t *testing.T, owned string) {
+		return func(t *testing.T, owned string) {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("needs POSIX permissions enforced for the current user")
+			}
+			dir := filepath.Join(owned, sub)
+			if err := errors.Join(os.MkdirAll(dir, 0o755), os.Chmod(dir, 0o555)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, seed := range map[string]func(t *testing.T, owned string){
+		// A home path holding a character no module pointer can quote.
+		"`": nil, "\n": nil, "\r": nil,
+		"file at the directory": func(t *testing.T, owned string) { writeModuleTestFile(t, owned, "user file\n", 0o644) },
+		"file at a module path": func(t *testing.T, owned string) {
+			writeModuleTestFile(t, filepath.Join(owned, module), "user file\n", 0o644)
+		},
+		"read-only directory":        readOnly(""),
+		"read-only module directory": readOnly("orchestrator"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			blocked := filepath.Join(home, ".claude", "gentle-ai")
+			if seed == nil {
+				home, blocked = filepath.Join(home, "a"+name+"b"), "cannot be quoted on one pointer line"
+				if err := os.Mkdir(home, 0o755); err != nil {
+					t.Skipf("no such directory name here: %v", err)
+				}
+			}
+			corePath := filepath.Join(home, ".claude", "CLAUDE.md")
+			writeModuleTestFile(t, corePath, coreTransactionUserCore, 0o600)
+			if seed != nil {
+				seed(t, blocked)
+			} else if planned, err := RoutingPathsWithOptions(home, model.AgentClaudeCode, claudeModuleOptions); err != nil || !slices.Equal(planned, []string{corePath}) {
+				t.Fatalf("planned paths = %q, %v; want only the core", planned, err)
+			}
+			want := snapshotModuleTree(t, home)
+			var notice bytes.Buffer
+			log.SetOutput(&notice)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+			result, err := InjectRoutingWithOptions(home, model.AgentClaudeCode, claudeModuleOptions)
+			if err != nil || !reflect.DeepEqual(result, Result{Changed: true, Files: []string{corePath}}) {
+				t.Fatalf("inject = %+v, %v; want only %s written", result, err, corePath)
+			}
+			full, err := RenderOrchestratorWithSource(model.AgentClaudeCode, fakeModuleContract, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			core, err := os.ReadFile(corePath)
+			if err != nil || !strings.Contains(string(core), strings.TrimSpace(full)) || !strings.HasPrefix(string(core), "# My rules\n") {
+				t.Fatalf("core lacks the full orchestrator or the user text: %v", err)
+			}
+			got := snapshotModuleTree(t, home)
+			delete(got, corePath)
+			delete(want, corePath)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("user files changed: %v, want %v", got, want)
+			}
+			if !strings.Contains(notice.String(), "full orchestrator") || !strings.Contains(notice.String(), blocked) {
+				t.Fatalf("notice = %q; want the kept layout and %q", notice.String(), blocked)
+			}
+		})
+	}
+}
+
+func TestUnquotableHomeIsRefusedForCodexAndWithALedger(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "a`b")
+	writeModuleTestFile(t, filepath.Join(home, ".claude", "gentle-ai", "orchestrator", orchestratorModuleLedgerName), moduleLedgerJSON(nil), 0o644)
+	want := snapshotModuleTree(t, home)
+	for agent, options := range map[model.AgentID]RoutingOptions{model.AgentClaudeCode: claudeModuleOptions, model.AgentCodex: codexModuleOptions} {
+		if _, err := InjectRoutingWithOptions(home, agent, options); !errors.Is(err, errInvalidOrchestratorModuleDir) {
+			t.Errorf("%s error = %v, want the refusal", agent, err)
+		}
+	}
+	if got := snapshotModuleTree(t, home); !reflect.DeepEqual(got, want) {
+		t.Errorf("refusal changed files: %v, want %v", got, want)
+	}
+}
+
 func TestOrchestratorCoreTransactionReportsRetiredModule(t *testing.T) {
 	f := newCoreTransactionFixture(t)
 	result, err := commitOrchestratorCoreAt(f.configDir, f.corePath, f.merge, f.bundle.modules)
@@ -234,6 +322,76 @@ func TestOrchestratorCoreTransactionReportsRetiredModule(t *testing.T) {
 	for _, file := range result.Files {
 		if !slices.Contains(planned, file) {
 			t.Fatalf("reported %s outside the planned paths %v", file, planned)
+		}
+	}
+}
+
+// Installations from releases without the review module hold a writer and
+// skills ledger and the whole contract in the core. They gain the module on
+// the next run; a file the user owns at its path stops the run and survives.
+// Claude takes the writer and skills texts back into the core: an untouched
+// module is retired, an edited one stays and does not stop the run (#5349).
+func TestReviewModuleUpgradesInstallationWithoutIt(t *testing.T) {
+	for agent, options := range map[model.AgentID]RoutingOptions{model.AgentClaudeCode: claudeModuleOptions, model.AgentCodex: codexModuleOptions} {
+		for _, foreign := range []bool{false, true} {
+			t.Run(string(agent)+map[bool]string{false: "/absent", true: "/foreign file"}[foreign], func(t *testing.T) {
+				home := t.TempDir()
+				paths, err := RoutingPathsWithOptions(home, agent, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				corePath, ledger := paths[0], paths[len(paths)-1]
+				moduleDir := filepath.Dir(ledger)
+				bundle, err := buildOrchestratorModules(agent, fakeModuleContract, moduleDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				monolith, err := RenderOrchestratorWithSource(agent, fakeModuleContract, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				older := func(existing string) string { return injectOrchestratorSection(existing, monolith) }
+				if _, err := commitOrchestratorCoreAt(filepath.Dir(corePath), corePath, older, buildTestModules(t, model.AgentCodex).modules[1:]); err != nil {
+					t.Fatal(err)
+				}
+				review := filepath.Join(moduleDir, "orchestrator-verification.md")
+				refuses := func(content string) {
+					t.Helper()
+					writeModuleTestFile(t, review, content, 0o644)
+					before := snapshotModuleTree(t, home)
+					_, err := InjectRoutingWithOptions(home, agent, options)
+					if err == nil || !strings.Contains(err.Error(), review+" is modified or not owned") {
+						t.Fatalf("inject over a user file = %v; want a refusal naming %s", err, review)
+					}
+					if !reflect.DeepEqual(snapshotModuleTree(t, home), before) {
+						t.Fatal("refused inject changed the tree")
+					}
+				}
+				if foreign {
+					refuses("user file\n")
+					return
+				}
+				if agent == model.AgentClaudeCode {
+					writeModuleTestFile(t, filepath.Join(moduleDir, "orchestrator-writer.md"), "user edit\n", 0o644)
+				}
+				if _, err := InjectRoutingWithOptions(home, agent, options); err != nil {
+					t.Fatal(err)
+				}
+				if agent == model.AgentClaudeCode {
+					assertModuleFile(t, filepath.Join(moduleDir, "orchestrator-writer.md"), "user edit\n", 0o644)
+					if _, err := os.Lstat(filepath.Join(moduleDir, "orchestrator-skills.md")); !os.IsNotExist(err) {
+						t.Fatalf("untouched skills module not retired: %v", err)
+					}
+				}
+				assertModuleFile(t, review, bundle.modules[0].content, 0o644)
+				assertModuleFile(t, ledger, moduleLedgerJSON(moduleHashes(bundle.modules)), 0o644)
+				refuses("user edit\n")
+				result, err := retireGlobalModules(home, agent, fakeModuleContract)
+				if err != nil || slices.Contains(result.Files, review) {
+					t.Fatalf("retire = %+v, %v; want the edited review module kept", result, err)
+				}
+				assertModuleFile(t, review, "user edit\n", 0o644)
+			})
 		}
 	}
 }

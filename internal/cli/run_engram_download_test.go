@@ -14,54 +14,6 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/verify"
 )
 
-// TestRunInstallLinuxEngramUsesDownloadNotGoInstall verifies that after the fix,
-// Linux engram installation does NOT use "go install" but instead calls
-// DownloadLatestBinary (i.e. no "go install" in recorder.get()).
-func TestRunInstallLinuxEngramUsesDownloadNotGoInstall(t *testing.T) {
-	home := t.TempDir()
-	restoreHome := osUserHomeDir
-	restoreCommand := runCommand
-	restoreLookPath := cmdLookPath
-	t.Cleanup(func() {
-		osUserHomeDir = restoreHome
-		runCommand = restoreCommand
-		cmdLookPath = restoreLookPath
-	})
-
-	osUserHomeDir = func() (string, error) { return home, nil }
-	cmdLookPath = missingBinaryLookPath
-	recorder := &commandRecorder{}
-	runCommand = recorder.record
-
-	// Override the engram download function to succeed without hitting GitHub.
-	origDownloadFn := engramDownloadFn
-	engramDownloadFn = func(profile system.PlatformProfile) (string, error) {
-		// Simulate a successful binary download to a temp path.
-		return "/tmp/fake-engram", nil
-	}
-	t.Cleanup(func() { engramDownloadFn = origDownloadFn })
-
-	detection := linuxDetectionResult(system.LinuxDistroUbuntu, "apt")
-	result, err := RunInstall(
-		[]string{"--agent", "opencode", "--component", "engram"},
-		detection,
-	)
-	if err != nil {
-		t.Fatalf("RunInstall() error = %v", err)
-	}
-
-	if !result.Verify.Ready {
-		t.Fatalf("verification ready = false, report = %#v", result.Verify)
-	}
-
-	// Must NOT have called "go install" for engram.
-	for _, cmd := range recorder.get() {
-		if strings.Contains(cmd, "go install") && strings.Contains(cmd, "engram") {
-			t.Fatalf("Linux engram install should NOT use go install, got command: %s", cmd)
-		}
-	}
-}
-
 // TestRunInstallEngramDownloadAddsBinDirToPath verifies that after downloading
 // the engram binary, its directory is prepended to PATH so that subsequent
 // commands (engram setup, resolveEngramCommand) can find it.

@@ -13,11 +13,12 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/planner"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
 
 // #5256 U2b-1: install and sync continue an installed user-global Claude
 // module pilot instead of folding it back into the monolithic orchestrator.
-// They never create one; only the global Claude scope looks for its ledger.
+// They also create it over an earlier full text (#5349), in global scope only.
 
 // seedClaudeModulePilot installs the pilot the way a pilot-enabled global
 // install leaves it and returns the nine paths it plans: core, modules, ledger.
@@ -107,12 +108,6 @@ func TestClaudeInstalledModulePilotLeavesOtherRoutingUnchanged(t *testing.T) {
 		want   func(t *testing.T, home, workspace string) []string
 	}{
 		{
-			name:   "global Claude without ledger",
-			agents: []model.AgentID{model.AgentClaudeCode},
-			scope:  ScopeGlobal,
-			want:   func(t *testing.T, home, _ string) []string { return prompt(t, home, model.AgentClaudeCode) },
-		},
-		{
 			name:   "global Claude with a user file where the module directory would be",
 			agents: []model.AgentID{model.AgentClaudeCode},
 			scope:  ScopeGlobal,
@@ -177,13 +172,63 @@ func TestClaudeInstalledModulePilotLeavesOtherRoutingUnchanged(t *testing.T) {
 					t.Fatalf("routing step changed pre-existing %q: %q -> %q", rel, entry, homeAfter[rel])
 				}
 			}
-			// The step continues a pilot but never creates one.
+			// No module is created beside a user file or for a workspace.
 			moduleDir := filepath.Join(".claude", "gentle-ai", "orchestrator")
 			if _, created := homeAfter[moduleDir]; created && !tc.pilot {
 				t.Fatalf("routing step created module directory %q under home", moduleDir)
 			}
 			if _, err := os.Stat(filepath.Join(workspace, moduleDir)); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("routing step created module directory %q under the workspace (stat err = %v)", moduleDir, err)
+			}
+		})
+	}
+}
+
+func TestClaudeGlobalRoutingStepMovesFullTextToModules(t *testing.T) {
+	home := t.TempDir()
+	// What releases with the opt-in leave behind without it.
+	fullText := agentguidance.RoutingOptions{ReviewContract: routingReviewContract}
+	if _, err := agentguidance.InjectRoutingWithOptions(home, model.AgentClaudeCode, fullText); err != nil {
+		t.Fatal(err)
+	}
+	want := plannedClaudeModulePaths(t, home)
+	if planned := routingGuidancePaths(home, "", ScopeGlobal, resolveAdapters([]model.AgentID{model.AgentClaudeCode})); !slices.Equal(planned, want) {
+		t.Fatalf("routingGuidancePaths() = %v, want the snapshot to cover %v", planned, want)
+	}
+
+	var changed []string
+	if err := claudeRoutingStep(home, "", ScopeGlobal, &changed).Run(); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	installed, err := agentguidance.ClaudeGlobalModulePaths(home)
+	if err != nil || !slices.Equal(installed, want) || !slices.Contains(changed, want[0]) {
+		t.Fatalf("installed %v, %v, reported changes %v; want %v and a reported core", installed, err, changed, want)
+	}
+}
+
+// Install and sync read every path they plan, so they must not plan module
+// paths that something of the user's makes unreadable as files.
+func TestClaudeInstallAndSyncSucceedOverUserPathsInTheModulePlace(t *testing.T) {
+	for _, userFile := range []string{
+		"gentle-ai/orchestrator",
+		"gentle-ai/orchestrator/orchestrator-writer.md/notes.md",
+		"gentle-ai/orchestrator/orchestrator-writer.md",
+	} {
+		t.Run(userFile, func(t *testing.T) {
+			home := installTestHome(t)
+			path := filepath.Join(home, ".claude", filepath.FromSlash(userFile))
+			mustWriteFile(t, path, []byte("user file\n"))
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := RunInstall(claudeInstallArgs(), system.DetectionResult{}); err != nil {
+				t.Fatalf("RunInstall() error = %v", err)
+			}
+			if _, err := RunSync([]string{"--agents", "claude-code"}); err != nil {
+				t.Fatalf("RunSync() error = %v", err)
+			}
+			if info, err := os.Lstat(path); err != nil || info.Size() != int64(len("user file\n")) {
+				t.Fatalf("user file changed: %v, %v", info, err)
 			}
 		})
 	}

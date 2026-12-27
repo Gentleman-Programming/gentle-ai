@@ -1601,7 +1601,7 @@ func TestODDOrchestratorsProjectNativeCheckingWithoutPromptOwnedLenses(t *testin
 			// generic decision license.
 			"Continuity and missing proof follow the ODD Close (step 7).",
 			"Functional proof and adversarial review both project as **Checking**",
-			"at most one scoped correction",
+			"One immutable candidate permits at most one scoped correction; further corrections follow **Correction bounds**.",
 			"never reopen review for unchanged content",
 		} {
 			if !strings.Contains(section, required) {
@@ -1694,9 +1694,9 @@ func TestOpenCodeGenericAgentsCarryDelegateForReasonDiscipline(t *testing.T) {
 			"outside the realistic domain",
 			"Silently ignoring an option or value the user passed explicitly, with a success exit, is always a blocker",
 			"An unrequested change to the output, error text, or line numbering of a command that existed at the baseline is change-caused and a blocker",
-			// S8: one correction batch, one bounded recheck.
-			"one correction batch and one recheck limited to the reported blockers",
-			"a second correction only when the recheck shows the same blocker still failing, never for a new finding",
+			// S8: the gate bounds correction; a recheck stays scoped.
+			"the parent resolves every unmet item before closing, under the gate's **Correction bounds**.",
+			"On a recheck, verify only the reported blockers, their direct regressions and, when the parent names a class, every other case of it",
 			"never start a new full sweep",
 		},
 	}
@@ -1984,7 +1984,7 @@ func TestVerifierChecksByChangeKind(t *testing.T) {
 		"Verify the request, not the writer's work",
 		"Do not use review lenses. RDD review remains independent and parent-owned.",
 		"Before returning, list every scratch directory you created by exact path in your result so the parent removes it; never delete it yourself.",
-		"one correction batch and one recheck limited to the reported blockers",
+		"the parent resolves every unmet item before closing, under the gate's **Correction bounds**.",
 	} {
 		if !strings.Contains(verifier, want) {
 			t.Errorf("gentle-ai-verify.md lost pinned sentence %q", want)

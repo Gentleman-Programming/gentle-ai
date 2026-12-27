@@ -827,6 +827,9 @@ func RunUserInstall(ctx context.Context, req UserInstallRequest) (result UserIns
 	if err := userStageExperience(ctx, stage, req.Experience); err != nil {
 		return result, err
 	}
+	if err := userStageTelemetryOptOut(stage); err != nil {
+		return result, err
+	}
 	fmt.Fprintln(os.Stderr, "Windows install phase: codegraph-acquire")
 	codegraph := userWindowsStartWorker(ctx, func(ctx context.Context) error {
 		return userWindowsCodeGraphAcquire(ctx, stage, req, scope)

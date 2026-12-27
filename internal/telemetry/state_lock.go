@@ -103,3 +103,8 @@ func Update(homeDir string, mutate func(*State)) error {
 	mutate(&s)
 	return Save(homeDir, s)
 }
+
+// SetEnabled saves the local opt-out (false) or opt-in (true).
+func SetEnabled(homeDir string, enabled bool) error {
+	return Update(homeDir, func(s *State) { s.Enabled = enabled })
+}

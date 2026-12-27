@@ -61,22 +61,11 @@ func TestStoreLockUnavailableNamesTheWaitAndRetryRoute(t *testing.T) {
 	}
 }
 
-// TestNegotiatedDeclineAndDisabledKillSwitchAreTypedNotStarted is task 3b.6:
-// today both fall through to the generic operation_outcome_unknown default
-// with mutation_outcome: unknown — a false safety claim, since neither
-// operation ever began mutating authority (both refusals happen in
-// authorizeReviewStart, strictly before any authority is created). This
-// corrects a false claim, not wording, so it asserts MutationOutcome
-// directly rather than only checking presentation.
-func TestNegotiatedDeclineAndDisabledKillSwitchAreTypedNotStarted(t *testing.T) {
-	declined := newReviewIntegrationFailure("review.start", nil, errReviewDeclinedForCandidate)
-	if declined.MutationOutcome != ReviewMutationNotStarted {
-		t.Fatalf("declined failure mutation_outcome = %q, want %q (todays bug: %q)", declined.MutationOutcome, ReviewMutationNotStarted, ReviewMutationUnknown)
-	}
-	if declined.Code != "review_declined" {
-		t.Fatalf("declined failure code = %q, want a typed %q code", declined.Code, "review_declined")
-	}
-
+// TestNegotiatedDisabledKillSwitchIsTypedNotStarted is task 3b.6: the refusal
+// happens in authorizeReviewStart, strictly before any authority is created, so
+// the generic operation_outcome_unknown default would be a false safety claim.
+// It asserts MutationOutcome directly rather than only checking presentation.
+func TestNegotiatedDisabledKillSwitchIsTypedNotStarted(t *testing.T) {
 	disabled := newReviewIntegrationFailure("review.start", nil, &reviewtransaction.RDDDisabledError{Operation: reviewtransaction.RDDOperationStart, Source: reviewtransaction.RDDModeSourceGlobal})
 	if disabled.MutationOutcome != ReviewMutationNotStarted {
 		t.Fatalf("rdd-disabled failure mutation_outcome = %q, want %q (todays bug: %q)", disabled.MutationOutcome, ReviewMutationNotStarted, ReviewMutationUnknown)

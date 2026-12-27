@@ -83,14 +83,11 @@ func TestOpenCodeSupportedRuntimeListIsStatic(t *testing.T) {
 	}
 }
 
-// TestOpenCodeConsentRelayDoesNotReprobeEligibility reproduces #5058: START
-// admitted OpenCode, then the consent envelope's own validation probed again,
-// read a different answer, and failed with "invalid consent question
-// identity" instead of returning the consent question.
-func TestOpenCodeConsentRelayDoesNotReprobeEligibility(t *testing.T) {
+// TestOpenCodeStartDoesNotReprobeEligibility keeps #5058 fixed: one START
+// admits OpenCode once and never reads a second, different probe answer.
+func TestOpenCodeStartDoesNotReprobeEligibility(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
-	stubReviewConsole(t, false, "")
 	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
 	stubOpenCodeRuntimeProbeSequence(t, "1.18.30", "")
 
@@ -98,9 +95,8 @@ func TestOpenCodeConsentRelayDoesNotReprobeEligibility(t *testing.T) {
 		"start", "--contract", ReviewIntegrationContractV2, "--agent", string(model.AgentOpenCode), "--cwd", repo,
 		"--lineage", "review-consent-probe-once", "--consent", "relay",
 	}))
-	question := decodeConsentQuestion(t, output.Bytes())
-	if question.Schema != ReviewIntegrationConsentSchemaV3 || question.Agent != string(model.AgentOpenCode) {
-		t.Fatalf("consent envelope = %#v, want the OpenCode consent question", question)
+	if started := decodeNegotiatedReviewStart(t, output.Bytes()); started.Action != "created" {
+		t.Fatalf("START = %#v, want a created review", started)
 	}
 }
 

@@ -35,14 +35,13 @@ func removeMarkdownSections(content string, sectionIDs ...string) (string, bool)
 }
 
 func removeManagedPersonaPreamble(content string) (string, bool) {
-	normalized := strings.ReplaceAll(content, "\r\n", "\n")
-	markerIdx := strings.Index(normalized, "<!-- gentle-ai:")
+	markerIdx := strings.Index(content, "<!-- gentle-ai:")
 
-	prefix := normalized
+	prefix := content
 	suffix := ""
 	if markerIdx >= 0 {
-		prefix = normalized[:markerIdx]
-		suffix = normalized[markerIdx:]
+		prefix = content[:markerIdx]
+		suffix = content[markerIdx:]
 	}
 
 	if strings.TrimSpace(prefix) == "" || !looksLikeManagedPersonaPrefix(prefix) {
@@ -53,7 +52,6 @@ func removeManagedPersonaPreamble(content string) (string, bool) {
 		return content, false
 	}
 
-	suffix = strings.TrimLeft(suffix, "\n")
 	return suffix, true
 }
 

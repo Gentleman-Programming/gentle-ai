@@ -12,9 +12,9 @@ import (
 
 // TestCompactReceiptAndGateAPIsAreAbsentFromProductionPackages prevents the
 // retired compact-v2 receipt publication/replay/gate path from returning via a
-// direct reviewtransaction, CLI, or SDD dependency.
+// direct reviewtransaction or CLI dependency.
 func TestCompactReceiptAndGateAPIsAreAbsentFromProductionPackages(t *testing.T) {
-	for _, directory := range []string{".", "../cli", "../sddstatus"} {
+	for _, directory := range []string{".", "../cli"} {
 		for _, path := range compactReceiptGateProductionFiles(t, directory) {
 			violations, err := compactReceiptGateAPIViolations(path)
 			if err != nil {

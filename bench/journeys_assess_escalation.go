@@ -9,7 +9,7 @@ import (
 func assessEscalationJourneys() []Journey {
 	return []Journey{{
 		ID:     "j130-assess-escalation-reaches-start",
-		Title:  "Escalated README instructions reach high-risk consent through the printed STATUS and START",
+		Title:  "Escalated README instructions reach a high-risk review through the printed STATUS and START",
 		Source: "#6401: a caller choosing lenses must not have to repeat the escalation or edit START",
 		Steps: []Step{
 			{Name: "fixture: repository", Fixture: baseRepo},
@@ -50,12 +50,14 @@ func followAssessedEscalation(r *journeyRun) error {
 	if err != nil {
 		return err
 	}
-	var consent struct {
+	var result struct {
 		Action    string `json:"action"`
 		RiskLevel string `json:"risk_level"`
 	}
-	if err := json.Unmarshal([]byte(started.Stdout), &consent); err != nil || started.ExitCode != 0 || consent.Action != "consent_required" || consent.RiskLevel != "high" {
-		return fmt.Errorf("expected high-risk consent from START: exit=%d result=%+v decode=%v", started.ExitCode, consent, err)
+	if err := json.Unmarshal([]byte(started.Stdout), &result); err != nil || started.ExitCode != 0 || result.RiskLevel != "high" ||
+		// Builds before START stopped asking answered with consent_required.
+		result.Action != "created" && result.Action != "consent_required" {
+		return fmt.Errorf("expected a high-risk review from START: exit=%d result=%+v decode=%v", started.ExitCode, result, err)
 	}
 	return nil
 }

@@ -112,8 +112,7 @@ func Opportunistic(d Deps) Outcome {
 			return Outcome{Decision: DecisionEnrolled, Source: decision.Source, Reason: "enrollment pending: the notice is shown only by an interactive command"}
 		}
 		_, _ = fmt.Fprintln(d.Stderr, NoticeLine)
-		persisted.NoticeShown = true
-		if err := Save(d.HomeDir, persisted); err != nil {
+		if err := Update(d.HomeDir, func(s *State) { s.NoticeShown = true }); err != nil {
 			return Outcome{Decision: DecisionDisabled, Source: decision.Source, Reason: "persist enrollment: " + err.Error()}
 		}
 		return Outcome{Decision: DecisionEnrolled, Source: decision.Source, Reason: "enrolled: notice shown, first send deferred to the next trigger"}

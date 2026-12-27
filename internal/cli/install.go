@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 )
 
 type InstallFlags struct {
@@ -17,6 +19,8 @@ type InstallFlags struct {
 	Scope      string
 	Channel    string
 	DryRun     bool
+
+	NoTelemetry bool
 
 	ForceCommunityTools bool
 
@@ -57,8 +61,10 @@ FLAGS
                                      during the pi install (env: GENTLE_AI_PI_EXCLUDE_PACKAGES); not saved in state
   --force-community-tools            Reinstall the selected community tools at @latest and re-run their reconcile
                                      even when the installed CLI is already current and reconciled; nothing is uninstalled first
-  --claude-orchestrator-modules      Global Claude only: install the orchestrator as a core plus on-demand modules
-                                     under ~/.claude/gentle-ai/orchestrator/ (default off; see docs/rollback.md)
+  --claude-orchestrator-modules      No effect, kept for existing scripts: global Claude already loads the review
+                                     lifecycle on demand by default (see docs/rollback.md)
+  --no-telemetry                     Turn anonymous telemetry off before installing (same as gentle-ai telemetry disable)
+                                     Privacy policy: `+telemetry.PrivacyPolicyURL+`
   --dry-run                          Preview plan without executing
   --help, -h                         Show this help
 
@@ -97,8 +103,9 @@ func ParseInstallFlags(args []string) (InstallFlags, error) {
 	fs.StringVar(&opts.OpenCodeBackgroundSubagents, "opencode-background-subagents", "", "--opencode-background-subagents=auto|on|off; env: GENTLE_AI_OPENCODE_BACKGROUND_SUBAGENTS; eligible versions use a managed launcher")
 	fs.StringVar(&opts.PiBackgroundSubagents, "pi-background-subagents", "", "--pi-background-subagents=auto|on|off; env: GENTLE_AI_PI_BACKGROUND_SUBAGENTS; the resolved policy is projected for gentle-pi")
 	registerListFlag(fs, "pi-exclude-package", &opts.PiExcludePackages)
-	fs.BoolVar(&opts.ClaudeOrchestratorModules, "claude-orchestrator-modules", false, "global Claude only: install the orchestrator as a core plus on-demand modules")
+	fs.BoolVar(&opts.ClaudeOrchestratorModules, "claude-orchestrator-modules", false, "no effect, kept for existing scripts: global Claude already loads the review lifecycle on demand by default")
 	fs.BoolVar(&opts.ForceCommunityTools, "force-community-tools", false, "reinstall the selected community tools at @latest and re-run their reconcile even when the installed CLI is current")
+	fs.BoolVar(&opts.NoTelemetry, "no-telemetry", false, "turn anonymous telemetry off before installing")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "preview plan without executing")
 
 	if err := fs.Parse(args); err != nil {

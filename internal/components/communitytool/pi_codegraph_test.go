@@ -2,6 +2,7 @@ package communitytool
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,12 +35,16 @@ func TestPiCodeGraphUnselectedIsNoOp(t *testing.T) {
 	}
 }
 
-func TestPiCodeGraphReconcileInjectsOnlyCompatibleToolsAndGuidanceForEveryChild(t *testing.T) {
+func TestPiCodeGraphReconcileInjectsToolsAndGuidanceOnlyWhereTheyCanBeFollowed(t *testing.T) {
 	home := t.TempDir()
 	workspace := filepath.Join(home, "project")
 	writePiFile(t, filepath.Join(home, ".pi", "agent", "settings.json"), `{}`)
 	writePiFile(t, filepath.Join(home, ".pi", "agent", "subagents", "compatible.md"), "---\ntools: bash\n---\nwork\n")
-	writePiFile(t, filepath.Join(home, ".pi", "agent", "subagents", "limited.md"), "---\ntools: read\n---\nwork\n")
+	limited := filepath.Join(home, ".pi", "agent", "subagents", "limited.md")
+	const limitedBody = "---\ntools: read\n---\nwork\n"
+	writePiFile(t, limited, limitedBody)
+	writePiFile(t, filepath.Join(home, ".pi", "agent", "subagents", "open.md"), "work\n")
+	writePiFile(t, filepath.Join(home, ".pi", "agent", "node_modules", "pkg", "agents", "packaged.md"), limitedBody)
 
 	probeCalls := 0
 	result, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true, EffectiveMCPProbe: func(path string) (PiCodeGraphMCPProbeResult, error) {
@@ -55,13 +60,14 @@ func TestPiCodeGraphReconcileInjectsOnlyCompatibleToolsAndGuidanceForEveryChild(
 	if !result.MCP.Adapter || !result.MCP.ReadOnlyExplore || !slices.Equal(result.MCP.Tools, []string{"codegraph_explore"}) {
 		t.Fatalf("MCP = %#v, want verified healthy capability", result.MCP)
 	}
-	if len(result.Children) != 2 || result.Children[0].Classification != PiChildCompatible || result.Children[1].Classification != PiChildGuidanceOnly {
+	if len(result.Children) != 4 || result.Children[0].Classification != PiChildCompatible {
 		t.Fatalf("children = %#v", result.Children)
 	}
-	for _, child := range result.Children {
-		body, err := os.ReadFile(child.Target)
-		if err != nil || !strings.Contains(string(body), piCodeGraphGuidanceMarker) {
-			t.Fatalf("child %s has no owned guidance: %v\n%s", child.Name, err, body)
+	for index, guided := range []bool{true, false, true, false} { // compatible, limited, open, packaged
+		child := result.Children[index]
+		body := mustReadPiFile(t, child.Source)
+		if child.Guidance != guided || strings.Contains(string(body), piCodeGraphGuidanceMarker) != guided {
+			t.Fatalf("child %s guidance = %v, want %v:\n%s", child.Name, child.Guidance, guided, body)
 		}
 	}
 	compatible := string(mustReadPiFile(t, result.Children[0].Target))
@@ -71,14 +77,228 @@ func TestPiCodeGraphReconcileInjectsOnlyCompatibleToolsAndGuidanceForEveryChild(
 	if !strings.Contains(compatible, piCodeGraphToolMarker+"\nUse `mcp__codegraph__codegraph_explore` via `codemode`.\n"+piCodeGraphEndMarker) {
 		t.Fatalf("compatible child guidance does not name the exposed CodeGraph tool and codemode:\n%s", compatible)
 	}
-	limited, _ := os.ReadFile(result.Children[1].Target)
-	if strings.Contains(string(limited), piCodeGraphToolMarker) {
-		t.Fatalf("guidance-only child received tools:\n%s", limited)
+	if got := string(mustReadPiFile(t, limited)); got != limitedBody {
+		t.Fatalf("child without a shell changed:\n%s", got)
+	}
+	if owned := readPiManifestForTest(t, home).Children; len(owned) != 2 {
+		t.Fatalf("manifest owns %d children, want only the two it wrote", len(owned))
 	}
 	var mcp map[string]any
 	data, _ := os.ReadFile(filepath.Join(home, ".pi", "agent", "mcp.json"))
 	if err := json.Unmarshal(data, &mcp); err != nil || !strings.Contains(string(data), "codegraph") {
 		t.Fatalf("mcp config = %s, err=%v", data, err)
+	}
+}
+
+// Earlier releases wrote the guidance into children without a shell. Sync takes
+// it back to the bytes the Pi package shipped, or that package no longer
+// recognizes the agent and never updates it again.
+func TestPiCodeGraphRefreshRemovesGuidanceFromChildrenWithoutShell(t *testing.T) {
+	original := "---\ntools: read\n---\nwork\n\n"
+	block := piCodeGraphGuidanceMarker + "\n" + CodeGraphGuidanceMarkdown() + "\n" + piCodeGraphEndMarker + "\n"
+	installed := oldPiChildForTest("---\ntools: read\n---\nwork\n")
+	stripped := strings.TrimSuffix(original, "\n")
+	unknown := strings.Replace(installed, "## CodeGraph", "## My CodeGraph", 1)
+	for _, tc := range []struct {
+		name, body, want string
+		owned            *piCodeGraphOwnedFile
+	}{
+		{name: "owned", body: installed, want: original, owned: &piCodeGraphOwnedFile{Before: &original}},
+		{name: "not owned", body: installed, want: stripped},
+		{name: "edited around", body: "---\ntools: read\n---\nmine\n\n" + block + "more\n", want: "---\ntools: read\n---\nmine\nmore\n", owned: &piCodeGraphOwnedFile{Before: &original}},
+		{name: "unknown text", body: unknown, want: unknown},
+		{name: "sdd-design", body: installed, want: installed},
+		{name: "joined lines", body: stripped + block, want: stripped + block},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			previousProbe := piCodeGraphEffectiveMCPProbe
+			piCodeGraphEffectiveMCPProbe = piProbeForTest
+			t.Cleanup(func() { piCodeGraphEffectiveMCPProbe = previousProbe })
+			paths := piagent.CodeGraphPaths(home)
+			path := filepath.Join(paths.AgentDir, "agents", tc.name+".md")
+			writePiFile(t, path, tc.body)
+			writePiFile(t, paths.MCPConfig, `{"mcpServers":{"codegraph":{"command":"codegraph","args":["serve","--mcp"]}}}`)
+			manifest := piCodeGraphManifest{MCPPath: paths.MCPConfig, Children: map[string]piCodeGraphOwnedFile{}}
+			if tc.owned != nil {
+				manifest.Children[path] = tc.owned.withAfter(installed)
+			}
+			writePiManifestForTest(t, home, manifest)
+			if _, _, err := RefreshPiCodeGraphIfConfigured(home, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != tc.want {
+				t.Fatalf("child = %q, %v, want %q", got, err, tc.want)
+			}
+			if owned := readPiManifestForTest(t, home).Children; len(owned) != 0 {
+				t.Fatalf("manifest still owns %#v", owned)
+			}
+			if result, _, err := RefreshPiCodeGraphIfConfigured(home, ""); err != nil || result.Changed {
+				t.Fatalf("second refresh = %#v, %v, want no change", result, err)
+			}
+		})
+	}
+}
+
+// Only one file per agent name is effective, but Gentle Shell keeps every copy
+// up to date. One sync cleans them all.
+func TestPiCodeGraphRefreshCleansShadowedChildren(t *testing.T) {
+	const clean = "---\ntools: read\n---\nwork\n"
+	guided := oldPiChildForTest(clean)
+	home, workspace := t.TempDir(), t.TempDir()
+	agentDir := filepath.Join(home, ".pi", "agent")
+	global := filepath.Join(agentDir, "agents", "explore.md")
+	overlay := filepath.Join(agentDir, "subagents", "explore.md")
+	writePiFile(t, global, guided)
+	writePiFile(t, overlay, guided)
+	writePiFile(t, filepath.Join(workspace, ".pi", "subagents", "explore.md"), clean)
+	writePiManifestForTest(t, home, piCodeGraphManifest{Children: map[string]piCodeGraphOwnedFile{overlay: (piCodeGraphOwnedFile{Overlay: true}).withAfter(guided)}})
+	outside := filepath.Join(t.TempDir(), "linked.md")
+	writePiFile(t, outside, guided)
+	writePiFile(t, filepath.Join(agentDir, "subagents", "linked.md"), clean)
+	linked := filepath.Join(agentDir, "agents", "linked.md")
+	_ = os.Symlink(outside, linked)
+	paths := PiCodeGraphPaths(home, workspace)
+	if !slices.Contains(paths, global) || !slices.Contains(paths, overlay) || slices.Contains(paths, linked) {
+		t.Errorf("backup paths = %v, want every file sync can write and not the link", paths)
+	}
+	if _, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true, EffectiveMCPProbe: piProbeForTest}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{global, overlay} {
+		if got := string(mustReadPiFile(t, path)); got != clean {
+			t.Errorf("shadowed child %s = %.120q, want %q", path, got, clean)
+		}
+	}
+	if got := string(mustReadPiFile(t, outside)); got != guided {
+		t.Errorf("sync wrote through a link: %.120q", got)
+	}
+}
+
+// Earlier releases completed a sync next to an old child they could not write.
+func TestPiCodeGraphRefreshSkipsAnOldChildItCannotWrite(t *testing.T) {
+	home := t.TempDir()
+	overlay := filepath.Join(home, ".pi", "agent", "subagents", "explore.md")
+	guided := oldPiChildForTest("---\ntools: read\n---\nwork\n")
+	writePiFile(t, overlay, guided)
+	writePiManifestForTest(t, home, piCodeGraphManifest{Children: map[string]piCodeGraphOwnedFile{overlay: (piCodeGraphOwnedFile{Overlay: true}).withAfter(guided)}})
+	previous := piCodeGraphAtomicWrite
+	piCodeGraphAtomicWrite = func(path string, data []byte, mode os.FileMode) (filemerge.WriteResult, error) {
+		if path == overlay {
+			return filemerge.WriteResult{}, os.ErrPermission
+		}
+		return previous(path, data, mode)
+	}
+	t.Cleanup(func() { piCodeGraphAtomicWrite = previous })
+	if _, err := ReconcilePiCodeGraph(PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piProbeForTest}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mustReadPiFile(t, overlay)); got != guided || len(readPiManifestForTest(t, home).Children) != 1 {
+		t.Fatalf("sync changed or forgot the overlay it could not write: %.80q", got)
+	}
+}
+
+// A package child can win over a user file at its overlay path. Status follows
+// the package child, and uninstall gives the user file back.
+func TestPiCodeGraphPackageChildOverAUserFile(t *testing.T) {
+	const user = "---\ntools: bash\n---\nmine\n"
+	previousProbe := piCodeGraphEffectiveMCPProbe
+	piCodeGraphEffectiveMCPProbe = piProbeForTest
+	t.Cleanup(func() { piCodeGraphEffectiveMCPProbe = previousProbe })
+	for _, tc := range []struct{ tools, user string }{{"bash", user}, {"read", user}, {"read", ""}} {
+		home, workspace := t.TempDir(), t.TempDir()
+		target := filepath.Join(home, ".pi", "agent", "subagents", "explore.md")
+		if tc.user != "" {
+			writePiFile(t, target, tc.user)
+		}
+		writePiFile(t, filepath.Join(workspace, ".pi", "agents", "vendor", "node_modules", "pkg", "agents", "explore.md"), "---\ntools: "+tc.tools+"\n---\npackaged\n")
+		options := PiCodeGraphOptions{HomeDir: home, WorkspaceDir: workspace, Selected: true}
+		if _, err := ReconcilePiCodeGraph(options); err != nil {
+			t.Fatal(err)
+		}
+		if configured, reason := PiCodeGraphConfigured(home, workspace); !configured {
+			t.Errorf("%q: status after sync = %q, want configured", tc, reason)
+		}
+		if _, err := UninstallPiCodeGraph(home); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(target); os.IsNotExist(err) != (tc.user == "") || string(got) != tc.user {
+			t.Errorf("%q: after uninstall = %q, %v", tc, got, err)
+		}
+		_, err := ReconcilePiCodeGraph(options)
+		writePiFile(t, target, "---\ntools: read\n---\nreplaced by hand\n")
+		if configured, _ := PiCodeGraphConfigured(home, workspace); err != nil || configured == (tc.tools == "bash") {
+			t.Errorf("%q: status with the overlay replaced = %v, %v", tc, configured, err)
+		}
+	}
+}
+
+// An overlay without a shell loses its guidance but stays: whatever it hides, a
+// user file or a link sync refuses, must not stop a sync that worked before.
+func TestPiCodeGraphOverlayWithoutShellKeepsHidingWhatItHid(t *testing.T) {
+	const clean = "---\ntools: read\n---\nold\n"
+	malformed := "---\ntools: [read\n---\nmine\n"
+	conflict := "---\ntools: read\n---\nmine\n" + piCodeGraphToolBlock
+	withShell := "---\ntools: bash\n---\nmine\n"
+	for name, tc := range map[string]struct {
+		hidden, body string
+		before       *string
+	}{
+		"link":                 {hidden: "link"},
+		"malformed":            {hidden: malformed},
+		"conflicting":          {hidden: conflict},
+		"replaced malformed":   {before: &malformed},
+		"replaced conflicting": {before: &conflict},
+		"replaced with shell":  {before: &withShell},
+		"cleaned by hand":      {before: &withShell, body: strings.TrimSpace(clean)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			agentDir := piagent.CodeGraphPaths(home).AgentDir
+			overlay, hidden := filepath.Join(agentDir, "subagents", "explore.md"), filepath.Join(agentDir, "agents", "explore.md")
+			writePiFile(t, hidden, tc.hidden)
+			if tc.hidden == "link" {
+				if err := errors.Join(os.Remove(hidden), os.Symlink(home, hidden)); err != nil {
+					t.Skip(err)
+				}
+			}
+			old := oldPiChildForTest(clean)
+			writePiFile(t, overlay, cmp.Or(tc.body, old))
+			writePiManifestForTest(t, home, piCodeGraphManifest{Children: map[string]piCodeGraphOwnedFile{overlay: (piCodeGraphOwnedFile{Before: tc.before, Overlay: true}).withAfter(old)}})
+			options := PiCodeGraphOptions{HomeDir: home, Selected: true, EffectiveMCPProbe: piProbeForTest}
+			for _, changed := range []bool{true, false} {
+				if result, err := ReconcilePiCodeGraph(options); err != nil || result.Changed != changed {
+					t.Fatalf("sync = %v, %v, want changed %v", result.Files, err, changed)
+				}
+				if got := string(mustReadPiFile(t, overlay)); got != cmp.Or(tc.body, clean) {
+					t.Fatalf("overlay = %.120q, want no guidance", got)
+				}
+			}
+			if _, err := UninstallPiCodeGraph(home); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(overlay); os.IsNotExist(err) != (tc.before == nil) || tc.before != nil && string(got) != *tc.before {
+				t.Fatalf("after uninstall = %.120q, %v", got, err)
+			}
+		})
+	}
+}
+
+// oldPiChildForTest adds the guidance the way earlier releases did.
+func oldPiChildForTest(body string) string {
+	return body + "\n" + piCodeGraphGuidanceMarker + "\n" + CodeGraphGuidanceMarkdown() + "\n" + piCodeGraphEndMarker + "\n"
+}
+
+func writePiManifestForTest(t *testing.T, home string, manifest piCodeGraphManifest) {
+	t.Helper()
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := piagent.CodeGraphPaths(home).Manifest
+	writePiFile(t, path, string(encoded))
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -562,11 +782,13 @@ func TestPiCodeGraphPathsExcludesUnsafeManifestPaths(t *testing.T) {
 		t.Fatalf("agent directory = %q, want isolated path %q", paths.AgentDir, want)
 	}
 	outside := filepath.Join(t.TempDir(), "outside.json")
-	escapedDir := filepath.Join(paths.AgentDir, "escaped")
+	escapedDir := filepath.Join(paths.AgentDir, "subagents")
 	escaped := filepath.Join(escapedDir, "child.md")
 	if err := os.MkdirAll(paths.AgentDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writePiFile(t, filepath.Join(paths.AgentDir, "agents", "child.md"), "hides the package child\n")
+	writePiFile(t, filepath.Join(paths.AgentDir, "node_modules", "pkg", "agents", "child.md"), "work\n")
 	if err := os.Symlink(filepath.Dir(outside), escapedDir); err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +798,9 @@ func TestPiCodeGraphPathsExcludesUnsafeManifestPaths(t *testing.T) {
 		mcpPath  string
 		children map[string]piCodeGraphOwnedFile
 		unsafe   string
+		project  string
 	}{
+		{name: "package target in another root", unsafe: escaped, project: filepath.Dir(outside)},
 		{name: "path traversal", children: map[string]piCodeGraphOwnedFile{filepath.Join(paths.AgentDir, "subagents", "..", "..", "escape.md"): {}}, unsafe: filepath.Join(paths.AgentDir, "subagents", "..", "..", "escape.md")},
 		{name: "arbitrary absolute MCP path", mcpPath: outside, children: map[string]piCodeGraphOwnedFile{}, unsafe: outside},
 		{name: "symlink escape", children: map[string]piCodeGraphOwnedFile{escaped: {}}, unsafe: escaped},
@@ -594,7 +818,7 @@ func TestPiCodeGraphPathsExcludesUnsafeManifestPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if got := PiCodeGraphPaths(home, ""); slices.Contains(got, tt.unsafe) {
+			if got := PiCodeGraphPaths(home, tt.project); slices.Contains(got, tt.unsafe) {
 				t.Fatalf("PiCodeGraphPaths() = %v, contains unsafe manifest path %q", got, tt.unsafe)
 			}
 		})

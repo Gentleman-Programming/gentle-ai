@@ -47,6 +47,7 @@ func userServiceIntentEnvironment(home string) []string {
 	if os.Getenv("GENTLE_AI_MAIN_FALLBACK") == "1" {
 		env = append(env, "GENTLE_AI_MAIN_FALLBACK=1")
 	}
+	env = append(env, userTelemetryOptOutEnvironment(home)...)
 	return append(env, userLauncherIntentEnvironment(home)...)
 }
 

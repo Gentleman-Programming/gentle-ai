@@ -14,10 +14,9 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
 
-// TestReviewFacadeStartHighRiskCarriesConsentEvidencePhrases proves the
-// non-interactive START result relays the same human evidence phrases the
-// interactive consent prompt speaks, derived from the one shared helper, so a
-// headless agent can explain WHY the deeper review was selected.
+// TestReviewFacadeStartHighRiskCarriesConsentEvidencePhrases proves the START
+// result carries the human evidence phrases, derived from the one shared
+// helper, so an agent can explain WHY the deeper review was selected.
 func TestReviewFacadeStartHighRiskCarriesConsentEvidencePhrases(t *testing.T) {
 	repo := initReviewCLIRepo(t)
 	writeReviewStartCandidate(t, repo, "service-token.ts", "export const token = 'candidate'\n", 0o644)
@@ -57,15 +56,10 @@ func TestReviewFacadeStartHighRiskCarriesConsentEvidencePhrases(t *testing.T) {
 		t.Fatalf("start risk_evidence %#v does not derive from the shared consent helper %#v",
 			started.RiskEvidence, reviewConsentEvidencePhrases(assessment.Reasons))
 	}
-	prompt := reviewConsentPrompt(assessment)
-	if !strings.Contains(prompt, reviewConsentReason(assessment)) || strings.Contains(prompt, "service-token.ts") {
-		t.Fatalf("interactive consent prompt did not keep generic reason separate from evidence: %q", prompt)
-	}
 }
 
 // TestReviewFacadeStartMediumRiskCarriesConsentReason proves a tier-1 start
-// relays the same consolidated-review reason the interactive consent prompt
-// speaks, so a headless agent can explain WHY a review is wanted. Issue #1822:
+// carries the consolidated-review reason, so a headless agent can explain WHY a review is wanted. Issue #1822:
 // the phrase must come from the one shared wording source, never a second copy.
 // Issue #1827: the reason alone is not enough — the start must also name the
 // evidence path that made the candidate non-passive.
@@ -90,27 +84,6 @@ func TestReviewFacadeStartMediumRiskCarriesConsentReason(t *testing.T) {
 	if !reflect.DeepEqual(started.RiskEvidence[1:], []string{want}) {
 		t.Fatalf("medium start risk_evidence = %#v, want the evidence phrase %q after the reason", started.RiskEvidence, want)
 	}
-	// The prompt keeps the generic reason separate while the START result keeps
-	// the detailed evidence available to a relay.
-	builder := reviewtransaction.SnapshotBuilder{Repo: repo}
-	intended, err := builder.DiscoverUnignoredUntracked(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := builder.Build(context.Background(), reviewtransaction.Target{
-		Kind: reviewtransaction.TargetCurrentChanges, Projection: reviewtransaction.ProjectionWorkspace, IntendedUntracked: intended,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assessment, err := builder.AssessSnapshotRisk(context.Background(), snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prompt := reviewConsentPrompt(assessment)
-	if !strings.Contains(prompt, reviewConsentReason(assessment)) || strings.Contains(prompt, "view.go") {
-		t.Fatalf("interactive consent prompt did not keep generic reason separate from evidence: %q", prompt)
-	}
 }
 
 // TestReviewConsentRiskEvidenceMediumNamesEvidencePath pins issue #1827: the
@@ -130,12 +103,6 @@ func TestReviewConsentRiskEvidenceMediumNamesEvidencePath(t *testing.T) {
 		t.Fatalf("medium risk_evidence = %#v, want %#v", got, want)
 	}
 
-	// The interactive Why line is intentionally generic; detailed evidence stays
-	// in risk_evidence for relays that need it.
-	if reason := reviewConsentReason(assessment); reason != "Review can help detect regressions in these changes." ||
-		strings.Contains(reason, "internal/counter/counter.go") {
-		t.Fatalf("consent reason did not stay generic and path-free: %q", reason)
-	}
 }
 
 // TestReviewConsentRiskEvidenceMediumWithoutSpeakableReasonsStaysSingle proves
@@ -147,9 +114,6 @@ func TestReviewConsentRiskEvidenceMediumWithoutSpeakableReasonsStaysSingle(t *te
 	want := []string{reviewConsentMediumReason}
 	if got := reviewConsentRiskEvidence(assessment); !reflect.DeepEqual(got, want) {
 		t.Fatalf("medium risk_evidence without speakable reasons = %#v, want %#v", got, want)
-	}
-	if reason := reviewConsentReason(assessment); reason != "Review can help detect regressions in these changes." {
-		t.Fatalf("consent reason without specific signals = %q", reason)
 	}
 }
 
@@ -166,81 +130,6 @@ func TestReviewConsentRiskEvidenceHighTierUnchanged(t *testing.T) {
 	want := []string{"service credentials in service-token.ts"}
 	if got := reviewConsentRiskEvidence(assessment); !reflect.DeepEqual(got, want) {
 		t.Fatalf("high risk_evidence = %#v, want %#v", got, want)
-	}
-}
-
-func TestReviewConsentReasonUsesAuthoritativeRiskSignals(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		level   reviewtransaction.RiskLevel
-		reasons []reviewtransaction.RiskReason
-		english string
-		spanish string
-	}{
-		{
-			name: "security signal", level: reviewtransaction.RiskHigh,
-			reasons: []reviewtransaction.RiskReason{{Code: reviewtransaction.RiskReasonHotPath, Signal: reviewtransaction.SignalSecurity, Path: "security.go"}},
-			english: "Review can help identify potential security issues.",
-			spanish: "La revisión puede ayudar a identificar posibles problemas de seguridad.",
-		},
-		{
-			name: "execution signal", level: reviewtransaction.RiskHigh,
-			reasons: []reviewtransaction.RiskReason{{Code: reviewtransaction.RiskReasonShellSource, Signal: reviewtransaction.SignalShellProcess, Path: "scripts/deploy.sh"}},
-			english: "Review can help detect execution issues in these changes.",
-			spanish: "La revisión puede ayudar a detectar problemas de ejecución en estos cambios.",
-		},
-		{
-			name: "update signal", level: reviewtransaction.RiskHigh,
-			reasons: []reviewtransaction.RiskReason{{Code: reviewtransaction.RiskReasonHotPath, Signal: reviewtransaction.SignalUpdate, Path: "update.go"}},
-			english: "Review can help detect update-related issues.",
-			spanish: "La revisión puede ayudar a detectar problemas relacionados con las actualizaciones.",
-		},
-		{
-			name: "security takes precedence", level: reviewtransaction.RiskHigh,
-			reasons: []reviewtransaction.RiskReason{
-				{Code: reviewtransaction.RiskReasonHotPath, Signal: reviewtransaction.SignalUpdate, Path: "update.go"},
-				{Code: reviewtransaction.RiskReasonHotPath, Signal: reviewtransaction.SignalSecurity, Path: "security.go"},
-			},
-			english: "Review can help identify potential security issues.",
-			spanish: "La revisión puede ayudar a identificar posibles problemas de seguridad.",
-		},
-		{
-			name: "no specific signal", level: reviewtransaction.RiskMedium,
-			reasons: []reviewtransaction.RiskReason{{Code: reviewtransaction.RiskReasonExecutableChange, Path: "internal/app.go"}},
-			english: "Review can help detect regressions in these changes.",
-			spanish: "La revisión puede ayudar a detectar regresiones en estos cambios.",
-		},
-		{
-			name: "unsupported signal", level: reviewtransaction.RiskHigh,
-			reasons: []reviewtransaction.RiskReason{{Code: reviewtransaction.RiskReasonHotPath, Signal: reviewtransaction.RiskSignal("unsupported"), Path: "unknown.go"}},
-			english: "Review can help detect regressions in these changes.",
-			spanish: "La revisión puede ayudar a detectar regresiones en estos cambios.",
-		},
-		{
-			name:    "high without evidence is not security",
-			level:   reviewtransaction.RiskHigh,
-			english: "Review can help detect regressions in these changes.",
-			spanish: "La revisión puede ayudar a detectar regresiones en estos cambios.",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			assessment := reviewtransaction.RiskAssessment{Level: tt.level, Reasons: tt.reasons}
-			for locale, got := range map[string]string{
-				"English": reviewConsentReason(assessment),
-				"Spanish": reviewConsentSpanishReason(assessment),
-			} {
-				want := tt.english
-				if locale == "Spanish" {
-					want = tt.spanish
-				}
-				if got != want {
-					t.Fatalf("%s reason = %q, want %q", locale, got, want)
-				}
-				if len(strings.Fields(got)) > 25 || strings.Contains(got, ".go") || strings.Contains(got, ".sh") {
-					t.Fatalf("%s reason is not concise generic copy: %q", locale, got)
-				}
-			}
-		})
 	}
 }
 
@@ -430,19 +319,8 @@ func TestReviewFacadeStartBaseDiffRefusalReplaysFrozenSelector(t *testing.T) {
 	if err := RunReview(args, &replay); err != nil {
 		t.Fatalf("named negotiated START failed: %v\n%s", err, replay.String())
 	}
-	// Issue #2870: the named continuation now asks for consent (it carries
-	// --consent relay) instead of silently minting a lineage; answer the
-	// question's own granted invocation for the exact frozen candidate.
-	question := decodeConsentQuestion(t, replay.Bytes())
-	if question.Action != "consent_required" || len(question.Choices) != 2 {
-		t.Fatalf("named negotiated START did not ask for consent: %#v", question)
-	}
-	var granted bytes.Buffer
-	if err := RunReview(invocationArgs(t, question.Choices[0].Invocation), &granted); err != nil {
-		t.Fatalf("granted negotiated START failed: %v\n%s", err, granted.String())
-	}
 	var negotiated ReviewIntegrationStartResult
-	decodeStrictReviewJSON(t, granted.Bytes(), &negotiated)
+	decodeStrictReviewJSON(t, replay.Bytes(), &negotiated)
 	if negotiated.RepositoryContext == nil {
 		t.Fatalf("named negotiated START carried no repository_context: %#v", negotiated)
 	}

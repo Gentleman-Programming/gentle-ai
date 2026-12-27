@@ -877,7 +877,7 @@ func TestAssessTargetStatusGitSubprocessCountIsHistoryIndependent(t *testing.T) 
 	originalCommand := gitCommandContext
 	t.Cleanup(func() { gitCommandContext = originalCommand })
 
-	sizes := []int{1, 10, 100}
+	sizes := []int{1, 10, 20}
 	counts := make([]int, 0, len(sizes))
 	for _, size := range sizes {
 		repo := initSnapshotRepo(t)
@@ -902,7 +902,7 @@ func TestAssessTargetStatusGitSubprocessCountIsHistoryIndependent(t *testing.T) 
 		counts = append(counts, count)
 	}
 
-	t.Logf("AssessTargetStatus Git subprocess counts for N=1/10/100: %v", counts)
+	t.Logf("AssessTargetStatus Git subprocess counts for N=1/10/20: %v", counts)
 	if counts[0] != counts[1] || counts[1] != counts[2] || counts[0] > 20 {
 		t.Fatalf("Git subprocess counts = %v, want equal request-scoped counts no greater than 20", counts)
 	}

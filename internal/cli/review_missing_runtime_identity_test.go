@@ -91,8 +91,8 @@ func TestNegotiatedRouteWithoutRuntimeIdentityReachesStart(t *testing.T) {
 		}
 		t.Fatalf("provider-returned START failed: %v %#v", err, failure)
 	}
-	if !strings.Contains(startOutput.String(), "consent") {
-		t.Fatalf("negotiated START answered without the consent envelope: %s", startOutput.String())
+	if started := decodeNegotiatedReviewStart(t, startOutput.Bytes()); started.LineageID == "" {
+		t.Fatalf("negotiated START created no review: %s", startOutput.String())
 	}
 }
 

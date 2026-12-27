@@ -72,6 +72,19 @@ func TestOpportunisticFirstTriggerOnlyEnrollsAndNeverSends(t *testing.T) {
 	}
 }
 
+// optOutWriter turns telemetry off while the notice is being printed.
+type optOutWriter struct{ home string }
+
+func (w optOutWriter) Write(p []byte) (int, error) { return len(p), SetEnabled(w.home, false) }
+
+func TestOpportunisticEnrollmentKeepsConcurrentOptOut(t *testing.T) {
+	home := t.TempDir()
+	Opportunistic(Deps{Version: "2.7.0", HomeDir: home, Getenv: envMap(nil), Stderr: optOutWriter{home}})
+	if s, err := Load(home); err != nil || s.Enabled || !s.NoticeShown {
+		t.Fatalf("enrollment overwrote the opt-out: %+v, %v", s, err)
+	}
+}
+
 func TestOpportunisticSecondTriggerSendsInstall(t *testing.T) {
 	home := t.TempDir()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
