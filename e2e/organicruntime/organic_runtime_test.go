@@ -3038,11 +3038,6 @@ func organicEnvironment(home string) []string {
 	if value := os.Getenv("TMPDIR"); value != "" {
 		environment = append(environment, "TMPDIR="+value)
 	}
-	// GitHub's Windows image points this at a prebuilt cache. Without it, the first
-	// Expand-Archive (OpenCode unpacking ripgrep) analyzes every installed module (#6449).
-	if value := os.Getenv("PSModuleAnalysisCachePath"); value != "" {
-		environment = append(environment, "PSModuleAnalysisCachePath="+value)
-	}
 	for _, name := range []string{"OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_EXTERNAL_SKILLS"} {
 		if value := os.Getenv(name); value != "" {
 			environment = append(environment, name+"="+value)
@@ -4242,7 +4237,9 @@ func TestRealAgentOrganicJourneys(t *testing.T) {
 			command.Stdout = &stdout
 			command.Stderr = &stderr
 			started := time.Now()
+			processes := watchWindowsProcesses(started)
 			err := command.Run()
+			t.Logf("processes alive during the run:\n%s", processes())
 			// OpenCode's own timestamped log shows which step a slow run waits on (#6449).
 			t.Logf("opencode run took %s, log:\n%s", time.Since(started).Round(time.Millisecond), stderr.String())
 			if err != nil {
@@ -4308,6 +4305,36 @@ func organicReviewToolCommand(t *testing.T, arguments ...string) string {
 // 'review'), so the argv is baked by Go into a generated .cmd trampoline
 // and the command becomes that script's bare path: a single token that
 // PowerShell and cmd both resolve as a plain invocation.
+// watchWindowsProcesses lists every five seconds the processes created since started,
+// to show what keeps a slow tool call open (#6449). Temporary diagnostic.
+func watchWindowsProcesses(started time.Time) func() string {
+	if runtime.GOOS != "windows" {
+		return func() string { return "" }
+	}
+	var output bytes.Buffer
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	query := fmt.Sprintf(`$since = [DateTimeOffset]::FromUnixTimeSeconds(%d).LocalDateTime; `+
+		`Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $since -and $_.ProcessId -ne $PID } | `+
+		`ForEach-Object { '{0} pid={1} ppid={2} {3}' -f $_.CreationDate.ToUniversalTime().ToString('HH:mm:ss.fff'), $_.ProcessId, $_.ParentProcessId, $_.CommandLine }`, started.Unix())
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Second):
+			}
+			list, err := exec.Command("powershell", "-NoProfile", "-Command", query).CombinedOutput()
+			fmt.Fprintf(&output, "== %s err=%v\n%s", time.Now().UTC().Format("15:04:05.000"), err, list)
+		}
+	}()
+	return func() string {
+		close(stop)
+		<-stopped
+		return output.String()
+	}
+}
+
 func organicToolCommand(t *testing.T, binaryEnvironment string, arguments ...string) string {
 	t.Helper()
 	if runtime.GOOS != "windows" {
