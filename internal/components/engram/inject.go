@@ -1111,16 +1111,13 @@ func codexTOMLTableBool(content, section, key string) (bool, bool) {
 			inSection = trimmed == header
 			continue
 		}
-		if !inSection || !(strings.HasPrefix(trimmed, key+" ") || strings.HasPrefix(trimmed, key+"=")) {
+		if !inSection || !filemerge.IsTOMLKeyAssignment(trimmed, key) {
 			continue
 		}
 		if found {
 			return false, false
 		}
 		assignment := strings.TrimSpace(strings.TrimPrefix(trimmed, key))
-		if !strings.HasPrefix(assignment, "=") {
-			return false, false
-		}
 		raw := strings.TrimSpace(strings.TrimPrefix(assignment, "="))
 		if comment := strings.IndexByte(raw, '#'); comment >= 0 {
 			raw = strings.TrimSpace(raw[:comment])

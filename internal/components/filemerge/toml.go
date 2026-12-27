@@ -240,7 +240,7 @@ func RemoveTOMLTableKeys(content, section string, keys []string) string {
 		if inSection {
 			removeLine := false
 			for key := range removeKeys {
-				if isTOMLKeyAssignment(trimmed, key) {
+				if IsTOMLKeyAssignment(trimmed, key) {
 					removeLine = true
 					break
 				}
@@ -317,7 +317,7 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 			removingMultilineQuote = updateTOMLMultilineString(line, removingMultilineQuote, &removingArrayDepth)
 			continue
 		}
-		if inTopLevel && rootArrayDepth == 0 && multilineQuote == 0 && isTOMLKeyAssignment(trimmed, key) {
+		if inTopLevel && rootArrayDepth == 0 && multilineQuote == 0 && IsTOMLKeyAssignment(trimmed, key) {
 			removingMultilineQuote = updateTOMLMultilineString(line, 0, &removingArrayDepth)
 			continue
 		}
@@ -349,7 +349,9 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 	return strings.TrimSpace(strings.Join(out, "\n")) + "\n"
 }
 
-func isTOMLKeyAssignment(line, key string) bool {
+// IsTOMLKeyAssignment reports whether line, already trimmed, assigns key as
+// spelled, with any spaces or tabs before the equals sign.
+func IsTOMLKeyAssignment(line, key string) bool {
 	if !strings.HasPrefix(line, key) {
 		return false
 	}

@@ -72,6 +72,16 @@ command = "user-mcp"
 	}
 }
 
+func TestCodexMultiAgentMigratesDisablementWrittenWithTabs(t *testing.T) {
+	got := injectCodexMultiAgentConfig(t, "[features]\nmulti_agent\t= false\n", InjectOptions{})
+	if strings.Contains(got, "multi_agent") || !strings.Contains(got, "enabled = false") {
+		t.Fatalf("config.toml did not migrate the legacy opt-out:\n%s", got)
+	}
+	if again := injectCodexMultiAgentConfig(t, got, InjectOptions{}); !strings.Contains(again, "enabled = false") {
+		t.Fatalf("second sync lost the opt-out:\n%s", again)
+	}
+}
+
 func TestCodexMultiAgentPreservesExplicitModernValue(t *testing.T) {
 	tests := []struct {
 		name string
