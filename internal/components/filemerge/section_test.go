@@ -208,6 +208,12 @@ func TestInjectMarkdownSection_MentionedMarkersAreUserText(t *testing.T) {
 			removed:  "My rule.\n\n",
 		},
 		{
+			name:     "two opening markers on one line of a duplicate block",
+			existing: old + open + " " + open + "\nold\n" + close + "\nMy rule.\n" + close + "\n",
+			updated:  fresh + "\nMy rule.\n" + close + "\n",
+			removed:  "\nMy rule.\n" + close + "\n",
+		},
+		{
 			name:     "indented block",
 			existing: "- item\n  " + open + "\n  old\n  " + close + "\nMy rule.\n",
 			updated:  "- item\n  " + open + "\nnew\n" + close + "\nMy rule.\n",
@@ -223,8 +229,12 @@ func TestInjectMarkdownSection_MentionedMarkersAreUserText(t *testing.T) {
 			if again := InjectMarkdownSection(got, "sdd", "new\n"); again != got {
 				t.Fatalf("second update = %q, want %q", again, got)
 			}
-			if got := InjectMarkdownSection(tt.existing, "sdd", ""); got != tt.removed {
+			got = InjectMarkdownSection(tt.existing, "sdd", "")
+			if got != tt.removed {
 				t.Fatalf("removal = %q, want %q", got, tt.removed)
+			}
+			if again := InjectMarkdownSection(got, "sdd", ""); !strings.Contains(again, "My rule.") {
+				t.Fatalf("second removal lost the rule: %q", again)
 			}
 		})
 	}

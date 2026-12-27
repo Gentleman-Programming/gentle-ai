@@ -234,7 +234,10 @@ func MarkdownSectionBounds(content, sectionID string) (openIdx, closeIdx int) {
 		}
 		openIdx = offset + idx
 		offset = openIdx + len(open)
-		if rest, _, _ := strings.Cut(content[offset:], "\n"); strings.TrimSpace(rest) != "" {
+		// Another copy of the marker is not text: skipping this one would leave it
+		// alone on its line, and so valid, once that copy's block is removed.
+		rest, _, _ := strings.Cut(content[offset:], "\n")
+		if strings.TrimSpace(strings.ReplaceAll(rest, open, "")) != "" {
 			continue
 		}
 		if closeIdx = strings.Index(content[offset:], close); closeIdx >= 0 {
