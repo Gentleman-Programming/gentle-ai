@@ -127,7 +127,7 @@ When multi-agent tools are available, delegate bounded ODD tasks using Codex's n
 - `followup_task` — assign follow-up work and trigger a turn when an existing agent is idle
 - `interrupt_agent` — cancel a running turn only when continuing would be unsafe or wasteful
 
-**Thread budget**: `agents.max_threads = 4`, `agents.max_depth = 2` (set in `~/.codex/config.toml`).
+**Thread budget**: `agents.max_threads = 4`, or the user's `agents.max_concurrent_threads_per_session` when set; `agents.max_depth = 2` (in `~/.codex/config.toml`).
 
 ### Blocking Delegation Contract
 

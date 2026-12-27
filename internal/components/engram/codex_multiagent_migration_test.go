@@ -216,3 +216,57 @@ func TestCodexMultiAgentMigrationIsIdempotent(t *testing.T) {
 		t.Fatalf("second injection changed config bytes:\nfirst:\n%s\nsecond:\n%s", firstContent, secondContent)
 	}
 }
+
+// Codex reads max_threads as an alias of max_concurrent_threads_per_session and
+// rejects a table holding both, so a user who set the current key must never get
+// the alias back.
+func TestCodexSyncNeverWritesBothThreadLimitKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		seed string
+		want string
+	}{
+		{
+			name: "current key only",
+			seed: "[agents]\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\ndefault_subagent_model = \"mine\"\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\ndefault_subagent_model = \"mine\"\n",
+		},
+		{
+			name: "both keys left by an earlier sync",
+			seed: "[agents]\nmax_depth = 2\nmax_threads = 4\nenabled = true\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\n\n[other]\nmax_threads = 9\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\n\n[other]\nmax_threads = 9\n",
+		},
+		{
+			name: "quoted current key",
+			seed: "[agents]\n\"max_concurrent_threads_per_session\" = 8\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\n\"max_concurrent_threads_per_session\" = 8\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			validCodexRuntime(t)
+			home := t.TempDir()
+			configPath := filepath.Join(home, ".codex", "config.toml")
+			writeFile(t, configPath, tt.seed)
+
+			if _, err := Inject(home, codexAdapter()); err != nil {
+				t.Fatalf("first Inject(codex) error = %v", err)
+			}
+			got, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(got), tt.want) {
+				t.Fatalf("config.toml missing:\n%s\ngot:\n%s", tt.want, got)
+			}
+
+			second, err := Inject(home, codexAdapter())
+			if err != nil {
+				t.Fatalf("second Inject(codex) error = %v", err)
+			}
+			if second.Changed {
+				t.Fatal("second Inject(codex) changed = true, want false")
+			}
+		})
+	}
+}

@@ -933,8 +933,17 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		// current key. Fresh installs use the current default-on switch. The V2
 		// feature key, when present, is an explicit user choice and is untouched.
 		withAgents := migrateCodexMultiAgentConfig(existing)
-		withMaxThreads := upsertCodexTableKeyBeforeMCPServers(withAgents, "agents", "max_threads", "4")
-		withMaxDepth := upsertCodexTableKeyBeforeMCPServers(withMaxThreads, "agents", "max_depth", "2")
+		// Codex >=0.145.0 reads max_threads as an alias of
+		// max_concurrent_threads_per_session and rejects a table with both, so a
+		// user's current key replaces the managed one. The default stays on
+		// max_threads because Codex 0.144.0, still supported, knows only that name.
+		var withThreadLimit string
+		if codexTOMLTableHasKey(withAgents, "agents", "max_concurrent_threads_per_session") {
+			withThreadLimit = filemerge.RemoveTOMLTableKeys(withAgents, "agents", []string{"max_threads"})
+		} else {
+			withThreadLimit = upsertCodexTableKeyBeforeMCPServers(withAgents, "agents", "max_threads", "4")
+		}
+		withMaxDepth := upsertCodexTableKeyBeforeMCPServers(withThreadLimit, "agents", "max_depth", "2")
 
 		// Step 2 — top-level instruction-file keys (before the first section header).
 		withInstr := filemerge.UpsertTopLevelTOMLString(withMaxDepth, "model_instructions_file", instructionsPath)

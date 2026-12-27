@@ -20,7 +20,9 @@ the format earlier Gentle AI versions generated. A
 legacy `multi_agent = false` value migrates to `agents.enabled = false` only
 when the current key is absent. Unrelated feature, profile, MCP, and permission
 settings remain untouched. Thread and depth limits retain Gentle AI's existing
-managed defaults.
+managed defaults, except when `[agents]` already sets
+`max_concurrent_threads_per_session`: Codex rejects that key together with its
+older name `max_threads`, so sync keeps your value and removes `max_threads`.
 
 ## V2 caveat
 
