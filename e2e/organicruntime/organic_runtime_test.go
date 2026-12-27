@@ -4133,6 +4133,7 @@ func TestRealAgentOrganicJourneys(t *testing.T) {
 	requireOrganicExecutableVersion(t, "opencode", pinnedOpenCodeVersion)
 	sharedConfig := prepareOpenCodeConfig(t)
 	sharedCache := t.TempDir()
+	prepareOpenCodeRipgrep(t, sharedConfig, sharedCache)
 
 	tests := []struct {
 		name         string
@@ -4571,6 +4572,29 @@ func organicOpenCodeConfig(t *testing.T, serverURL string) string {
 		t.Fatal(err)
 	}
 	return string(encoded)
+}
+
+// prepareOpenCodeRipgrep makes OpenCode download and unpack its own ripgrep into
+// the shared cache. On Windows, doing that during the first journey froze OpenCode
+// for minutes (#6449).
+func prepareOpenCodeRipgrep(t *testing.T, config, cache string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), organicSetupTimeout)
+	defer cancel()
+	command := organicCommandContext(ctx, "opencode", "debug", "rg", "files", "--limit", "1", "--pure", "--print-logs")
+	command.Dir = t.TempDir()
+	command.Env = append(organicEnvironment(t.TempDir()),
+		"XDG_CONFIG_HOME="+config,
+		"XDG_CACHE_HOME="+cache,
+		"OPENCODE_DISABLE_AUTOUPDATE=1",
+		"OPENCODE_DISABLE_MODELS_FETCH=1",
+	)
+	started := time.Now()
+	output, err := command.CombinedOutput()
+	t.Logf("opencode debug rg took %s (%v):\n%s", time.Since(started).Round(time.Millisecond), err, output)
+	if err != nil {
+		t.Fatal("prepare OpenCode's ripgrep")
+	}
 }
 
 func prepareOpenCodeConfig(t *testing.T) string {
