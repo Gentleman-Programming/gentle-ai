@@ -186,6 +186,49 @@ func TestInjectMarkdownSection_MentionedMarkersAreUserText(t *testing.T) {
 		})
 	}
 
+	// Files an earlier sync or an editor left with a marker off its own line.
+	// Neither update nor removal may leave stale guidance or lose the rule.
+	damaged := []struct{ name, existing, updated, removed string }{
+		{
+			name:     "opening marker glued to a sentence by an earlier sync",
+			existing: "Starts with `" + open + "\nold\n" + close + "\nMy rule.\n",
+			updated:  "Starts with `" + open + "\nnew\n" + close + "\nMy rule.\n",
+			removed:  "Starts with `\nMy rule.\n",
+		},
+		{
+			name:     "indented closing marker before a duplicate block",
+			existing: open + "\nold\n " + close + "\nMy rule.\n" + old,
+			updated:  fresh + "My rule.\n\n",
+			removed:  "My rule.\n\n",
+		},
+		{
+			name:     "closing marker glued to the body before a duplicate block",
+			existing: open + "\nold" + close + "\nMy rule.\n" + old,
+			updated:  fresh + "My rule.\n\n",
+			removed:  "My rule.\n\n",
+		},
+		{
+			name:     "indented block",
+			existing: "- item\n  " + open + "\n  old\n  " + close + "\nMy rule.\n",
+			updated:  "- item\n  " + open + "\nnew\n" + close + "\nMy rule.\n",
+			removed:  "- item\n  \nMy rule.\n",
+		},
+	}
+	for _, tt := range damaged {
+		t.Run(tt.name, func(t *testing.T) {
+			got := InjectMarkdownSection(tt.existing, "sdd", "new\n")
+			if got != tt.updated {
+				t.Fatalf("update = %q, want %q", got, tt.updated)
+			}
+			if again := InjectMarkdownSection(got, "sdd", "new\n"); again != got {
+				t.Fatalf("second update = %q, want %q", again, got)
+			}
+			if got := InjectMarkdownSection(tt.existing, "sdd", ""); got != tt.removed {
+				t.Fatalf("removal = %q, want %q", got, tt.removed)
+			}
+		})
+	}
+
 	t.Run("removing the block keeps the sentence", func(t *testing.T) {
 		got := InjectMarkdownSection("Starts with `"+open+"`.\n\nMy rules.\n\n"+old, "sdd", "")
 		if want := "Starts with `" + open + "`.\n\nMy rules.\n"; got != want {

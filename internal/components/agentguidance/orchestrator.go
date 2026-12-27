@@ -492,9 +492,7 @@ func migrateLegacyOrchestratorSection(existing string) string {
 	}
 
 	if !strings.Contains(existing, managedOpenMarker(OrchestratorSectionID)) {
-		openIdx := strings.Index(existing, legacyOpen)
-		closeIdx := strings.Index(existing, legacyClose)
-		if openIdx >= 0 && closeIdx > openIdx {
+		if openIdx, closeIdx := filemerge.MarkdownSectionBounds(existing, legacyOrchestratorSectionID); closeIdx >= 0 {
 			existing = existing[:openIdx] + managedOpenMarker(OrchestratorSectionID) +
 				existing[openIdx+len(legacyOpen):closeIdx] + managedCloseMarker(OrchestratorSectionID) +
 				existing[closeIdx+len(legacyClose):]

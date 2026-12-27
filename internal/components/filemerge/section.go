@@ -219,27 +219,28 @@ func closeMarker(sectionID string) string {
 	return closePrefix + sectionID + markerSuffix
 }
 
-// markerIndex returns the index of the first marker that delimits a section, or
-// -1. Users quote markers in their own sentences, so only one that starts its
-// line counts, as gentle-ai writes them (a byte order mark may precede the
-// first line). Text after an opening marker makes it a sentence too; after a
-// closing marker it may be the user's, appended to a file without a final
-// newline.
-func markerIndex(content, marker string) int {
+// MarkdownSectionBounds returns where the opening and closing markers of the
+// first managed section start, or -1 for a marker that is missing. Users quote
+// markers in their own sentences, so an opening marker counts only when nothing
+// follows it on its line, as gentle-ai has always written it. The section ends
+// at the first closing marker after it, wherever that is: skipping one could
+// reach the next block and take the user's text in between.
+func MarkdownSectionBounds(content, sectionID string) (openIdx, closeIdx int) {
+	open, close := openMarker(sectionID), closeMarker(sectionID)
 	for offset := 0; ; {
-		idx := strings.Index(content[offset:], marker)
+		idx := strings.Index(content[offset:], open)
 		if idx < 0 {
-			return -1
+			return -1, -1
 		}
-		idx += offset
-		offset = idx + len(marker)
-		if before := content[:idx]; before != "" && before != "\ufeff" && !strings.HasSuffix(before, "\n") {
+		openIdx = offset + idx
+		offset = openIdx + len(open)
+		if rest, _, _ := strings.Cut(content[offset:], "\n"); strings.TrimSpace(rest) != "" {
 			continue
 		}
-		rest, _, _ := strings.Cut(content[offset:], "\n")
-		if strings.HasPrefix(marker, closePrefix) || strings.TrimSpace(rest) == "" {
-			return idx
+		if closeIdx = strings.Index(content[offset:], close); closeIdx >= 0 {
+			closeIdx += offset
 		}
+		return openIdx, closeIdx
 	}
 }
 
@@ -257,37 +258,27 @@ func markerIndex(content, marker string) int {
 // All occurrences of orphan markers are removed — not just the first — so that
 // files already corrupted with 20+ duplicate blocks are fully collapsed to a
 // clean state after a single sync run.
-func stripOrphanMarkers(content, open, close string) string {
+func stripOrphanMarkers(content, sectionID string) string {
+	open, close := openMarker(sectionID), closeMarker(sectionID)
 	for {
-		openIdx := markerIndex(content, open)
-		closeIdx := markerIndex(content, close)
+		openIdx, closeIdx := MarkdownSectionBounds(content, sectionID)
+		beforeOpen := content
+		if openIdx >= 0 {
+			beforeOpen = content[:openIdx]
+		}
 
-		switch {
-		case openIdx < 0 && closeIdx < 0:
-			// Neither marker present — nothing to strip.
-			return content
-
-		case openIdx < 0 && closeIdx >= 0:
-			// Orphan closer: closing marker exists but no opener before it.
-			// Remove this closer and loop to catch any remaining orphans.
-			content = content[:closeIdx] + content[closeIdx+len(close):]
-
-		case openIdx >= 0 && closeIdx < 0:
-			// Orphan opener: opening marker exists but no closer follows.
-			// Remove the orphan opener so the caller appends a fresh block.
-			content = content[:openIdx] + content[openIdx+len(open):]
-
-		case closeIdx < openIdx:
-			// Closer appears before opener — the closer is an orphan.
-			// Remove it and loop; the opener may then form a valid pair or
-			// become an orphan opener that gets cleaned up in the next iteration.
-			content = content[:closeIdx] + content[closeIdx+len(close):]
-
-		default:
-			// Both markers present and opener precedes closer — valid pair found.
-			// Stop; the main injection logic will handle the replacement.
+		// Orphan closer: no opener precedes it. One in the middle of a line is
+		// the user quoting it.
+		if orphan := findLineStart(beforeOpen, close); orphan >= 0 {
+			content = content[:orphan] + content[orphan+len(close):]
+			continue
+		}
+		if openIdx < 0 || closeIdx >= 0 {
+			// No section, or a valid pair the main injection logic will replace.
 			return content
 		}
+		// Orphan opener: remove it so the caller appends a fresh block.
+		content = content[:openIdx] + content[openIdx+len(open):]
 	}
 }
 
@@ -307,34 +298,23 @@ func InjectMarkdownSection(existing, sectionID, content string) string {
 
 	// Repair any orphan markers left by previous (buggy) sync runs before
 	// attempting replacement. This is the core fix for issue #301.
-	existing = stripOrphanMarkers(existing, open, close)
+	existing = stripOrphanMarkers(existing, sectionID)
 
-	openIdx := markerIndex(existing, open)
-	closeIdx := markerIndex(existing, close)
-
-	// If both markers are found and in the correct order, replace the section.
-	if openIdx >= 0 && closeIdx >= 0 && closeIdx > openIdx {
+	// If both markers are found, replace the section.
+	if openIdx, closeIdx := MarkdownSectionBounds(existing, sectionID); closeIdx >= 0 {
 		before := existing[:openIdx]
 		after := existing[closeIdx+len(close):]
 
 		var preservedAfter strings.Builder
 		for {
-			duplicateOpen := markerIndex(after, open)
-			if duplicateOpen < 0 {
+			duplicateOpen, duplicateClose := MarkdownSectionBounds(after, sectionID)
+			if duplicateClose < 0 {
 				preservedAfter.WriteString(after)
 				break
 			}
 
-			bodyStart := duplicateOpen + len(open)
-			duplicateCloseOffset := markerIndex(after[bodyStart:], close)
-			if duplicateCloseOffset < 0 {
-				preservedAfter.WriteString(after)
-				break
-			}
-
-			duplicateEnd := bodyStart + duplicateCloseOffset + len(close)
 			preservedAfter.WriteString(after[:duplicateOpen])
-			after = after[duplicateEnd:]
+			after = after[duplicateClose+len(close):]
 		}
 		after = preservedAfter.String()
 
