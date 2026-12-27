@@ -398,6 +398,23 @@ func TestMigrateLegacyOrchestratorSectionKeepsQuotedMarker(t *testing.T) {
 	}
 }
 
+// Leftovers of damaged legacy blocks must not pair up across the user's text.
+func TestMigrateLegacyOrchestratorSectionKeepsTextBetweenDamagedBlocks(t *testing.T) {
+	t.Parallel()
+
+	const legacyClose = "<!-- /gentle-ai:sdd-orchestrator -->"
+	block := legacyOrchestratorOpenMarker + "\nold\n" + legacyClose + "\n"
+	existing := legacyClose + "\n" + legacyOrchestratorOpenMarker + " " + block + "My rule.\n" + block
+
+	got := existing
+	for range 2 {
+		got = injectOrchestratorSection(got, "new\n")
+		if !strings.Contains(got, "My rule.\n") || strings.Contains(got, "old") || strings.Count(got, orchestratorOpenMarker) != 1 {
+			t.Fatalf("injectOrchestratorSection() = %q, want the user's rule and one current block", got)
+		}
+	}
+}
+
 // A prompt that already carries the current block and a stale legacy copy (for
 // example, restored from an old backup) converges on exactly one block.
 func TestInjectRoutingDropsLegacyOrchestratorBesideCurrentBlock(t *testing.T) {
