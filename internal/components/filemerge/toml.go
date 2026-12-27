@@ -240,7 +240,7 @@ func RemoveTOMLTableKeys(content, section string, keys []string) string {
 		if inSection {
 			removeLine := false
 			for key := range removeKeys {
-				if strings.HasPrefix(trimmed, key+" ") || strings.HasPrefix(trimmed, key+"=") {
+				if isTOMLKeyAssignment(trimmed, key) {
 					removeLine = true
 					break
 				}

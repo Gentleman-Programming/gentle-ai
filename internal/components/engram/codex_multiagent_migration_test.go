@@ -242,7 +242,7 @@ func TestCodexSyncNeverWritesBothThreadLimitKeys(t *testing.T) {
 			want: "[agents]\nmax_depth = 2\nenabled = true\n\"max_concurrent_threads_per_session\" = 8\n",
 		},
 	}
-	for _, legacy := range []string{`"max_threads" = 4`, `'max_threads' = 4`, "max_threads\t= 4"} {
+	for _, legacy := range []string{`"max_threads" = 4`, `'max_threads'=4`, "max_threads\t\t= 4", "\"max_threads\"\t= 4", "'max_threads' \t=4"} {
 		tests = append(tests, struct{ name, seed, want string }{
 			name: "legacy key written as " + legacy,
 			seed: "[agents]\nmax_concurrent_threads_per_session = 8\n" + legacy + "\n",
