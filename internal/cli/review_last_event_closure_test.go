@@ -1452,27 +1452,11 @@ func continuationProbeStart(t *testing.T, selectors []string) ReviewIntegrationS
 		t.Fatalf("selector STATUS did not offer a fresh START: %+v", status.NextTransition)
 	}
 	args := continuationProbeExecutionArgs(t, status.NextTransition.Execute, "review.start")
-	grantArgs := continuationProbeGrantArgs(t, continuationProbeMustRun(t, args))
-	started := decodeNegotiatedReviewStart(t, continuationProbeMustRun(t, grantArgs))
+	started := decodeNegotiatedReviewStart(t, continuationProbeMustRun(t, args))
 	if started.State != reviewtransaction.StateReviewing || !reflect.DeepEqual(started.SelectedLenses, []string{reviewtransaction.LensRisk, reviewtransaction.LensReliability}) || started.RepositoryContext == nil {
 		t.Fatalf("START did not create the requested reviewing authority: %+v", started)
 	}
 	return started
-}
-
-func continuationProbeGrantArgs(t *testing.T, output []byte) []string {
-	t.Helper()
-	consent := decodeConsentQuestion(t, output)
-	if consent.Schema != ReviewIntegrationConsentSchemaV3 {
-		t.Fatalf("expected consent relay: %s", output)
-	}
-	for _, choice := range consent.Choices {
-		if choice.Answer == "granted" {
-			return invocationArgs(t, choice.Invocation)
-		}
-	}
-	t.Fatalf("consent relay did not offer a grant: %s", output)
-	return nil
 }
 
 func continuationProbeReviewerCaptures(t *testing.T, started ReviewIntegrationStartResult, location string) reviewLastEventClosureResult {

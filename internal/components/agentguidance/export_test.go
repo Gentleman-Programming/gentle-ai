@@ -43,8 +43,8 @@ func SetReviewContractSource(source ReviewContractSource) {
 // receipt-driven development, and no template tokens.
 //
 // A runtime outside model.SupportsReceiptDrivenDevelopment receives ODD only:
-// the provider defect handoff (which exists to settle the review consent
-// envelope) and the review lifecycle are removed, and the verification and
+// the provider defect handoff (which exists to settle a failed native
+// review) and the review lifecycle are removed, and the verification and
 // checking contracts take their ODD-only form. A render that would still carry
 // review wording fails closed.
 //

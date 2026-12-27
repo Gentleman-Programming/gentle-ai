@@ -33,10 +33,9 @@ type reviewNarrationEmission struct {
 
 // reviewNarrationRegistry is the closed, growable set of narration sources
 // design.md Duty 4 enforces for this change (the "enforced subset"): the
-// review_next_transition.go stop reason codes (Tier C, keyed "stop:<code>"),
-// the one-time consent-prompt vocabulary from review_mode.go (Tier A, keyed
-// "consent:<name>"), and stream 3's escalation accounting statement (Tier A,
-// keyed "escalation:accounting"). Phase 5 adds one more Tier C entry for the
+// review_next_transition.go stop reason codes (Tier C, keyed "stop:<code>")
+// and stream 3's escalation accounting statement (Tier A, keyed
+// "escalation:accounting"). Phase 5 adds one more Tier C entry for the
 // tool-fault defect-report companion clause (keyed "defect_report:<name>").
 // Full internal/cli refusal coverage (~200 more errors.New sites) is a
 // separate change.
@@ -44,20 +43,16 @@ type reviewNarrationEmission struct {
 // Growth rule: TestReviewNarrationRegistryCoversEveryStopReasonCode fails
 // closed, in both directions, on any drift between this map's "stop:" keys
 // and the literal reviewStopTransition("...") call sites in
-// review_next_transition.go. The consent-prompt and escalation sources are a
-// small, closed, already-fully-enumerated set; TestNarrationTierAAndCBanInternalVocabulary
-// still runs over every entry here regardless of source.
+// review_next_transition.go. The escalation source is already fully
+// enumerated; TestNarrationTierAAndCBanInternalVocabulary still runs over
+// every entry here regardless of source.
 var reviewNarrationRegistry = buildReviewNarrationRegistry()
 
 func buildReviewNarrationRegistry() map[string]reviewNarrationEmission {
-	registry := make(map[string]reviewNarrationEmission, len(reviewStopReasonNarration)+len(reviewConsentPromptNarration)+1)
+	registry := make(map[string]reviewNarrationEmission, len(reviewStopReasonNarration)+2)
 	for code, statement := range reviewStopReasonNarration {
 		id := "stop:" + code
 		registry[id] = reviewNarrationEmission{ID: id, Tier: reviewNarrationTierC, Statement: statement}
-	}
-	for name, statement := range reviewConsentPromptNarration {
-		id := "consent:" + name
-		registry[id] = reviewNarrationEmission{ID: id, Tier: reviewNarrationTierA, Statement: statement}
 	}
 	// A representative rendering proves the template itself stays
 	// vocabulary-clean; the real call site (sddstatus/review_gate.go) fills
@@ -181,24 +176,6 @@ var reviewStopReasonNarration = map[string]string{
 		reviewModeDisableCloneCaveat + " to deliver under ordinary repository policy instead.",
 }
 
-// reviewConsentPromptNarration registers the one-time RDD consent prompt's
-// vocabulary (review_mode.go) as Tier A: it already speaks confidently in
-// domain terms and is the one ceremony the happy path shows. Values are the
-// existing production constants themselves, not copies, so this registry can
-// never drift from what actually prints.
-var reviewConsentPromptNarration = map[string]string{
-	"headline":          reviewConsentHeadline,
-	"value":             reviewConsentValue,
-	"answers":           reviewConsentAnswers,
-	"off_path":          reviewConsentOffPath,
-	"question":          reviewConsentQuestion,
-	"medium_reason":     reviewConsentMediumReason,
-	"skipped_notice":    reviewConsentSkippedNotice,
-	"unreadable_notice": reviewConsentUnreadableNotice,
-	"unknown_notice":    reviewConsentUnknownNotice,
-	"declined_notice":   reviewConsentDeclinedNotice,
-}
-
 // reviewNarrationBannedVocabulary is the internal-architecture vocabulary
 // spec "Three-Tier Narration Contract" bans from the human surface: "those
 // identifiers appear only in negotiated/JSON envelopes, never on the human
@@ -238,9 +215,6 @@ func reviewNarrationContainsWord(lowered, word string) bool {
 // There is deliberately no stderr emission machinery here anymore: a
 // successful negotiated operation is machine-readable end to end (gentle-pi
 // fails closed on any stderr a successful native process writes). The
-// registered statements above stay live two ways. The Tier C stop statements
-// are contract data cross-validated against the live stop-code emitter in
+// registered statements above stay live as contract data: the Tier C stop
+// statements are cross-validated against the live stop-code emitter in
 // review_next_transition.go by review_narration_test.go (the bijection test).
-// The Tier A consent prompt remains production-emitted through the
-// interactive console ceremony in review_mode.go, proven reachable by
-// TestNegotiatedStartUndeclaredInteractiveKeepsConsentCeremony.

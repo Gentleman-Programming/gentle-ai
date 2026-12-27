@@ -23,7 +23,7 @@ func TestVerifierReviewDueContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !model.SupportsReceiptDrivenDevelopment(a.ID) {
-				for _, bad := range []string{"review_due", "gentle-ai review mode", "Medium/high relays"} {
+				for _, bad := range []string{"review_due", "gentle-ai review mode", "Medium/high runs"} {
 					if strings.Contains(text, bad) {
 						t.Errorf("non-RDD guidance carries %q", bad)
 					}
@@ -37,18 +37,19 @@ func TestVerifierReviewDueContract(t *testing.T) {
 				"assess the open slice first. Review the pending slice only when `review_due` is true or the user explicitly asks; otherwise preserve the pending boundary and proceed without starting review",
 				"A task boundary neither authorizes review nor advances a reviewed boundary",
 				"report the missing assessment proof; never infer `review_due` or construct a preflight transition",
-				"Medium/high relays the existing candidate consent only when `review_due` is true or the user explicitly asks",
-				"native review runs only on grant; a decline continues under ordinary policy",
+				"Medium/high runs the native review only when `review_due` is true or the user explicitly asks",
+				"it starts without asking whether to review",
+				"When the user leaves this candidate unreviewed, obey and continue under ordinary policy",
 				"Follow native continuations and authority without bypassing gates",
 				"When RDD is disabled, do not start or prompt for RDD; ordinary checks remain",
-				"Candidate consent remains separate from the mode default",
+				"While it is on, a review that is due runs without asking and uses models",
 				"Never toggle the mode automatically",
 			} {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q", want)
 				}
 			}
-			for _, bad := range []string{"close the open slice first, assessing and reviewing", "so the high-risk commit is then reviewed alone against the new boundary", "treat the commit as due", "Medium/high relays the existing candidate consent and follows"} {
+			for _, bad := range []string{"close the open slice first, assessing and reviewing", "so the high-risk commit is then reviewed alone against the new boundary", "treat the commit as due", "Medium/high relays the existing candidate consent"} {
 				if strings.Contains(text, bad) {
 					t.Errorf("unconditional review route %q", bad)
 				}
@@ -149,15 +150,16 @@ func TestVerifierReviewDueCarriers(t *testing.T) {
 	}
 }
 
-// S1-S2: unchanged Pi entry contract still owns facade authority and consent.
+// S1-S2: unchanged Pi entry contract still owns facade authority, and START asks nothing.
 func TestVerifierReviewDuePiLedger(t *testing.T) {
 	text := assets.MustRead("skills/_shared/review-ledger-contract-pi.md")
 	for _, want := range []string{
 		"only when its `reviewDue` is true (high risk) or the user explicitly asks for a review of this candidate; otherwise do not start one",
 		"The facade returns the only offered START route; do not infer, reconstruct, or replace it",
-		"Global RDD enabled permits review; it never grants consent for this candidate",
-		"Submit exactly the human's choice",
-		"a decline is candidate-scoped and is not the kill switch",
+		"never ask whether to review a candidate",
+		"When the user leaves this candidate unreviewed, obey and do not start it",
+		"That is candidate-scoped and is not the kill switch",
+		"Destructive or maintenance authorizations (reset, recover, abandon) still ask",
 		"Only the exact provider-issued acknowledgement continuation burns approved authority",
 	} {
 		if !strings.Contains(text, want) {

@@ -1068,23 +1068,6 @@ func TestSelfUpdate_YesEnvVar_AutoAccepts(t *testing.T) {
 	}
 }
 
-// TestSelfUpdate_NoSelfUpdate_StillSkips_Slice5 verifies that GENTLE_AI_NO_SELF_UPDATE
-// continues to work after slice 5 changes. Task 5.7 guard.
-func TestSelfUpdate_NoSelfUpdate_StillSkips_Slice5(t *testing.T) {
-	setEnv(t, envNoSelfUpdate, "1")
-	unsetEnv(t, envSelfUpdateDone)
-
-	stubs := swapSelfUpdateDeps(t, nil, upgrade.UpgradeReport{})
-
-	err := selfUpdate(context.Background(), "1.8.0", stubProfile(), io.Discard)
-	if err != nil {
-		t.Fatalf("selfUpdate returned error: %v", err)
-	}
-	if stubs.checkCalled != 0 {
-		t.Errorf("checkCalled = %d, want 0 (GENTLE_AI_NO_SELF_UPDATE must still skip)", stubs.checkCalled)
-	}
-}
-
 // containsSubstring reports whether s contains substr (case-insensitive not needed here).
 func containsSubstring(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && strings.Contains(s, substr))

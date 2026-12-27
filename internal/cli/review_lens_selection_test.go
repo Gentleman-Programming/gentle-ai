@@ -142,20 +142,6 @@ func TestReviewStartRefusesRepeatedLensSelection(t *testing.T) {
 	}
 }
 
-// TestReviewConsentFollowUpKeepsLensSelection proves the relayed consent
-// answer reruns START with the same selection, never silently without it.
-func TestReviewConsentFollowUpKeepsLensSelection(t *testing.T) {
-	if reviewLensSelectionFollowUpArguments(nil) != "" {
-		t.Fatal("absent selection changed the consent follow-up")
-	}
-	got := reviewLensSelectionFollowUpArguments(&reviewLensSelection{
-		Lenses: []string{reviewtransaction.LensRisk, reviewtransaction.LensReliability}, Reason: "token parsing changed",
-	})
-	if got != " --lenses review-risk,review-reliability --lenses-reason 'token parsing changed'" {
-		t.Fatalf("consent follow-up selection = %q", got)
-	}
-}
-
 // TestReviewRecoverInheritsLensSelection proves recovery, which re-assesses
 // risk, keeps the predecessor's selection and reason instead of falling back
 // to the tier default.
@@ -234,15 +220,6 @@ func TestReviewStatusPreflightCarriesLensSelectionIntoStart(t *testing.T) {
 	var output bytes.Buffer
 	if err := RunReview(startPreflightTokens(status), &output); err != nil {
 		t.Fatal(negotiatedReviewStartFailure(err, output.String()))
-	}
-	var question ReviewIntegrationConsentResult
-	decodeStrictReviewJSON(t, output.Bytes(), &question)
-	if question.Action == "consent_required" {
-		words := reviewShellWords(t, question.Choices[0].Invocation)
-		output.Reset()
-		if err := RunReview(words[2:], &output); err != nil {
-			t.Fatal(negotiatedReviewStartFailure(err, output.String()))
-		}
 	}
 	started := decodeNegotiatedReviewStart(t, output.Bytes())
 	want := []string{reviewtransaction.LensRisk, reviewtransaction.LensReadability}

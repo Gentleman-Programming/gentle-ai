@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
+func TestCommittedStartChecksLensBudgetBeforeStarting(t *testing.T) {
 	home := reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
@@ -24,13 +24,12 @@ func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
 
 	// Granting the exact candidate is a control: even before the fix it
 	// reaches the existing budget check and must not create authority.
-	for _, mode := range []string{"relay", "granted", "interactive"} {
+	for _, mode := range []string{"relay", "granted", "undeclared"} {
 		t.Run(mode, func(t *testing.T) {
 			startArgs := args
-			if mode != "interactive" {
+			if mode != "undeclared" {
 				startArgs = append(append([]string(nil), args...), "--consent", mode)
 			}
-			console := stubReviewConsole(t, mode == "interactive", "1\n")
 			stderr := captureReviewProcessStderr(t)
 			store := filepath.Dir(reviewCLIAuthorityRoot(t, repo))
 			storeBefore := snapshotAuthorityTree(t, store)
@@ -40,9 +39,6 @@ func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
 			err := RunReview(startArgs, &stdout)
 			if got := stderr(); got != "" {
 				t.Errorf("START wrote to stderr: %q", got)
-			}
-			if console.Len() != 0 {
-				t.Errorf("START prompted on the console before refusing: %q", console.String())
 			}
 			if snapshotAuthorityTree(t, store) != storeBefore || snapshotAuthorityTree(t, home) != homeBefore {
 				t.Error("over-budget START wrote review state")
@@ -73,20 +69,16 @@ func TestCommittedStartChecksLensBudgetBeforeConsent(t *testing.T) {
 				if status.NextTransition == nil || status.NextTransition.Execute == nil {
 					t.Fatalf("printed STATUS did not offer START: %s", &statusOut)
 				}
-				questionOut := runConsentRelayStart(t, invocationArgs(t, status.NextTransition.Execute.Command))
-				question := decodeConsentQuestion(t, questionOut.Bytes())
-				if err := question.Validate(); err != nil || question.Action != "consent_required" || !question.Blocking || question.ChangedFiles != 1 {
-					t.Fatalf("under-budget START did not relay consent for the smaller candidate: %v\n%s", err, questionOut)
-				}
-				if console.Len() != 0 || snapshotAuthorityTree(t, store) != storeBefore || snapshotAuthorityTree(t, home) != homeBefore {
-					t.Fatal("under-budget relay START prompted directly or wrote review state")
+				startOut := runConsentRelayStart(t, invocationArgs(t, status.NextTransition.Execute.Command))
+				if started := decodeNegotiatedReviewStart(t, startOut.Bytes()); started.Action != "created" || started.ChangedFiles != 1 {
+					t.Fatalf("under-budget START did not review the smaller candidate: %s", startOut)
 				}
 			}
 		})
 	}
 }
 
-func TestLiveStartChecksLensBudgetBeforeConsent(t *testing.T) {
+func TestLiveStartChecksLensBudgetBeforeStarting(t *testing.T) {
 	for _, tc := range []struct {
 		name, projection, statusXY string
 	}{
@@ -108,7 +100,6 @@ func TestLiveStartChecksLensBudgetBeforeConsent(t *testing.T) {
 				"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo,
 				"--projection", tc.projection, "--lineage", "review-live-budget-before-consent", "--consent", "relay",
 			})
-			console := stubReviewConsole(t, true, "1\n")
 			stderr := captureReviewProcessStderr(t)
 			store := filepath.Dir(reviewCLIAuthorityRoot(t, repo))
 			storeBefore := snapshotAuthorityTree(t, store)
@@ -133,9 +124,6 @@ func TestLiveStartChecksLensBudgetBeforeConsent(t *testing.T) {
 			if got := stderr(); got != "" {
 				t.Errorf("START wrote to stderr: %q", got)
 			}
-			if console.Len() != 0 {
-				t.Errorf("START prompted on the console before refusing: %q", console.String())
-			}
 			if snapshotAuthorityTree(t, store) != storeBefore || snapshotAuthorityTree(t, home) != homeBefore {
 				t.Error("over-budget START wrote review state")
 			}
@@ -157,10 +145,6 @@ func TestLiveStartChecksLensBudgetBeforeConsent(t *testing.T) {
 
 func requireStartLensBudgetRefusal(t *testing.T, err error, stdout []byte) ReviewIntegrationFailure {
 	t.Helper()
-	if bytes.Contains(stdout, []byte(`"consent_required"`)) {
-		question := decodeConsentQuestion(t, stdout)
-		t.Fatalf("START requested consent before refusing: schema=%s blocking=%t risk=%s error=%v", question.Schema, question.Blocking, question.RiskLevel, err)
-	}
 	var failure *ReviewIntegrationFailureError
 	if !errors.As(err, &failure) {
 		t.Fatalf("START = %v, want a typed budget refusal; stdout: %s", err, stdout)

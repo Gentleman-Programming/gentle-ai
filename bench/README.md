@@ -98,9 +98,8 @@ works with any agent or harness.
 
 **Shim fidelity rule.** A stream that is a character device (a terminal, and
 also `/dev/null`) is passed through untouched instead of being teed. Replacing
-it with a pipe would flip `gentle-ai`'s own interactivity check — it decides
-whether to ask the consent question by testing whether stdin *and* stderr are
-character devices — and a benchmark that changes the thing it measures is
+it with a pipe would flip `gentle-ai`'s own interactivity check — it tests
+whether stdin *and* stderr are character devices — and a benchmark that changes the thing it measures is
 worthless. The cost is that such invocations are recorded with
 `stdout_captured: false` / `stderr_captured: false`, and the dimensions that
 depend on them become `null` rather than a guess.
@@ -109,7 +108,7 @@ depend on them become `null` rather than a guess.
 
 | # | Dimension | What it counts | How |
 |---|---|---|---|
-| 1 | `human_prompts` | Times the flow would stop to ask a human | Runs non-TTY. `gentle-ai` prints a consent-skipped notice on **stderr** when it would have asked; the benchmark counts occurrences of that exact string. |
+| 1 | `human_prompts` | Times the flow would stop to ask a human | Runs non-TTY. Builds from before START stopped asking print a consent-skipped notice on **stderr** when they would have asked; the benchmark counts occurrences of that exact string. Newer builds never ask, so they count 0. |
 | 2 | `manual_tokens` | Steps needing a hand-assembled authorization | Invocations whose argv carries a non-empty `--maintainer-authorization`. Both `--flag value` and `--flag=value`. |
 | 3 | `commands_to_completion` | Binary invocations from start to terminal state | Every product invocation the journey issues. Benchmark instrumentation (capability probes) is **not** counted. |
 | 4 | `blocks` | Every non-zero exit or denial, in five buckets | See the classifier below. |
@@ -277,10 +276,9 @@ invents a metric is worse than one that admits a gap.
    itself.
 
 2. **`human_prompts` never counts a real prompt.** Runs are non-TTY by
-   construction, so what is counted is the consent-skipped stderr notice: the
-   number of times the tool **would have asked**. The interactive question
-   itself (testing-guide flow 5) needs a real terminal and a human answer, and
-   is therefore outside what this benchmark can drive. It is not in the corpus.
+   construction, so what is counted is the consent-skipped stderr notice of builds that still
+   asked: the number of times the tool **would have asked**. Current builds
+   start a due review without asking and count 0.
 
 3. **`human_surface_bytes` is `null` for terminal streams.** See the shim
    fidelity rule above. In driven mode it is always measured.
@@ -577,7 +575,7 @@ and every native authority state is reached through the measured binary.
 | `j47-disabled-mode-archives-discovered-invalidated-receipt` | enabled discovered invalidation, disabled/unmanaged archive without allow, explicit invalid receipt control, and re-enabled enforcement | issue #2128 |
 | `j48-recovered-workspace-preserves-full-candidate-scope` | two-path workspace candidate, strict-subset correction, complete terminal and recovered scope, immediate pre-commit allow, byte/path drift controls | issue #2090 |
 | `j49-status-without-cwd-honors-kill-switch` | clone-local mode disabled, explicit-CWD control, omitted-CWD status using the same repository identity, disabled/unmanaged archive without approval | issue #2129 |
-| `j50-candidate-decline-preserves-frozen-delivery-identity` | status-derived v2 consent relay and decline, exact non-authorizing delivery identity, clean authority inventory, release and byte/path drift controls | issue #2045 |
+| `j50-candidate-decline-preserves-frozen-delivery-identity` | status-derived v2 START declined for one candidate, exact non-authorizing delivery identity, clean authority inventory, release and byte/path drift controls | issue #2045 |
 | `j51-unrelated-noop-authority-keeps-composed-delivery` | two approved delivered segments, recorded composed pre-PR span, unrelated clean approved no-op, identical composed span afterward | issue #2125 |
 
 `j44` proves the linked checkout/common-dir topology and remote baseline before

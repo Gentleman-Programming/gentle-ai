@@ -50,21 +50,15 @@ func (b *battery) runAdvisoryLane() {
 		b.fail(advisoryLane, "negotiated status", fmt.Sprintf("exit=%d %s", code, firstLine(stderr)))
 		return
 	}
-	consent, stderr, _ := b.runJSON("consent", repo,
+	startDoc, stderr, code := b.runJSON("start", repo,
 		"review", "start", "--contract", reviewContract, "--cwd", repo,
 		"--target", target, "--projection", "workspace", "--agent", "claude-code", "--consent", "relay")
-	granted := grantedInvocation(consent)
-	if granted == "" {
-		b.fail(advisoryLane, "consent granted round-trip", fmt.Sprintf("no granted invocation in envelope; %s", firstLine(stderr)))
-		return
-	}
-	startDoc, stderr, code := b.runCommandLine("start", repo, granted)
 	if code != 0 || getString(startDoc, "state") != "reviewing" || len(getSlice(startDoc, "selected_lenses")) != 1 {
-		b.fail(advisoryLane, "consent granted round-trip", fmt.Sprintf("exit=%d state=%q %s", code, getString(startDoc, "state"), firstLine(stderr)))
+		b.fail(advisoryLane, "START without a question", fmt.Sprintf("exit=%d state=%q %s", code, getString(startDoc, "state"), firstLine(stderr)))
 		return
 	}
 	if err := b.rememberStarted(repo, target, startDoc); err != nil {
-		b.fail(advisoryLane, "consent granted round-trip", err.Error())
+		b.fail(advisoryLane, "START without a question", err.Error())
 		return
 	}
 

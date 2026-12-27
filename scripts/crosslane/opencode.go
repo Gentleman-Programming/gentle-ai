@@ -438,21 +438,6 @@ func (b *battery) runHookCase(harnessDir string, c harnessCase) (harnessResult, 
 	return result, nil
 }
 
-// grantedInvocation extracts the provider-owned granted choice invocation.
-func grantedInvocation(consent map[string]any) string {
-	for _, raw := range getSlice(consent, "choices") {
-		choice, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if choice["answer"] == "granted" {
-			invocation, _ := choice["invocation"].(string)
-			return invocation
-		}
-	}
-	return ""
-}
-
 // providerTask returns the exact opaque Task fields Go published on one
 // collect input. The cross-lane host must not infer either field from arguments
 // or artifact metadata.

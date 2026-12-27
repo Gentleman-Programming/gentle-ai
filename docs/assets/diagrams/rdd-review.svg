@@ -61,7 +61,7 @@
   <text x="544" y="340" font-size="10.5" font-weight="700" letter-spacing="1.2" text-anchor="middle" fill="#D7A0B8">MEDIUM</text>
   <text x="610" y="342" font-size="17" font-weight="600" fill="#F7ECF2">One focused lens</text>
   <text x="610" y="366" font-size="12" fill="#9C8391">A single reviewer on the frozen candidate.</text>
-  <text x="610" y="386" font-size="11.5" fill="#7E6672">You are asked for consent before it runs</text>
+  <text x="610" y="386" font-size="11.5" fill="#7E6672">Starts without asking while RDD is on</text>
 
   <rect x="478" y="420" width="442" height="104" rx="16" fill="#241A22" stroke="#F095C8" stroke-opacity="0.5"/>
   <rect x="498" y="442" width="92" height="26" rx="13" fill="#4A2233" stroke="#F095C8"/>

@@ -12,7 +12,7 @@
 #               emulated Task hook surface with HOST-assembled binding frames
 #               (lens frame and validator role frame).
 #   claude    - one low-risk full lifecycle to gate allow, plus one medium
-#               candidate consent/v3 round-trip; --with-model additionally
+#               candidate START without a question; --with-model additionally
 #               runs the real compiled claude-code reviewer runtime.
 #   advisory  - the middle path: a medium candidate reviewed into one WARNING
 #               and one SUGGESTION must reach an approved receipt that

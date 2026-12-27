@@ -308,8 +308,8 @@ func reviewStopHookAuthorityUnsupported(err error) bool {
 // reviewStopHookReasonText composes the one-paragraph reminder Claude Code
 // reads back. It names the unreviewed candidate, the entry-rule obligation,
 // the canonical selectorless STATUS command, the exact START STATUS returned
-// (carrying --consent=relay), the lossless-relay instruction for any consent
-// envelope that START returns, and the once-per-candidate scope of this hook.
+// (carrying --consent=relay), that this START asks nothing, and the
+// once-per-candidate scope of this hook.
 func reviewStopHookReasonText(targetIdentity, root, runtimeAgent, startCommand string) string {
 	statusCommand := fmt.Sprintf("gentle-ai review status --cwd %s --contract %s --agent %s --next-transition", root, ReviewIntegrationContractV2, runtimeAgent)
 	return strings.Join([]string{
@@ -317,7 +317,7 @@ func reviewStopHookReasonText(targetIdentity, root, runtimeAgent, startCommand s
 		"By the review contract entry rule, you must run the selectorless STATUS preflight below and route only from its returned next_transition before reporting completion; never infer a command from prose or a stale reply.",
 		"Run: " + statusCommand,
 		"STATUS returned this exact provider-issued START (carrying --consent=relay); run it unchanged: " + startCommand,
-		"If that START returns a consent envelope, relay it to the human losslessly and never answer it on the human's behalf.",
+		"That START begins the review directly; do not ask whether to review. Do not run it only when the user left this candidate without review.",
 		"This hook never runs review start itself, and it reminds once per session and candidate.",
 	}, "\n")
 }

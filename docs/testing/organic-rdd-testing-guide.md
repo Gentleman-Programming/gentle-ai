@@ -69,7 +69,7 @@ The binaries are on the prerelease page: **https://github.com/Gentleman-Programm
 ### Flow 2: Kill switch
 
 1. [ ] `gentle-ai review mode status --cwd $HOME/demo --json` → **Expected**: effective `on`, source `default`, with both sources unset — receipt-driven development defaults to ON without persisting a user decision. This check requires a fresh home and clone with no explicit preference.
-2. [ ] Repeat `status` → **Expected**: the same unset sources and default ON; read-only status must not save a preference. Candidate consent remains separate from this mode default.
+2. [ ] Repeat `status` → **Expected**: the same unset sources and default ON; read-only status must not save a preference. While the mode is on, a review that is due starts without asking.
 3. [ ] `gentle-ai review mode enable --scope global --cwd $HOME/demo` then `status` → **Expected**: effective `on`, source `global`.
 4. [ ] `gentle-ai review mode disable --cwd $HOME/demo` → **Expected**: it confirms reviews are off.
 5. [ ] `status` again → **Expected**: effective `off`, source `global` (an explicit off, not the default).
@@ -96,14 +96,11 @@ The binaries are on the prerelease page: **https://github.com/Gentleman-Programm
 2. [ ] `review start` → **Expected**: `risk_level: high`, 4 lenses, and `risk_evidence` naming the reason (e.g. `"authentication in internal/auth/session.go"`).
 3. [ ] Commit that (`git commit -am "auth"`). Generate 1000+ lines of text across several `.md` files, `git add *.md`, `review start` → **Expected**: `low`, 0 lenses. It does NOT escalate on size.
 
-### Flow 5: The consent question (needs a real terminal)
+### Flow 5: START never asks
 
-1. [ ] With a tier 1/2 change ready, `review start` in an interactive terminal → **Expected**: **two** options — `1) Run the review now` / `2) Not now, just this once` — and a final line naming `gentle-ai review mode disable`. **There is no option 3.**
-2. [ ] Answer `2` → **Expected**: it does not review this candidate.
-3. [ ] ANOTHER change and `review start` → **Expected**: it asks again.
-4. [ ] Answer `1` → **Expected**: it reviews, and the next change no longer asks.
-
-**If you are driving this from a script or an agent**: the answer is read as one whole line, so it must end with a newline. Sending the bare character `2` over a pseudo-terminal is echoed but never completes the read, and the command waits until your harness kills it. Send `2\n`. There is no timeout on this prompt, so a missing newline looks exactly like a hang.
+1. [ ] With a tier 1/2 change ready, `review start` in an interactive terminal → **Expected**: the review starts. There is no question.
+2. [ ] ANOTHER change and `review start` with stdin and stderr redirected → **Expected**: the same result, with no notice on stderr.
+3. [ ] ANOTHER change, with any new file staged, and the START command that `review status --contract gentle-ai.review-integration/v2 --next-transition` prints, changing `--consent=relay` to `--consent=declined` → **Expected**: `"action": "declined"`; that candidate is not reviewed and review mode does not change.
 
 ### Flow 6: Delivery stays ordinary unmanaged
 
@@ -616,7 +613,7 @@ behavior.
 
 ## How to measure properly (read this before reporting)
 
-Six things that made earlier reports measure the wrong thing. They are not bugs, they are environment traps:
+Five things that made earlier reports measure the wrong thing. They are not bugs, they are environment traps:
 
 **Never write command output inside the repository under test.** The review target is derived from the workspace snapshot, so `gentle-ai ... > out.txt` run from inside the repo adds an untracked file and changes the very thing being measured. A transition proposed before the redirect no longer matches after it, and you get a refusal that has nothing to do with what you were testing. Keep a separate directory:
 
@@ -627,14 +624,6 @@ gentle-ai review start --cwd . > /tmp/rdd-out/o.txt 2> /tmp/rdd-out/e.txt
 ```
 
 This one cost the maintainer an hour of chasing a defect that was his own redirect. Flow 24 turns it into a deliberate test instead.
-
-**If an agent runs it, set `CI=1`.** The consent question only shows up when there is a real terminal. Many agent harnesses allocate a pseudo-terminal, so the tool asks… and nobody answers: the shell hangs until it is killed, and the flow ends up as PARTIAL for a reason that is not the product's.
-
-```
-CI=1 gentle-ai review start
-```
-
-With `CI=1` the tool reviews anyway and warns on stderr that it did not ask. It is the same path CI already uses. **Exception: Flow 5 is precisely the test for the question**, so that one needs a real terminal and does not take `CI=1`; if your environment does not have one, mark it N/A.
 
 **Exit codes get lost through a pipe.** In bash, `$?` gives you the status of the **last command in the pipeline**, not the binary's. If you run `gentle-ai ... | tee log.txt`, `$?` is `tee`'s and it is always 0. In PowerShell, `$LASTEXITCODE` does give you the binary's, and that is why the same case "behaved differently" between Windows and Linux. To measure properly:
 

@@ -32,7 +32,7 @@ func TestPortableBranchPRRepositoryPolicy(t *testing.T) {
 			t.Errorf("portable skill imposes repository-specific gate %q", universal)
 		}
 	}
-	taxonomyTerms(t, text, "name: branch-pr\n", "current direct human instruction", "native RDD consent")
+	taxonomyTerms(t, text, "name: branch-pr\n", "current direct human instruction")
 }
 
 func TestIssueCreationRepositoryFormats(t *testing.T) {
