@@ -939,7 +939,8 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		// max_threads because Codex 0.144.0, still supported, knows only that name.
 		var withThreadLimit string
 		if codexTOMLTableHasKey(withAgents, "agents", "max_concurrent_threads_per_session") {
-			withThreadLimit = filemerge.RemoveTOMLTableKeys(withAgents, "agents", []string{"max_threads"})
+			// RemoveTOMLTableKeys matches a key as spelled, so name every spelling.
+			withThreadLimit = filemerge.RemoveTOMLTableKeys(withAgents, "agents", []string{"max_threads", "max_threads\t", `"max_threads"`, `'max_threads'`})
 		} else {
 			withThreadLimit = upsertCodexTableKeyBeforeMCPServers(withAgents, "agents", "max_threads", "4")
 		}
