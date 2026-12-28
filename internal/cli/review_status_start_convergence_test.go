@@ -159,12 +159,8 @@ func TestNegotiatedStatusNeverOffersAStartItsOwnPreflightRefuses(t *testing.T) {
 				}
 			}
 			// The contract requires executing the returned tokens unchanged,
-			// so that is exactly what the property does. A medium-risk START
-			// answers with the consent/v3 envelope first; the property then
-			// runs the granted choice's exact invocation, which is precisely
-			// the flow #2017 reports diverging: consent consumed, then START
-			// resolving a different scope than the one consented to.
-			text := runReviewStartFollowingConsent(t, tokens)
+			// so that is exactly what the property does.
+			text := runOfferedReviewStart(t, tokens)
 			if strings.Contains(text, `"phase": "preflight"`) || strings.Contains(text, "empty_candidate_scope") {
 				t.Fatalf("the exact START that STATUS offered was refused in preflight:\n%s", text)
 			}
@@ -178,42 +174,12 @@ func TestNegotiatedStatusNeverOffersAStartItsOwnPreflightRefuses(t *testing.T) {
 	}
 }
 
-// runReviewStartFollowingConsent executes the offered START and, when the
-// candidate-scoped consent question comes back, answers it the way the
-// contract requires: by running the granted choice's exact invocation, once.
-func runReviewStartFollowingConsent(t *testing.T, tokens []string) string {
+// runOfferedReviewStart executes the START STATUS offered, unchanged.
+func runOfferedReviewStart(t *testing.T, tokens []string) string {
 	t.Helper()
 	var output bytes.Buffer
 	if err := RunReview(append([]string{"start"}, tokens...), &output); err != nil {
 		t.Fatalf("the exact START that STATUS offered failed: %v\n%s", err, output.String())
 	}
-	text := output.String()
-	if !strings.Contains(text, "gentle-ai.review-integration.consent/v3") {
-		return text
-	}
-	payload := regexp.MustCompile(`(?s)\{.*\}`).FindString(text)
-	var envelope struct {
-		Choices []struct {
-			Answer     string `json:"answer"`
-			Invocation string `json:"invocation"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
-		t.Fatalf("parse consent envelope: %v\n%s", err, text)
-	}
-	for _, choice := range envelope.Choices {
-		if choice.Answer != "granted" {
-			continue
-		}
-		// Issue #3181: the rendered invocation quotes paths (Windows --cwd),
-		// so it must be tokenized by the shipped splitter, never by
-		// whitespace alone.
-		var granted bytes.Buffer
-		if err := RunReview(invocationArgs(t, choice.Invocation), &granted); err != nil {
-			t.Fatalf("the granted invocation the consent envelope named failed: %v\n%s", err, granted.String())
-		}
-		return granted.String()
-	}
-	t.Fatalf("consent envelope carries no granted choice:\n%s", text)
-	return ""
+	return output.String()
 }

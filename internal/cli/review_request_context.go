@@ -43,16 +43,6 @@ func reviewRequestContextContent(path string) (string, error) {
 	return string(payload), nil
 }
 
-// reviewRequestContextFollowUpArgument renders the --request-context word a
-// relayed consent answer must repeat, so answering consent never reruns START
-// without the request the caller supplied.
-func reviewRequestContextFollowUpArgument(path string) string {
-	if path == "" {
-		return ""
-	}
-	return " --request-context " + reviewTransitionShellWord(path)
-}
-
 // reviewFrozenRequestContext returns the frozen request as the reviewers read
 // it: the text before an optional verify section, or "" when the authority was
 // started without one. The request is intent only; verify verdicts never reach

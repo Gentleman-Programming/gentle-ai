@@ -119,9 +119,10 @@ func SetupAgentSlug(agent model.AgentID) (string, bool) {
 		// Codex slug registered for future MCP support; ShouldAttemptSetup gates on SupportsMCP().
 		return "codex", true
 	case model.AgentAntigravity:
-		// Antigravity relies on Gemini's engram setup surface; the engram binary
-		// does not currently expose a native "antigravity" slug.
-		return "gemini-cli", true
+		// Antigravity gets its MCP plugin and protocol rules from the engram
+		// component. `engram setup gemini-cli` only writes Gemini CLI files and
+		// overwrites ~/.gemini/system.md (#6563).
+		return "", false
 	case model.AgentWindsurf:
 		return "windsurf", true
 	case model.AgentCursor, model.AgentVSCodeCopilot:

@@ -74,16 +74,6 @@ func escalateReviewStartAssessment(assessment reviewtransaction.RiskAssessment, 
 	return assessment
 }
 
-// reviewEscalationFollowUpArguments renders the escalate words a relayed
-// consent answer must repeat, so answering consent never reruns START at the
-// classifier's lower tier.
-func reviewEscalationFollowUpArguments(escalation *reviewtransaction.CompactAgentEscalation) string {
-	if escalation == nil {
-		return ""
-	}
-	return " --escalate-item " + strconv.Itoa(escalation.Item) + " --escalate-reason " + reviewTransitionShellWord(escalation.Reason)
-}
-
 // reviewLensSelection is the agent's START --lenses choice and its reason
 // (verify-always-rdd-high S8): the 4R lenses pertinent to what it touched and
 // how, in canonical lens names.
@@ -128,17 +118,6 @@ func parseReviewStartLensSelection(args []string, lenses, reason string) (*revie
 		return nil, fmt.Errorf("review start --lenses-reason must be non-empty and at most %d characters; %s with a one-line reason", reviewtransaction.LensSelectionReasonMax, reviewLensSelectionRerun)
 	}
 	return selection, nil
-}
-
-// reviewLensSelectionFollowUpArguments renders the selection words a relayed
-// consent answer must repeat, so answering consent never reruns START with the
-// tier default instead of the agent's lenses.
-func reviewLensSelectionFollowUpArguments(selection *reviewLensSelection) string {
-	if selection == nil {
-		return ""
-	}
-	return " --lenses " + reviewTransitionShellWord(strings.Join(selection.Lenses, ",")) +
-		" --lenses-reason " + reviewTransitionShellWord(selection.Reason)
 }
 
 // reviewLensSelectionReason returns the reason START freezes with the

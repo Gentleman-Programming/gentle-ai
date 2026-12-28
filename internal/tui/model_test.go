@@ -3738,47 +3738,6 @@ func TestSyncDoneMsg_ClearsPendingOverrides(t *testing.T) {
 	}
 }
 
-// Sync completion clears transient model overrides even when synchronization fails.
-func TestSyncDoneMsg_ClearsPendingOverridesWithoutProfileRefresh(t *testing.T) {
-	tests := []struct {
-		name     string
-		syncDone SyncDoneMsg
-	}{
-		{
-			name:     "success clears overrides",
-			syncDone: SyncDoneMsg{Files: []string{"a", "b", "c", "d", "e"}, Err: nil},
-		},
-		{
-			name:     "error also clears overrides",
-			syncDone: SyncDoneMsg{Files: nil, Err: fmt.Errorf("sync failed")},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			m := NewModel(system.DetectionResult{}, "dev")
-			m.Screen = ScreenSync
-			m.OperationRunning = true
-			m.PendingSyncOverrides = &model.SyncOverrides{
-				ClaudeModelAssignments: map[string]model.ClaudeModelAlias{
-					"orchestrator": model.ClaudeModelOpus,
-				},
-			}
-
-			updated, _ := m.Update(tt.syncDone)
-			state := updated.(Model)
-
-			if state.PendingSyncOverrides != nil {
-				t.Errorf("PendingSyncOverrides should be nil after SyncDoneMsg, got: %+v",
-					state.PendingSyncOverrides)
-			}
-			if state.OperationRunning {
-				t.Errorf("OperationRunning should be false after SyncDoneMsg")
-			}
-		})
-	}
-}
-
 // TestModelConfig_EscFromPickersReturnsToModelConfig verifies that pressing Esc
 // from either model picker in ModelConfigMode returns to ScreenModelConfig (the
 // cancel path is not redirected to ScreenSync).

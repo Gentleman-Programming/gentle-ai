@@ -46,14 +46,11 @@ const reviewStatusTargetSelectorsRequireContractReason = "review status target s
 const reviewStartTargetRequiresContractReason = "review start --target requires --contract " + ReviewIntegrationContractV1
 
 // reviewStartConsentRequiresContractReason keeps the consent declaration a
-// strictly negotiated-form surface: the typed question exists for callers
-// that relay envelopes, and the unnegotiated form keeps today's console
-// behavior byte for byte. The refusal names the exact runnable rerun.
+// strictly negotiated-form surface. The refusal names the exact runnable rerun.
 const reviewStartConsentRequiresContractReason = "review start --consent requires the negotiated form; rerun as gentle-ai review start --contract " +
 	ReviewIntegrationContractV1 + " with the bound --target and --projection"
 
-// reviewStartConsentValueReason names the exact allowed-answer domain for the
-// consent declaration, mirroring the choice tokens the typed question emits.
+// reviewStartConsentValueReason names the exact values existing hosts may send.
 const reviewStartConsentValueReason = "review start --consent accepts exactly relay, granted, or declined; rerun gentle-ai review start with one of those values"
 
 // reviewCompactFacadeLineageAbsentError distinguishes an ordinary compact
@@ -97,9 +94,8 @@ type ReviewFacadeStartResult struct {
 	ChangedFiles     int                          `json:"changed_files"`
 	ChangedLines     int                          `json:"changed_lines"`
 	CorrectionBudget int                          `json:"correction_budget"`
-	// RiskEvidence carries the same human phrases the interactive consent
-	// prompt speaks for the frozen candidate, so a headless consumer can relay
-	// WHY the tier escalated. Absent when no evidence drove an escalation.
+	// RiskEvidence names, in human phrases, why the frozen candidate got its
+	// tier. Absent when no evidence drove an escalation.
 	RiskEvidence []string `json:"risk_evidence,omitempty"`
 	// Hint is a purely informational recovery pointer; it never changes START
 	// behavior and is absent outside its one scoped case.
@@ -167,11 +163,11 @@ func reviewTraceOutcomeResult(tracePath string, outcome *reviewtransaction.Compa
 	return result
 }
 
-// ReviewStartConsentDeclinedThisCandidate reports that the user answered the
-// one-time consent question with "Not now, just this once": this candidate was
-// not reviewed, nothing was persisted, and the next candidate asks again. The
-// token mirrors the snake_case delivery vocabulary (receipt_governed,
-// unmanaged) so agents can distinguish this outcome from every other start.
+// ReviewStartConsentDeclinedThisCandidate reports an explicit
+// `--consent declined`: this candidate was not reviewed, nothing was persisted,
+// and the next candidate is reviewed as usual. The token mirrors the snake_case
+// delivery vocabulary (receipt_governed, unmanaged) so agents can distinguish
+// this outcome from every other start.
 const ReviewStartConsentDeclinedThisCandidate = "declined_this_candidate"
 
 // reviewStartEmptyCandidateHint makes the committed-work recovery path
@@ -198,12 +194,8 @@ const reviewUndeclaredRuntimeIdentitySlot = "<your-runtime-identity>"
 // a runtime whose transport is unsupported is then refused, which is the
 // correct outcome for this build.
 //
-// It also names --consent relay (issue #2870): this is the exact invocation a
-// reader is most likely to copy and run verbatim, and reviewStartArguments
-// (the STATUS-supplied transition command, review_next_transition.go) already
-// includes it for every v2 contract. Without it here, a caller that copies
-// this named continuation and runs it without a TTY silently mints a
-// medium/high-risk review lineage with no consent envelope.
+// It also names --consent relay, the published START spelling STATUS renders
+// (reviewStartArguments, review_next_transition.go).
 func reviewNegotiatedStartCommand(snapshot reviewtransaction.Snapshot, runtimeAgent string) string {
 	identity := strings.TrimSpace(runtimeAgent)
 	command := fmt.Sprintf("gentle-ai review start --contract %s", ReviewIntegrationContractV2)
@@ -2415,8 +2407,8 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 	committedOnly := flags.Bool("committed-only", false, "acknowledge that --base-ref excludes dirty tracked changes")
 	workspaceOverlay := flags.Bool("workspace-overlay", false, "include branch commits and the live workspace over --base-ref")
 	tracePath := flags.String("trace", "", "optional diagnostic operation metadata trace path")
-	consent := flags.String("consent", "", "negotiated consent declaration: relay to receive the typed blocking consent question, granted or declined to answer it for the exact frozen candidate")
-	locale := flags.String("locale", "", "optional consent-envelope locale: en or es")
+	consent := flags.String("consent", "", "accepted from existing hosts: relay and granted start the review, declined leaves this exact candidate without review")
+	locale := flags.String("locale", "", "accepted from existing hosts and has no effect: en or es")
 	untrackedScope := reviewSingleValueFlag{}
 	intendedUntracked := reviewRepeatedPathFlag{}
 	expectedUntrackedInventory := reviewSingleValueFlag{}
@@ -2479,10 +2471,6 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 		return reviewPreflightError(err)
 	}
 	consentMode := reviewStartConsentMode(strings.TrimSpace(*consent))
-	consentLocale, err := normalizeReviewConsentLocale(*locale)
-	if err != nil {
-		return reviewPreflightError(err)
-	}
 	root, err := reviewtransaction.PrepareReviewRepositoryRoot(ctx, *cwd)
 	if err != nil {
 		return fmt.Errorf("resolve review repository root: %w", err)
@@ -2562,7 +2550,7 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 	if err != nil {
 		return fmt.Errorf("classify facade review target: %w", err)
 	}
-	// The agent escalation raises the tier before lenses, consent, and the
+	// The agent escalation raises the tier before lenses and the
 	// frozen binding are derived, exactly as review assess reports it.
 	assessment = escalateReviewStartAssessment(assessment, escalation)
 	changedLines := assessment.ChangedLines
@@ -2597,8 +2585,8 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 			fmt.Errorf("review start without --contract cannot produce a completable review because its %d selected lens(es) require repository_context, which only the negotiated contract form publishes; rerun with `gentle-ai review start %s` instead",
 				len(lenses), strings.TrimPrefix(reviewNegotiatedStartCommand(snapshot, *runtimeAgent), "gentle-ai review start ")))
 	}
-	// Freeze and check one request before any consent question (#4790). If
-	// START proceeds, the same request is used at the atomic write boundary.
+	// Freeze and check one request (#4790); the same request is used at the
+	// atomic write boundary.
 	prepare := func() (reviewtransaction.CompactAtomicStartRequest, error) {
 		request, err := prepareReviewFacadeCompactAtomicStartFor(ctx, root, strings.TrimSpace(*lineage), strings.TrimSpace(*policySource), target, snapshot, assessment, changedLines, lenses, reviewLensSelectionReason(selection), startRuntime)
 		if err != nil {
@@ -2635,23 +2623,8 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 		}
 		return request, nil
 	}
-	request, err := authorizeReviewStart(ctx, root, assessment, consentMode, negotiated, *runtimeAgent, prepare)
+	request, err := authorizeReviewStart(ctx, root, assessment, consentMode, *runtimeAgent, prepare)
 	if err != nil {
-		if errors.Is(err, errReviewConsentQuestionRequired) {
-			// The caller declared it can relay a blocking question, so the
-			// typed question IS this start's response. Nothing has been
-			// persisted; the named follow-up invocations answer for exactly
-			// this frozen candidate and nothing else.
-			question, questionErr := newReviewIntegrationConsentResult(snapshot, assessment,
-				reviewConsentFollowUpBase(*cwd, snapshot.Identity, formatReviewTargetEvidence(snapshot), selectedProjection, strings.TrimSpace(*lineage),
-					strings.TrimSpace(*baseRef), strings.TrimSpace(*policySource), strings.TrimSpace(*focus),
-					strings.TrimSpace(*tracePath), *committedOnly, *workspaceOverlay, *contract, *runtimeAgent, strings.TrimSpace(*locale), intendedScope)+
-					reviewRequestContextFollowUpArgument(strings.TrimSpace(*requestContextSource))+reviewEscalationFollowUpArguments(escalation)+reviewLensSelectionFollowUpArguments(selection), *contract, *runtimeAgent, consentLocale)
-			if questionErr != nil {
-				return questionErr
-			}
-			return encodeReviewJSON(stdout, question)
-		}
 		if errors.Is(err, errReviewDeclinedForCandidate) {
 			// Wave 5 (Gate Cutover) Slice 6, design decision 6: a candidate
 			// decline is no longer durably recorded at all -- consistent with
@@ -2661,11 +2634,6 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 			// governs only this exact `review start` call: it never creates a
 			// review lineage, a receipt, or any durable authorization a later
 			// gate could read.
-			if negotiated && consentMode != reviewConsentModeDeclined {
-				return err
-			}
-			// The relayed --consent declined answer reports a typed choice, but
-			// does not create review authority or consume the legacy consent latch.
 			return encodeReviewJSON(stdout, reviewFacadeStartDeclinedResult(snapshot, assessment))
 		}
 		return err
@@ -2832,7 +2800,7 @@ func validateReviewStartBinding(args []string, negotiated bool, target, projecti
 			return errors.New("review start --target-evidence does not hash to --target; the token and the identity come from different negotiations")
 		}
 	}
-	if _, err := normalizeReviewConsentLocale(locale); err != nil {
+	if err := validateReviewConsentLocale(locale); err != nil {
 		return err
 	}
 	if counts["contract"] != 1 || counts["target"] != 1 || counts["projection"] != 1 {
@@ -2955,67 +2923,6 @@ func validateReviewTransitionSelectorFlagCounts(args []string, operation string)
 		}
 	}
 	return nil
-}
-
-// reviewConsentFollowUpBase reassembles the caller's own START invocation as
-// the runnable answer stem of the typed consent question. Every selector the
-// caller bound is reproduced, and --target pins the exact frozen candidate, so
-// the follow-up answers for this candidate and nothing else: if the workspace
-// moves, the negotiated freshness check refuses the stale target instead of
-// silently consenting to different bytes. The self-describing --target-evidence
-// token travels beside the identity hash (#4494), so that refusal names the
-// truthful cause instead of looping on an opaque mismatch.
-func reviewConsentFollowUpBase(
-	cwd, target, evidence string,
-	projection reviewtransaction.Projection,
-	lineage, baseRef, policy, focus, trace string,
-	committedOnly, workspaceOverlay bool,
-	contract, runtimeAgent string,
-	locale string, intendedScope reviewIntendedUntrackedScope,
-) string {
-	parts := []string{
-		"gentle-ai review start",
-		"--contract " + contract,
-		"--cwd " + reviewTransitionShellWord(cwd),
-		"--target " + target,
-	}
-	if evidence != "" {
-		parts = append(parts, "--target-evidence "+evidence)
-	}
-	parts = append(parts, "--projection "+string(projection))
-	if runtimeAgent != "" {
-		parts = append(parts, "--agent "+runtimeAgent)
-	}
-	if lineage != "" {
-		parts = append(parts, "--lineage "+lineage)
-	}
-	if baseRef != "" {
-		parts = append(parts, "--base-ref "+baseRef)
-	}
-	if committedOnly {
-		parts = append(parts, "--committed-only")
-	}
-	if workspaceOverlay {
-		parts = append(parts, "--workspace-overlay")
-	}
-	if policy != "" {
-		parts = append(parts, "--policy "+reviewTransitionShellWord(policy))
-	}
-	// The focus default never needs restating; only an explicit non-default
-	// focus changes what the answered start would select.
-	if focus != "" && focus != "reliability" {
-		parts = append(parts, "--focus "+focus)
-	}
-	if trace != "" {
-		parts = append(parts, "--trace "+reviewTransitionShellWord(trace))
-	}
-	if locale != "" {
-		parts = append(parts, "--locale "+locale)
-	}
-	for _, argument := range reviewStartIntendedUntrackedArguments(intendedScope) {
-		parts = append(parts, reviewTransitionShellWord("--"+argument.Name+"="+argument.Value))
-	}
-	return strings.Join(parts, " ")
 }
 
 // reviewFacadeStartDeclinedResult projects a consent decline as a typed START

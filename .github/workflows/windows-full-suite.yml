@@ -55,30 +55,35 @@ jobs:
   #
   # Split by measured cost: internal/cli and internal/reviewtransaction are
   # ~44% and ~33% of total test time. internal/cli alone exceeded the 30m
-  # go-test timeout, so it takes six shards. `rest` is derived from `go list`
+  # go-test timeout, so it takes eight shards. `rest` is derived from `go list`
   # rather than listed, so a new package is covered the day it is added.
   #
   # The first cut of this split tiled A-Z by first letter, which is cost-blind:
   # cli-d-q reached 1818s and cli-r-a-m 1692s against a 1800s go-test timeout
   # while cli-r-n-z finished in 143s. Test names cluster by prefix, and cost
   # clusters with them, so a first-letter tile cannot be balanced -- 423 of the
-  # 649 TestR* tests are TestReview*, a single indivisible letter. The shards
-  # below are sized from measured per-selector cost instead (Linux seconds,
-  # which Windows tracks at a steady ~20x across every shard in the matrix):
+  # 649 TestR* tests were TestReview*, a single indivisible letter. The shards
+  # below are sized from measured cost instead.
   #
-  #   cli-a-m         33.5s   cli-review-a-m  41.1s
-  #   cli-n-o         46.1s   cli-review-n-z  34.9s
-  #   cli-p-q-s-z     48.6s   cli-r-other     14.3s
+  # Rebalanced 2026-12-26. Hosted input: median "Run shard" step seconds over
+  # eight green Windows runs of the previous split:
   #
-  # That puts the worst shard near 1000s on Windows, roughly half the go-test
-  # timeout, instead of 1% over it.
+  #   cli-p-q-s-z      1194   cli-a-c         822   reviewtransaction-a-c  962
+  #   cli-review-a-m    944   cli-o           730   reviewtransaction-l-z  443
+  #   cli-n             863   cli-review-n-z  598   reviewtransaction-d-k  104
+  #   cli-d-m           548   cli-r-other     374   rest                   382
   #
-  # By 2026-10-12 cli-n-o had grown past the 1800s go-test timeout on Windows
-  # (TestNegotiated* alone is 131 tests), so it is split into cli-n and cli-o,
-  # measured locally at 112s and 117s against 230s for the combined selector.
+  # Those say what a shard costs, not which names cost it. Each shard's seconds
+  # were therefore spread over its tests in proportion to local macOS
+  # `go test -json` times, which are only a proxy for Windows. Estimated step
+  # seconds for the split below (predictions, not hosted results):
   #
-  # By 2026-12-08 cli-a-m was the slowest shard at ~24 min on Windows, so it is
-  # split by test count into cli-a-c (276 tests) and cli-d-m (262 tests).
+  #   cli-p-q-r-other   775   cli-a-and-c     768   reviewtransaction-a    662
+  #   cli-review-a-h    771   cli-n           761   reviewtransaction-l-z  443
+  #   cli-review-i-z    771   cli-b-d-m-t     760   reviewtransaction-b-k  404
+  #   cli-s-u-z         737   cli-o           730   rest                   382
+  #
+  # To rebalance again, start from the hosted step durations of recent runs.
   #
   # Intra-package t.Parallel() would be the deeper fix, but internal/cli has 89
   # os.Setenv/t.Setenv sites and t.Setenv panics in a parallel test, so that is
@@ -96,41 +101,42 @@ jobs:
         # is claimed by exactly one shard, so a shard cannot leave tests unrun
         # and silently report the lane green.
         shard:
-          - name: cli-a-c
+          - name: cli-a-and-c
             packages: ./internal/cli
-            run: ^Test[A-C]
-          - name: cli-d-m
+            run: ^Test[AC]
+          - name: cli-b-d-m-t
             packages: ./internal/cli
-            run: ^Test[D-M]
+            run: ^Test[BD-MT]
+          # TestNext* runs in cli-p-q-r-other.
           - name: cli-n
             packages: ./internal/cli
-            run: ^TestN
+            run: ^TestN([^e]|e[^x])
           - name: cli-o
             packages: ./internal/cli
             run: ^TestO
-          - name: cli-p-q-s-z
+          - name: cli-s-u-z
             packages: ./internal/cli
-            run: ^Test[P-Q]|^Test[S-Z]
-          - name: cli-review-a-m
+            run: ^Test[SU-Z]
+          - name: cli-review-a-h
             packages: ./internal/cli
-            run: ^TestReview[A-Ma-m]
-          - name: cli-review-n-z
+            run: ^TestReview[A-Ha-h]
+          - name: cli-review-i-z
             packages: ./internal/cli
-            run: ^TestReview[N-Zn-z]
-          # Every TestR* that the two cli-review shards do not claim: the
-          # non-Review TestRe* tests, TestRevision* (TestRevi + s, where
-          # TestReview is TestRevi + e), and TestRo*/TestRu*. The empty
-          # ^TestR[A-Da-d] arm keeps the R space fully tiled for names nobody
-          # has written yet.
-          - name: cli-r-other
+            run: ^TestReview[I-Zi-z]
+          # TestP*, TestQ*, TestNext*, and every TestR* that the two cli-review
+          # shards do not claim: the non-Review TestRe* tests, TestRevision*
+          # (TestRevi + s, where TestReview is TestRevi + e), and
+          # TestRo*/TestRu*. The empty ^TestR[A-Da-d] arm keeps the R space
+          # fully tiled for names nobody has written yet.
+          - name: cli-p-q-r-other
             packages: ./internal/cli
-            run: ^TestR[A-Da-d]|^TestRe[A-Ua-u]|^TestRevi[N-Zn-z]|^TestR[F-Zf-z]
-          - name: reviewtransaction-a-c
+            run: ^Test[PQ]|^TestNex|^TestR[A-Da-d]|^TestRe[A-Ua-u]|^TestRevi[N-Zn-z]|^TestR[F-Zf-z]
+          - name: reviewtransaction-a
             packages: ./internal/reviewtransaction
-            run: ^Test[A-C]
-          - name: reviewtransaction-d-k
+            run: ^TestA
+          - name: reviewtransaction-b-k
             packages: ./internal/reviewtransaction
-            run: ^Test[D-K]
+            run: ^Test[B-K]
           - name: reviewtransaction-l-z
             packages: ./internal/reviewtransaction
             run: ^Test[L-Z]

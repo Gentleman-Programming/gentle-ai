@@ -45,7 +45,7 @@ const reviewLifecycleFragment = "verification.review-lifecycle"
 // review entry rule, the Delegated Verification Gate and Simple Delegation
 // routing: the decision to review, prelaunch verification, mandatory
 // delegation and incident handling must apply before a pointer could fire. The
-// rest of the review contract, its consent relay included, applies only once a
+// rest of the review contract applies only once a
 // review lifecycle operation is next, which its pointer names, and without the
 // module no review starts (#5349).
 var orchestratorFragmentSpecs = []orchestratorFragmentSpec{

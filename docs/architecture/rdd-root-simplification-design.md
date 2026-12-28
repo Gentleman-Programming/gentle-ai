@@ -2,6 +2,9 @@
 
 **Status:** Proposed
 
+> [!NOTE]
+> One point no longer holds: START does not ask for human consent. The enabled review switch is the decision, and a review that is due starts without asking. See [Review Integration Contract](../review-integration.md).
+
 ## Decision
 
 Receipt-Driven Development (RDD) should be a thin, provider-owned, content-bound review-evidence and lifecycle-integrity plane. It must not be the implementation workflow, an adapter-owned state machine, an SDD lifecycle engine, or a delivery-control plane.

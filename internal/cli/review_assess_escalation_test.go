@@ -80,22 +80,17 @@ func TestReviewAssessEscalationSurvivesPreflight(t *testing.T) {
 			decodeStrictReviewJSON(t, output.Bytes(), &status)
 			startPreflightTransitionNames(t, status)
 			response := runConsentRelayStart(t, startPreflightTokens(status))
-			var question ReviewIntegrationConsentResult
-			if err := json.Unmarshal(response.Bytes(), &question); err != nil || question.Action != "consent_required" || question.RiskLevel != "high" {
-				t.Fatalf("START, want high consent_required: %v\n%s", err, response.String())
+			started := decodeNegotiatedReviewStart(t, response.Bytes())
+			if started.RiskLevel != reviewtransaction.RiskHigh {
+				t.Fatalf("START risk = %s, want high\n%s", started.RiskLevel, response.String())
 			}
 			assertReviewAssessNextTransition(t, assessed.NextTransition, repo, "codex", base,
 				ReviewTransitionArgument{Name: "escalate-item", Value: "5"},
 				ReviewTransitionArgument{Name: "escalate-reason", Value: reason})
 			if tc.committed {
-				if len(question.Choices) == 0 || question.Choices[0].Answer != "granted" {
-					t.Fatalf("missing test grant: %s", response.String())
-				}
-				granted := runConsentRelayStart(t, invocationArgs(t, question.Choices[0].Invocation))
-				started := decodeNegotiatedReviewStart(t, granted.Bytes())
 				state := loadRequestContextRecord(t, repo, started.LineageID).State
 				want := reviewtransaction.CompactAgentEscalation{Item: 5, Reason: reason}
-				if started.RiskLevel != "high" || state.AgentEscalation == nil || *state.AgentEscalation != want {
+				if state.AgentEscalation == nil || *state.AgentEscalation != want {
 					t.Fatalf("granted START risk = %s, frozen escalation = %#v", started.RiskLevel, state.AgentEscalation)
 				}
 			}

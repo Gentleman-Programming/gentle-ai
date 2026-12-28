@@ -264,27 +264,17 @@ func (b *battery) hostNegotiatedStart(lane, repo, agent string, env []string, ri
 			getString(statusDoc, "next_transition", "kind"), getString(statusDoc, "next_transition", "reason_code"), firstLine(stderr)))
 		return false
 	}
-	consent, stderr, _ := b.runCommandLineEnv("consent", repo, env, command)
-	if getString(consent, "schema") != "gentle-ai.review-integration.consent/v3" || getString(consent, "action") != "consent_required" {
-		b.fail(lane, "consent envelope surfaced", fmt.Sprintf("schema=%q action=%q %s", getString(consent, "schema"), getString(consent, "action"), firstLine(stderr)))
-		return false
-	}
-	granted := grantedInvocation(consent)
-	if granted == "" {
-		b.fail(lane, "consent envelope surfaced", "no granted choice invocation in envelope")
-		return false
-	}
-	startDoc, stderr, code := b.runCommandLineEnv("start", repo, env, granted)
+	startDoc, stderr, code := b.runCommandLineEnv("start", repo, env, command)
 	if code != 0 || getString(startDoc, "state") != "reviewing" || getString(startDoc, "risk_level") != risk || risk == "high" && fmt.Sprint(getSlice(startDoc, "selected_lenses")) != "[review-risk review-resilience review-readability review-reliability]" {
-		b.fail(lane, "consent granted round-trip", fmt.Sprintf("exit=%d state=%q risk=%q %s",
+		b.fail(lane, "START without a question", fmt.Sprintf("exit=%d state=%q risk=%q %s",
 			code, getString(startDoc, "state"), getString(startDoc, "risk_level"), firstLine(stderr)))
 		return false
 	}
 	if err := b.rememberStarted(repo, getString(statusDoc, "target_identity"), startDoc); err != nil {
-		b.fail(lane, "consent granted round-trip", err.Error())
+		b.fail(lane, "START without a question", err.Error())
 		return false
 	}
-	b.pass(lane, "consent granted round-trip", "consent/v3 surfaced; granted invocation created a reviewing "+risk+" lineage with its canonical lenses")
+	b.pass(lane, "START without a question", "the printed START created a reviewing "+risk+" lineage with its canonical lenses")
 	return true
 }
 

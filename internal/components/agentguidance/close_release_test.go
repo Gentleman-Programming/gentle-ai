@@ -43,6 +43,14 @@ func TestReleasedOpenCodeCloseUpgradesAndUninstalls(t *testing.T) {
 	}
 	releasedRouting := before + "\n" + releasedOpenCodeClose + "\n" + after
 	releasedRouting = strings.Replace(releasedRouting, "- After an escalated assessment, use `next_transition.command` with your lens selection. The returned STATUS already carries the escalation; never append it again to STATUS or START. Run the returned START unchanged.\n", "", 1)
+	releasedRouting = strings.NewReplacer(
+		"outcome: reviewed, left unreviewed by the user, passive,", "outcome: granted, declined, passive,",
+		"Keep existing risk and authority unchanged.", "Keep existing risk, consent, and authority unchanged.",
+		"replaces its roles, or adds", "replaces its roles or candidate consent, or adds",
+		"with no reviewer. Medium/high runs the native review only when", "with no reviewer or consent ceremony. Medium/high relays the existing candidate consent only when",
+		"native plan: it starts without asking whether to review. When the user leaves this candidate unreviewed, obey and continue under ordinary policy.", "native plan: native review runs only on grant; a decline continues under ordinary policy.",
+		"While it is on, a review that is due runs without asking and uses models.", "Candidate consent remains separate from the mode default.",
+	).Replace(releasedRouting)
 	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(releasedRouting))); sum != releasedOpenCodeRoutingDigest {
 		t.Fatalf("v5.0.0 OpenCode routing fixture SHA-256 = %s, want %s", sum, releasedOpenCodeRoutingDigest)
 	}

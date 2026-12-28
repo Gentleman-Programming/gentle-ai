@@ -9,12 +9,12 @@ import (
 const claudeLane = "claude"
 
 // runClaudeLane drives one low-risk terminal capture and one medium-candidate
-// consent/v3 round-trip with the claude-code runtime.
+// START without a question with the claude-code runtime.
 // With --with-model it additionally runs the real compiled claude-code
 // reviewer runtime over the medium lineage (dev subscription).
 func (b *battery) runClaudeLane() {
 	b.runClaudeLowLifecycle()
-	b.runClaudeMediumConsent()
+	b.runClaudeMediumStart()
 }
 
 func (b *battery) runClaudeLowLifecycle() {
@@ -58,7 +58,7 @@ func (b *battery) runClaudeLowLifecycle() {
 	b.pass(claudeLane, "low lifecycle acknowledged and burned", "zero-lens START returned exact acknowledgement before burn without FINALIZE")
 }
 
-func (b *battery) runClaudeMediumConsent() {
+func (b *battery) runClaudeMediumStart() {
 	base := "export function mul(a, b) {\n  return a * b;\n}\n"
 	candidate := base + "export function twice(a) {\n  return a + a;\n}\n"
 	repo, baseTree, ok := b.committedMediumCandidate(claudeLane, "claude-committed", "src/claude.js", base, candidate)

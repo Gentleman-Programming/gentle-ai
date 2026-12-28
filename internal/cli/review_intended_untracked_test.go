@@ -551,7 +551,7 @@ func TestIntendedUntrackedSelectWithoutPathsNamesSelectedPathContinuation(t *tes
 	assertNoUntrackedSelectionAuthority(t, repo)
 }
 
-func TestIntendedUntrackedConsentFollowUpPreservesSelectedScope(t *testing.T) {
+func TestIntendedUntrackedPrintedStartPreservesSelectedScope(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	path := "scripts/deploy candidate.sh"
@@ -559,61 +559,9 @@ func TestIntendedUntrackedConsentFollowUpPreservesSelectedScope(t *testing.T) {
 	digest, _ := intendedUntrackedSelection(t, intendedUntrackedStatus(t, repo))
 	status := intendedUntrackedStatus(t, repo, intendedUntrackedSelectArgs(digest, path)...)
 
-	var question ReviewIntegrationConsentResult
-	decodeStrictReviewJSON(t, executePrintedReview(t, repo, status.NextTransition.Execute.Command), &question)
-	invocation := ""
-	for _, choice := range question.Choices {
-		if strings.Contains(choice.Invocation, "--consent granted") {
-			invocation = choice.Invocation
-			break
-		}
-	}
-	if invocation == "" || !strings.Contains(invocation, "--intended-untracked") || !strings.Contains(invocation, "deploy candidate.sh") {
-		t.Fatalf("consent follow-up omitted selected scope: %#v", question.Choices)
-	}
-	started := decodeNegotiatedReviewStart(t, executePrintedReview(t, repo, invocation))
+	started := decodeNegotiatedReviewStart(t, executePrintedReview(t, repo, status.NextTransition.Execute.Command))
 	if negotiatedStartTarget(started) != status.TargetIdentity {
-		t.Fatalf("consent START target = %s, selected status target = %s", negotiatedStartTarget(started), status.TargetIdentity)
-	}
-}
-
-func TestConsentFollowUpPrintedPathFlagsRoundTripWindowsNativePaths(t *testing.T) {
-	for _, test := range []struct {
-		name, cwd, policy, trace string
-	}{
-		{name: "cwd", cwd: `C:\Users\reviewer\gentle ai`},
-		{name: "policy", cwd: "/repo", policy: `C:\Users\reviewer\policy files\review policy.json`},
-		{name: "trace", cwd: "/repo", trace: `C:\Users\reviewer\traces\operation trace.json`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			command := reviewConsentFollowUpBase(
-				test.cwd, "sha256:target", "", reviewtransaction.ProjectionWorkspace,
-				"windows-path-roundtrip", "", test.policy, "reliability", test.trace, false, false,
-				ReviewIntegrationContractV2, "", "", reviewIntendedUntrackedScope{},
-			)
-
-			words, err := SplitPrintedCommandWords(command)
-			if err != nil {
-				t.Fatalf("split printed consent follow-up: %v", err)
-			}
-			want := []string{
-				"gentle-ai", "review", "start",
-				"--contract", ReviewIntegrationContractV2,
-				"--cwd", test.cwd,
-				"--target", "sha256:target",
-				"--projection", string(reviewtransaction.ProjectionWorkspace),
-				"--lineage", "windows-path-roundtrip",
-			}
-			if test.policy != "" {
-				want = append(want, "--policy", test.policy)
-			}
-			if test.trace != "" {
-				want = append(want, "--trace", test.trace)
-			}
-			if !reflect.DeepEqual(words, want) {
-				t.Fatalf("printed consent follow-up words = %#v, want %#v\ncommand: %q", words, want, command)
-			}
-		})
+		t.Fatalf("START target = %s, selected status target = %s", negotiatedStartTarget(started), status.TargetIdentity)
 	}
 }
 

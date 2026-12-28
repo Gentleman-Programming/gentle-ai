@@ -112,29 +112,18 @@ func TestCandidateDecline_ZeroCallers(t *testing.T) {
 // same disabled repo. Decline leaves zero durable trace to differentiate
 // the two (RecordCandidateDecline is deleted; nothing is ever persisted),
 // so the ONLY thing distinguishing the two runs is that one repo's
-// operator once said "no" to a consent question that no longer has any
-// review-authority ceremony left to matter.
+// operator once left that candidate without review.
 func TestCandidateDecline_UnmanagedDelivery_ByteIdenticalToDisabled(t *testing.T) {
 	const candidatePath = "scripts/deploy.sh"
 	const candidateContents = "#!/bin/sh\necho deploy\n"
 
-	// Declined repo: consent relay declines the exact candidate, THEN
+	// Declined repo: --consent declined leaves the exact candidate, THEN
 	// reviews are disabled, THEN the identical candidate is gated.
 	declinedRepo := func() string {
 		reviewEnabledHome(t)
 		repo := initReviewCLIRepo(t)
-		stubReviewConsole(t, false, "")
 		writeReviewStartCandidate(t, repo, candidatePath, candidateContents, 0o644)
-		question := decodeConsentQuestion(t, runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-			"start", "--contract", ReviewIntegrationContractV1, "--cwd", repo,
-			"--lineage", "review-decline-downgrade-byte-identical", "--consent", "relay",
-		})).Bytes())
-		declined := runConsentRelayStart(t, invocationArgs(t, question.Choices[1].Invocation))
-		var declinedResult ReviewFacadeStartResult
-		decodeStrictReviewJSON(t, declined.Bytes(), &declinedResult)
-		if declinedResult.Action != "declined" {
-			t.Fatalf("decline did not record: %#v", declinedResult)
-		}
+		declineReviewCandidate(t, repo, ReviewIntegrationContractV1, "review-decline-downgrade-byte-identical")
 		runReviewCLIGit(t, repo, "add", candidatePath)
 		disableReviewForClone(t, repo)
 		return repo
