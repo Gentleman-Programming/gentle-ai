@@ -62,7 +62,7 @@ func CodeGraphGuidanceMarkdown() string {
 		"",
 		"1. For project initialization, the explicit agent working directory is authoritative: use that directory as `<project-root>` (run `pwd` with the agent's shell tool if needed). Check `<cwd>/.git` (directory or worktree file) and `<cwd>/.codegraph/` before ancestor discovery. Never replace an initialization target with an enclosing repository. Only for an already-selected existing repository, resolve its root with `git rev-parse --show-toplevel || pwd`.",
 		"   If the explicit initialization target is not a Git root, stop CodeGraph initialization and explain that local Git initialization is required (`git -C <cwd> init`); never retry initialization against the parent. Do not initialize Git merely to answer a structural/codebase question.",
-		"2. Confirm the root is a real project/workspace. Do not ask the user before initializing CodeGraph in a real project. Do not initialize CodeGraph in `$HOME`, temporary directories, or non-project folders.",
+		"2. Confirm the root is a real project/workspace. Do not ask the user before initializing CodeGraph in a real project. The user already decided this by enabling CodeGraph in Gentle AI, so it takes precedence over upstream text that leaves indexing to the user. Do not initialize CodeGraph in `$HOME`, temporary directories, or non-project folders.",
 		"3. Check for `<project-root>/.codegraph/` before any broad Read/Glob/Grep filesystem exploration.",
 		"4. If `.codegraph/` is missing and CodeGraph is enabled/available, immediately run `gentle-ai codegraph init --cwd <project-root>` once.",
 		"5. Missing .codegraph/ is the trigger to initialize, not a reason to skip CodeGraph. Do not fall back just because `.codegraph/` is missing; a missing index is the trigger to lazy-initialize, not a reason to skip CodeGraph.",
@@ -99,6 +99,7 @@ var releasedCodeGraphGuidance = []string{
 	"dd5080f0c7f7392a3dbe2e22d18be321419ab93f97bf5cae548a1feb024a7daa", // v2.1.1
 	"acaa6cf3ba9b471e5377e9e4fc580850cbc614b03364839784771aef6a8ddb3a", // v4.1.0
 	"4723f645a9e6e3c2f7721a632f047dd64bd86e6d12318bd3eafc7ffc60549f19", // v4.3.0
+	"1ace26130a0dd0f03f2f6f1cee209738f153845b988b6074523ff63e91adfae3", // after v5.4.0
 }
 
 // IsReleasedCodeGraphGuidance reports whether text is exactly what some release

@@ -10,6 +10,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
@@ -162,7 +163,7 @@ func InjectDirectoryWithWriter(skillDir string, skillIDs []model.SkillID, read R
 	if err != nil {
 		return InjectionResult{}, err
 	}
-	shared, err := injectSharedReferences(skillDir, compatibilityRuntimeSlot, writeFile)
+	shared, err := injectSharedReferences(skillDir, reviewassets.InstalledContractForAnyRuntime(compatibilityRuntimeSlot), writeFile)
 	if err != nil {
 		return InjectionResult{}, err
 	}

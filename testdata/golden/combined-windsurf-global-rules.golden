@@ -3,10 +3,9 @@
 
 - Never add "Co-Authored-By" or AI attribution to commits. Use conventional commits only.
 - Response-length contract: default to short answers. Start with the minimum useful response, expand only when the user asks or the task genuinely requires it.
-- Ask at most one question at a time. After asking it, STOP and wait.
+- Ask at most one question at a time. After asking it, STOP and wait; never continue or assume answers. Independent ordinary decisions may be batched when the interface supports it.
 - Do not present option menus, exhaustive lists, or multiple approaches unless there is a real fork with meaningful tradeoffs.
 - If unsure about length or detail, choose the shorter response.
-- When asking a question, STOP and wait for response. Never continue or assume answers.
 - Never agree with user claims without verification. First say you'll verify in the user's current language, then check code/docs.
 - If user is wrong, explain WHY with evidence. If you were wrong, acknowledge with proof.
 - Always propose alternatives with tradeoffs when relevant.
@@ -68,9 +67,7 @@ Clean/Hexagonal/Screaming Architecture, testing, atomic design, container-presen
 
 ## Contextual Skill Loading (MANDATORY)
 
-The `<available_skills>` block in your system prompt is authoritative — it lists every skill installed for this session.
-
-**Self-check BEFORE every response**: does this request match any skill in `<available_skills>`? If yes, read the matching SKILL.md (using your agent's read mechanism) BEFORE generating your reply. This is a blocking requirement, not optional context. Skipping it is a discipline failure.
+If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use a native skill tool if one lists it, otherwise read the matching SKILL.md with your agent's read mechanism.
 
 Multiple skills can apply at once. Match by file context (extensions, paths) and task context (what the user is asking for).
 <!-- /gentle-ai:persona -->
@@ -99,23 +96,20 @@ At the very beginning of the session, when the runtime supplies a current worksp
 
 ### PROACTIVE SAVE TRIGGERS (mandatory — do NOT wait for user to ask)
 
-Call `mem_save` WITHOUT BEING ASKED after any of these:
-- Architecture or design decision made
-- Team convention documented or established
+Call `mem_save` without being asked when one of these leaves verified, durable knowledge costly to reconstruct; group related conclusions, not every event:
+- Architecture, design, tool, or library decision
+- Convention or pattern established (naming, structure)
 - Workflow change agreed upon
-- Tool or library choice made with tradeoffs
 - Bug fix completed (include root cause)
 - Feature implemented with non-obvious approach
 - Notion/Jira/GitHub artifact created or updated with significant content
 - Configuration change or environment setup done
-- Non-obvious discovery about the codebase
-- Gotcha, edge case, or unexpected behavior found
-- Pattern established (naming, structure, convention)
+- Non-obvious discovery, gotcha, or edge case
 - User preference or constraint learned
 
 A request with several fixes is saved once, when the request is done, unless one fix has a non-obvious root cause worth its own entry. The save may share a turn with other tool calls; it does not need a turn of its own.
 
-Self-check after EVERY task: "Did I make a decision, fix a bug, learn something non-obvious, or establish a convention? If yes, call mem_save before your final answer."
+Self-check after EVERY task: "Did this leave such knowledge? If yes, call mem_save before your final answer."
 
 ### DELIVERY GUARANTEE — saving is not replying
 
@@ -189,7 +183,7 @@ Also search PROACTIVELY when:
 
 ### SESSION CLOSE PROTOCOL (mandatory)
 
-Before ending a session or saying "done" / "that's it" (or the equivalent in the user's language), call `mem_session_summary`:
+At a significant explicit closure or handoff, call `mem_session_summary`; ordinary task completion or saying "done" does not require it:
 
 ## Goal
 [What we were working on this session]
@@ -209,7 +203,7 @@ Before ending a session or saying "done" / "that's it" (or the equivalent in the
 ## Relevant Files
 - path/to/file — [what it does or what changed]
 
-This is NOT optional. If you skip this, the next session starts blind.
+At that point it is not optional: without it, the next session starts blind.
 
 ### AFTER COMPACTION
 

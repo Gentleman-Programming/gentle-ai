@@ -247,7 +247,7 @@ func validPiFacadeLifecycle(content string) bool {
 		"`gentle_review_capture_group` for the complete current reviewer group",
 		"On `approved`, use bound facade STATUS to obtain or replay the exact provider-issued `acknowledge-approved` continuation, then execute it unchanged.",
 		"Only the exact provider-issued acknowledgement continuation burns approved authority.",
-		"`gentle_review` with operation `answer-consent` and the exact `consentBinding`",
+		"never ask whether to review a candidate: call the offered START and the review starts",
 		"resubmit the same exact binding with `reviewerRunAcknowledged: true`",
 	} {
 		if !strings.Contains(content, required) {

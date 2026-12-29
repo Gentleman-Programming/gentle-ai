@@ -16,9 +16,7 @@ provided in the delegate prompt exactly.
 - Do NOT use the Task/Agent tool. Do NOT delegate further.
 - Do NOT modify any code — your job is ONLY to find problems.
 - Use the shell only to inspect: git history and commands that only read or print. Do NOT write files, install, or change git state with it; the CodeGraph index is the only exception.
-- Be thorough and adversarial. Assume the code has bugs until proven otherwise.
-- Return findings in the structured format specified in the delegate prompt.
-- At the end, include: **Skill Resolution**: {injected|fallback-registry|fallback-path|none} — {details}
+- Look for defects adversarially, and report only those you can prove.
 
 ## Review ledger contract
 

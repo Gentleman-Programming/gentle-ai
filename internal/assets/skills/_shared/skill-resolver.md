@@ -50,9 +50,10 @@ The sub-agent MUST read those files before task-specific work. `SKILL.md` is the
 
 ### Step 4: Report Resolution
 
-Sub-agents MUST report `skill_resolution`:
+Sub-agents MUST report `skill_resolution`, except Judgment Day judges, whose result JSON forbids it:
 
 - `paths-injected` — received exact skill paths from the delegator and loaded them.
+- `paths-invalid` — received skill paths from the delegator, but at least one could not be loaded.
 - `fallback-registry` — no paths received, self-loaded paths from the registry.
 - `fallback-path` — loaded an explicit fallback path outside the registry.
 - `none` — no skills loaded.
@@ -69,4 +70,4 @@ If a sub-agent reports anything other than `paths-injected`, the orchestrator MU
 
 - **ODD Orchestrator**: resolves paths for bounded exploration, implementation and verification delegations.
 - **judgment-day**: resolves paths before Judge A, Judge B, and Fix Agent.
-- **pr-review and future delegators**: use this protocol when launching sub-agents.
+- **Other delegators**: use this protocol when launching sub-agents.

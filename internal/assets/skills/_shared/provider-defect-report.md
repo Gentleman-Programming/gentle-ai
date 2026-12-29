@@ -21,12 +21,9 @@ Before losslessly relaying any blocking choice envelope, classify its semantic a
 
 When anything else produced it, there is no report and no handoff. That includes the model provider (context limits reached, rate limits, a refusal to process an input), the client runtime (a session that must be restarted, a crashed or empty sub-agent result, a dispatcher that never dispatched), the environment, and the user's own repository state. Do not name the component you believe is responsible, do not suggest where else to file it, and do not ask. Say plainly what blocked the work in the ordinary conversation, then continue or stop as the workflow dictates. A report system that files other projects' defects stops meaning anything when it files ours.
 
-Pending consent has no response deadline. `consent-binding-already-consumed` is a local lifecycle outcome, not a Gentle AI provider defect. An unknown consent binding is reportable only when independent evidence proves a fresh, same-session, unconsumed binding was lost. Never infer that evidence from the old combined stale-binding message.
-
 | Situation | Action |
 | --- | --- |
 | Anything other than a Gentle AI invocation produced it | No report, no handoff; say what blocked the work and continue or stop |
-| `consent-binding-already-consumed`, or an unknown binding without that independent evidence | Not a provider defect |
 | A Gentle AI invocation produced it | Run the Execution Steps |
 
 ## Execution Steps
@@ -45,10 +42,11 @@ Pending consent has no response deadline. `consent-binding-already-consumed` is 
        - After a definitive successful report outcome, or any report-side uncertainty after stopping further GitHub mutation, execute the shared candidate-scoped continuation below.
   2. **Continue without reporting**: Perform no GitHub search, write, comment, or label, and no report-side privacy scan is required. Execute the shared candidate-scoped continuation below.
   3. **Stop here**: Perform no GitHub operation and no decline invocation; preserve all consumer state and STOP.
-- Both continue choices execute that exact captured decline invocation exactly once: use only the exact captured provider-owned `choices[answer="declined"].invocation` from the `gentle-ai.review-integration.consent/v3` envelope. Never synthesize the decline command, target, token, or consumer continuation from prose.
-- If the captured exact v3 decline invocation, exact target identity, or consumer continuation context is unavailable or ambiguous, fail closed with all consumer state preserved and do not run a substitute command.
+- Both continue choices execute that exact captured decline invocation exactly once: run the exact captured provider-owned START invocation, changing only its `--consent` value to `declined`. Never synthesize the decline command, target, token, or consumer continuation from prose.
+- If the captured exact START invocation, exact target identity, or consumer continuation context is unavailable or ambiguous, fail closed with all consumer state preserved and do not run a substitute command.
+- If the review already started for this candidate, or its START was already answered, there is no decline, whatever the steps above say. Both continue choices then run no decline, never answer again, and leave that review as it is; say so before the user chooses, and continue only work that does not depend on it.
 - On a successful exact decline, validate `action: "declined"`, `consent: "declined_this_candidate"`, and the exact target identity match; then re-enter through native negotiated STATUS, then resume the already-held consumer continuation.
-- The result carries no lineage or receipt; ordinary delivery is unmanaged by the candidate choice, and the next candidate asks again.
+- The result carries no lineage or receipt; ordinary delivery is unmanaged by the candidate choice, and the next candidate is reviewed as usual.
 - Unless the user explicitly asks, do not invoke `gentle-ai review mode disable` at clone or global scope or turn RDD off or on within this handoff.
 - Resume after an installed published fix or an explicit maintainer-authorized, documented native recovery or reset that the runtime contract supports; then re-enter through native status. A published prerelease or release candidate the user installed satisfies this. Never resume against unpublished code: a source checkout, a local build, or an unmerged pull request.
 
@@ -58,4 +56,4 @@ Report observed evidence, not an unconfirmed root cause. Include or reuse saniti
 
 ## References
 
-- The orchestrator's Lossless Blocking Prompts section (native route, fallback, answer validation) used to present the consent envelope.
+- The orchestrator's Lossless Blocking Prompts section (native route, fallback, answer validation) used to present the report question.

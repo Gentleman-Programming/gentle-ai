@@ -89,11 +89,11 @@ func TestReviewNarrationNeverClaimsNothingMoreToDo(t *testing.T) {
 func TestReviewNarrationNamesAUniversalOrBetterExit(t *testing.T) {
 	namesOtherContinuation := regexp.MustCompile("`gentle-ai [a-z][a-z-]*|`--[a-z][a-z-]*")
 	for code, statement := range reviewStopReasonNarration {
-		if strings.Contains(statement, reviewConsentOffPathCommand) {
+		if strings.Contains(statement, "gentle-ai review mode disable") {
 			continue
 		}
 		if !namesOtherContinuation.MatchString(statement) {
-			t.Errorf("stop reason %q narration names no runnable `gentle-ai` command, no `--flag`, and no %q fallback, so this stop reads as a dead end: %q", code, reviewConsentOffPathCommand, statement)
+			t.Errorf("stop reason %q narration names no runnable `gentle-ai` command, no `--flag`, and no `gentle-ai review mode disable` fallback, so this stop reads as a dead end: %q", code, statement)
 		}
 	}
 }

@@ -156,7 +156,7 @@ func reviewConsentStaleMarkerPath(home, repo string) string {
 	return filepath.Join(home, ".gentle-ai", "review-stop-hook", "v1", "consent-stale", hex.EncodeToString(digest[:])+".json")
 }
 
-// recordReviewConsentStaleRefusal records that a spent consent answer was
+// recordReviewConsentStaleRefusal records that a START carrying --consent was
 // refused because the negotiated candidate moved. Best-effort by design: the
 // refusal itself is the operator-facing outcome, and a failed marker write
 // fails open to today's reminder behavior.
@@ -240,10 +240,10 @@ func reviewNegotiatedStaleTargetRefusal(targetIdentity, evidenceToken string, sn
 	reason.Context = &ReviewIntegrationFailureContext{TargetDrift: &ReviewIntegrationTargetDrift{
 		Expected: negotiatedEvidenceComponents(token), Actual: negotiatedEvidenceComponents(live), DifferingComponents: diffs,
 	}}
-	if consentMode == reviewConsentModeGranted || consentMode == reviewConsentModeDeclined {
+	if consentMode != reviewConsentModeNone {
 		_ = recordReviewConsentStaleRefusal(repo, targetIdentity)
 	}
-	return reviewPreflightRefusal(reason, fmt.Errorf("the negotiated candidate moved between negotiation and answer: %s changed; wait for concurrent writes to settle, then re-derive the next transition with review.status before spending another consent answer", strings.Join(diffs, ", ")))
+	return reviewPreflightRefusal(reason, fmt.Errorf("the negotiated candidate moved between negotiation and answer: %s changed; wait for concurrent writes to settle, then re-derive the next transition with `gentle-ai review status --cwd <repo> --contract gentle-ai.review-integration/v2 --next-transition` before starting again", strings.Join(diffs, ", ")))
 }
 
 // negotiatedEvidenceComponents projects one evidence value onto its

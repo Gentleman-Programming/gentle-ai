@@ -677,26 +677,12 @@ func newReviewIntegrationFailure(operation string, args []string, runErr error) 
 	// additive, so no branch has a reason to suppress it; a branch that needs
 	// a MORE specific cause may still overwrite this default.
 	failure.Cause = reviewIntegrationFailureCause(runErr)
-	// Both branches below refuse inside authorizeReviewStart, strictly before
+	// The branch below refuses inside authorizeReviewStart, strictly before
 	// any review authority is created or mutated (organic-dx Phase 3b task
 	// 3b.6). Falling through to the generic operation_outcome_unknown default
 	// below would report MutationOutcome: unknown — a false safety claim for
-	// an operation that provably never started. Typed here, they get the
+	// an operation that provably never started. Typed here, it gets the
 	// stronger, correct not_started classification instead.
-	if errors.Is(runErr, errReviewDeclinedForCandidate) {
-		failure.Phase = "pre_native"
-		failure.Code = "review_declined"
-		failure.Message = "The operator declined the one-time review consent for this candidate; nothing was persisted."
-		failure.MutationOutcome = ReviewMutationNotStarted
-		failure.AuthorityApplicability = "not_evaluated"
-		failure.RetrySafe = true
-		failure.Replayability = reviewtransaction.ReplayabilityNotReplayable
-		failure.RequiredInputs = []string{}
-		// The decline is never latched, so re-running review.start for the
-		// same candidate simply asks again.
-		failure.NextAction = "review.start"
-		return failure
-	}
 	var rddDisabled *reviewtransaction.RDDDisabledError
 	if errors.As(runErr, &rddDisabled) {
 		failure.Phase = "pre_native"
@@ -716,6 +702,17 @@ func newReviewIntegrationFailure(operation string, args []string, runErr error) 
 		// not left with a terminal stop and nothing to run.
 		failure.NextAction = "stop"
 		failure.Cause = reviewIntegrationFailureCause(rddDisabled)
+		return failure
+	}
+	// Declining a low-risk candidate is refused before START prepares anything.
+	if errors.Is(runErr, errReviewDeclineWithoutReview) {
+		failure.Phase = "pre_native"
+		failure.Code = "invalid_request"
+		failure.Message = "This candidate runs no reviewer, so there is nothing to decline; this operation never started."
+		failure.MutationOutcome = ReviewMutationNotStarted
+		failure.RetrySafe = true
+		failure.Replayability = reviewtransaction.ReplayabilityNotReplayable
+		failure.NextAction = "correct_request"
 		return failure
 	}
 	var authorizationInexact *reviewtransaction.CompactRecoveryAuthorizationInexactError

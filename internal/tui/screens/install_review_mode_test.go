@@ -18,6 +18,7 @@ func TestRenderInstallReviewModeExplainsChoiceAndGlobalScope(t *testing.T) {
 		"RDD adds an independent review of your code changes to help catch bugs and regressions before they reach your project.",
 		"It records review findings and verifies corrections, helping you understand what was checked and build confidence in your changes.",
 		"RDD is ON by default. You can opt out.",
+		"While it is ON, reviews that are due run without asking and use your models.",
 		"Your choice applies globally after installation succeeds. Existing project-specific settings are preserved.",
 		"Enable RDD",
 		"Disable RDD",

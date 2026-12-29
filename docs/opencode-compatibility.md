@@ -50,7 +50,7 @@ install, sync, bound manual lens capture, or acknowledgement of a completed revi
 
 Each `gentle-ai` process runs the `opencode --version` probe at most once per
 resolved executable and reuses that answer, failures included, at every review
-gate (assess, STATUS, START, consent, relay, capture). The supported-runtime list
+gate (assess, STATUS, START, relay, capture). The supported-runtime list
 in a refusal never probes: it names what the binary supports, and an OpenCode refusal states
 the host condition that failed. Runtime-major detection allows up to 15 seconds
 for `opencode --version`, accommodating slow external CLI startup while keeping

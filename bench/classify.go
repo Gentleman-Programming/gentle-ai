@@ -564,8 +564,8 @@ func hasManualAuthorization(args []string) bool {
 	return false
 }
 
-// consentNotices are the exact stderr strings gentle-ai emits when it would
-// have asked the human but had no terminal to ask on. Counting them is how a
+// consentNotices are the exact stderr strings gentle-ai builds from before START
+// stopped asking emit when they would have asked the human but had no terminal to ask on. Counting them is how a
 // non-TTY run measures "times the flow would stop to ask a human".
 var consentNotices = []string{
 	"without asking, because this session has no terminal to answer on",

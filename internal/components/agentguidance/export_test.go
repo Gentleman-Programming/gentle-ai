@@ -1,6 +1,10 @@
 package agentguidance
 
-import "github.com/gentleman-programming/gentle-ai/v5/internal/model"
+import (
+	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+)
 
 // Test-only seams. Production callers always pass the review contract source
 // explicitly through RoutingOptions.ReviewContract / RenderOrchestratorWithSource;
@@ -43,8 +47,8 @@ func SetReviewContractSource(source ReviewContractSource) {
 // receipt-driven development, and no template tokens.
 //
 // A runtime outside model.SupportsReceiptDrivenDevelopment receives ODD only:
-// the provider defect handoff (which exists to settle the review consent
-// envelope) and the review lifecycle are removed, and the verification and
+// the provider defect handoff (which exists to settle a failed native
+// review) and the review lifecycle are removed, and the verification and
 // checking contracts take their ODD-only form. A render that would still carry
 // review wording fails closed.
 //
@@ -54,4 +58,14 @@ func SetReviewContractSource(source ReviewContractSource) {
 // use RenderOrchestratorWithSource or RoutingOptions.ReviewContract instead.
 func RenderOrchestrator(agent model.AgentID) (string, error) {
 	return RenderOrchestratorWithSource(agent, nil, "")
+}
+
+// installedVerifierMethod installs skills for a runtime and returns the
+// verification method it reads. TestMain wires it: the skills component renders
+// the review contract, so importing it from this package would be a cycle.
+var installedVerifierMethod func(t *testing.T, home string, agent model.AgentID) string
+
+// SetInstalledVerifierMethod wires installedVerifierMethod.
+func SetInstalledVerifierMethod(install func(t *testing.T, home string, agent model.AgentID) string) {
+	installedVerifierMethod = install
 }

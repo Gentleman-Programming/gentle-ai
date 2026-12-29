@@ -24,16 +24,9 @@ import (
 func TestRelayedCandidateDeclineNeverAuthorizesLaterGateDelivery(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
-	stubReviewConsole(t, false, "")
 	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
 
-	question := decodeConsentQuestion(t, runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo,
-		"--lineage", "review-candidate-decline", "--consent", "relay",
-	})).Bytes())
-	decline := runConsentRelayStart(t, invocationArgs(t, question.Choices[1].Invocation))
-	var declined ReviewFacadeStartResult
-	decodeStrictReviewJSON(t, decline.Bytes(), &declined)
+	declined := declineReviewCandidate(t, repo, ReviewIntegrationContractV2, "review-candidate-decline")
 	if declined.Consent != ReviewStartConsentDeclinedThisCandidate || declined.LineageID != "" {
 		t.Fatalf("declined start = %#v", declined)
 	}
@@ -67,14 +60,9 @@ func TestRelayedCandidateDeclineNeverAuthorizesLaterGateDelivery(t *testing.T) {
 func TestCandidateDeclineNeverAuthorizesRelease(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
-	stubReviewConsole(t, false, "")
 	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o644)
 
-	question := decodeConsentQuestion(t, runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo,
-		"--lineage", "review-candidate-decline-release", "--consent", "relay",
-	})).Bytes())
-	runConsentRelayStart(t, invocationArgs(t, question.Choices[1].Invocation))
+	declineReviewCandidate(t, repo, ReviewIntegrationContractV2, "review-candidate-decline-release")
 	runReviewCLIGit(t, repo, "add", "scripts/deploy.sh")
 	runReviewCLIGit(t, repo, "commit", "-qm", "candidate")
 

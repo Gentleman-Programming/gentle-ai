@@ -11,7 +11,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
 
-// Issue #4494: the consent answer re-enters negotiated START, which rebuilds
+// Issue #4494: a bound negotiated START rebuilds
 // the live snapshot and refuses a moved candidate with an opaque identity
 // mismatch. These tests pin the self-describing continuation: the negotiated
 // evidence travels beside the identity hash, the stale failure decomposes the
@@ -19,19 +19,19 @@ import (
 // wait-and-rederive and stop.
 
 // reviewTargetEvidenceRelaySetup prepares one RDD-enabled repository with a
-// medium-risk candidate and returns the repo plus the relayed consent
-// question for its negotiated candidate.
-func reviewTargetEvidenceRelaySetup(t *testing.T) (string, ReviewIntegrationConsentResult) {
+// high-risk candidate and returns the repo plus the exact START an existing
+// host runs for it with --consent granted, and that candidate's identity.
+func reviewTargetEvidenceRelaySetup(t *testing.T) (repo, granted, target string) {
 	t.Helper()
 	reviewEnabledHome(t)
-	repo := initReviewCLIRepo(t)
+	repo = initReviewCLIRepo(t)
 	writeReviewStartCandidate(t, repo, "scripts/deploy.sh", "echo deploy\n", 0o755)
-	output := runConsentRelayStart(t, boundNegotiatedStartArgs(t, []string{
-		"start", "--contract", ReviewIntegrationContractV2, "--cwd", repo,
-		"--lineage", "review-target-evidence", "--consent", "relay",
-	}))
-	question := decodeConsentQuestion(t, output.Bytes())
-	return repo, question
+	status := negotiatedStartStatusForContract(t, repo, ReviewIntegrationContractV2, "--lineage", "review-target-evidence")
+	target = status.TargetIdentity
+	granted = "gentle-ai review start --contract " + ReviewIntegrationContractV2 + " --cwd " + reviewTransitionShellWord(repo) +
+		" --lineage review-target-evidence --target " + target +
+		" --target-evidence " + reviewStatusTargetEvidenceToken(status) + " --projection workspace --consent granted"
+	return repo, granted, target
 }
 
 // testTargetEvidenceFromInvocation extracts the --target-evidence token from a
@@ -87,13 +87,8 @@ func decodeReviewFailureMap(t *testing.T, payload []byte) map[string]any {
 // truthful moved-candidate cause instead of an opaque identity mismatch whose
 // recovery advice re-derives into an unbounded loop.
 func TestReviewConsentAnswerNamesMovedCandidate(t *testing.T) {
-	repo, question := reviewTargetEvidenceRelaySetup(t)
-	granted := question.Choices[0].Invocation
+	repo, granted, _ := reviewTargetEvidenceRelaySetup(t)
 	token := testTargetEvidenceFromInvocation(t, granted)
-	declined := question.Choices[1].Invocation
-	if !strings.Contains(declined, " --target-evidence "+token+" ") {
-		t.Fatalf("declined continuation lost the evidence token: %q", declined)
-	}
 
 	// The concurrent writer advances the candidate after negotiation and
 	// before the human answer lands.
@@ -117,6 +112,9 @@ func TestReviewConsentAnswerNamesMovedCandidate(t *testing.T) {
 	cause, _ := failure["cause"].(string)
 	if !strings.Contains(cause, "moved between negotiation and answer") {
 		t.Fatalf("moved-candidate cause does not name the concurrent movement: %q", cause)
+	}
+	if !strings.Contains(cause, "`gentle-ai review status --cwd <repo> --contract") {
+		t.Fatalf("moved-candidate cause does not say to run STATUS in this repository: %q", cause)
 	}
 	contextMap, _ := failure["context"].(map[string]any)
 	if contextMap == nil {
@@ -157,8 +155,8 @@ func TestReviewConsentAnswerNamesMovedCandidate(t *testing.T) {
 // failure bytes: a stale negotiated START whose continuation carries no
 // evidence token must fail exactly as today, with no context and no new cause.
 func TestReviewStaleWithoutTargetEvidenceKeepsLegacyEnvelope(t *testing.T) {
-	repo, question := reviewTargetEvidenceRelaySetup(t)
-	granted := testStripFlagFromInvocation(t, question.Choices[0].Invocation, "--target-evidence")
+	repo, granted, _ := reviewTargetEvidenceRelaySetup(t)
+	granted = testStripFlagFromInvocation(t, granted, "--target-evidence")
 	writeReviewStartCandidate(t, repo, "scripts/second.sh", "echo more\n", 0o755)
 
 	var stdout bytes.Buffer
@@ -337,8 +335,7 @@ func TestReviewTargetEvidenceDifferences(t *testing.T) {
 // answer on a moved candidate records the per-repository consent-stale marker
 // the stop hook reads to stay quiet while the writer advances.
 func TestReviewConsentStaleMarkerRecordsMovedConsentRefusal(t *testing.T) {
-	repo, question := reviewTargetEvidenceRelaySetup(t)
-	granted := question.Choices[0].Invocation
+	repo, granted, target := reviewTargetEvidenceRelaySetup(t)
 	writeReviewStartCandidate(t, repo, "scripts/second.sh", "echo more\n", 0o755)
 
 	var stdout bytes.Buffer
@@ -355,8 +352,8 @@ func TestReviewConsentStaleMarkerRecordsMovedConsentRefusal(t *testing.T) {
 	if marker.Schema != reviewConsentStaleMarkerSchema {
 		t.Fatalf("marker schema = %q, want %q", marker.Schema, reviewConsentStaleMarkerSchema)
 	}
-	if marker.RefusedTargetIdentity != question.TargetIdentity {
-		t.Fatalf("marker refused identity = %q, want the negotiated %q", marker.RefusedTargetIdentity, question.TargetIdentity)
+	if marker.RefusedTargetIdentity != target {
+		t.Fatalf("marker refused identity = %q, want the negotiated %q", marker.RefusedTargetIdentity, target)
 	}
 	if marker.LastRefusedAt.IsZero() {
 		t.Fatal("marker must carry a refusal timestamp")
@@ -439,5 +436,25 @@ func TestReviewNegotiatedStaleIdentityOnlyDriftStopsInsteadOfRetrying(t *testing
 		t.Fatal(err)
 	} else if ok {
 		t.Fatal("an identity-only drift must not record the consent-stale marker")
+	}
+}
+
+// TestReviewStartStaleMarkerRecordsMovedRelayRefusal: relay is the START that
+// begins a review, so the stop hook stays quiet for it too while a concurrent
+// writer moves the candidate.
+func TestReviewStartStaleMarkerRecordsMovedRelayRefusal(t *testing.T) {
+	repo, granted, _ := reviewTargetEvidenceRelaySetup(t)
+	relay := strings.Replace(granted, "--consent granted", "--consent relay", 1)
+	if relay == granted {
+		t.Fatalf("no --consent granted in %q", granted)
+	}
+	writeReviewStartCandidate(t, repo, "scripts/second.sh", "echo more\n", 0o755)
+
+	var stdout bytes.Buffer
+	if err := RunReview(invocationArgs(t, relay), &stdout); err == nil {
+		t.Fatalf("START on a moved candidate must fail: %s", stdout.String())
+	}
+	if _, ok, err := readReviewConsentStaleMarker(repo); err != nil || !ok {
+		t.Fatalf("no marker for the moved relay START: ok=%t err=%v", ok, err)
 	}
 }

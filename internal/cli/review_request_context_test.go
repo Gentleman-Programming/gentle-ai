@@ -105,21 +105,6 @@ func TestReviewStartRefusesRepeatedRequestContext(t *testing.T) {
 	}
 }
 
-// TestReviewConsentFollowUpKeepsRequestContext proves the relayed consent
-// answer reruns START with the same request, never silently without it.
-func TestReviewConsentFollowUpKeepsRequestContext(t *testing.T) {
-	base := reviewConsentFollowUpBase("/repo", "sha256:target", "", reviewtransaction.ProjectionWorkspace,
-		"", "", "", "reliability", "", false, false, ReviewIntegrationContractV2, "", "",
-		reviewIntendedUntrackedScope{Intended: []string{}})
-	if reviewRequestContextFollowUpArgument("") != "" {
-		t.Fatal("absent --request-context changed the consent follow-up")
-	}
-	command := base + reviewRequestContextFollowUpArgument("/tmp/request one.md")
-	if !strings.Contains(command, "--request-context '/tmp/request one.md'") {
-		t.Fatalf("consent follow-up dropped --request-context: %s", command)
-	}
-}
-
 // TestReviewLensContextCarriesRequestContext is S10's output as narrowed by
 // verify-always-rdd-high S5: the lens block carries the frozen request as its
 // own section, read only as intent. Requirement compliance belongs to verify,

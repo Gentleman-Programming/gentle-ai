@@ -135,6 +135,34 @@ const (
 	exploreNoShellRule = "Do not edit, write, run commands, or mutate state."
 )
 
+// The judges' re-judgment and result rules: current text, then the rows and
+// resolutions shapes every release through v5.4.0 asked for. The released
+// example IDs name judge A; judge B's edits rename them.
+const (
+	judgeFindingsRule = "Return one finding for each supplied issue that is still unresolved, keeping its frozen location and claim, and one for each regression the fix caused. An empty `findings` array means every supplied issue is resolved. Do not report anything else, request another fix, launch actors, persist authority, or repeat." +
+		"\n\nWARNING and SUGGESTION are informational." +
+		"\n\nInitial discovery and scoped re-judgment use the same result. Return one JSON object and no prose. Use exactly this native result shape:" +
+		"\n\n{\"findings\":[{\"location\":\"path:line or path:start-end\",\"severity\":\"CRITICAL\",\"claim\":\"observable incorrect behavior\",\"evidence_class\":\"deterministic\",\"causal_disposition\":\"introduced\",\"proof_refs\":[\"concrete proof\"]}],\"evidence\":[\"what was inspected\"]}" +
+		"\n\nThe only allowed top-level fields are findings and evidence, and the only allowed finding fields are location, severity, claim, evidence_class, causal_disposition, and proof_refs. Never emit summary, skill_resolution, or any other unknown field." +
+		"\n\nReturn {\"findings\":[],\"evidence\":[\"what was inspected\"]} when clean."
+	judgeRowsRule = "Resolve only supplied IDs and fix-line regressions; do not add findings, change frozen claims, request another fix, launch actors, persist authority, or repeat." +
+		"\n\nReturn one `verified | corroborated | regression` resolution per requested ID." +
+		"\n\nEach candidate includes stable ID, exact location, severity, evidence class, and concrete user-impact claim. WARNING and SUGGESTION are informational. If clean, return an empty candidate list." +
+		"\n\nFor initial discovery, return only this graph-v1 native JSON shape:" +
+		"\n\n```json\n{\n  \"rows\": [\n    {\n      \"id\": \"JD-A-001\",\n      \"lens\": \"judgment-day\",\n      \"location\": \"path/to/file.ts:1\",\n      \"severity\": \"CRITICAL\",\n      \"status_at_freeze\": \"open\",\n      \"evidence_class\": \"deterministic\",\n      \"evidence_claim\": \"Concrete user-impact claim supported by the cited location.\"\n    }\n  ]\n}\n```" +
+		"\n\nFor scoped re-judgment, return only this graph-v1 native JSON shape:" +
+		"\n\n```json\n{\n  \"resolutions\": [\n    {\n      \"id\": \"JD-A-001\",\n      \"outcome\": \"verified\"\n    }\n  ]\n}\n```" +
+		"\n\nUse an empty `rows` array when discovery is clean. Do not put `summary`, `skill_resolution`, prose, or orchestration metadata inside or beside either native JSON result."
+)
+
+func judgePromptEdits(exampleID string) [][2]string {
+	return [][2]string{
+		{"- Report only concrete defects you can prove.", "- Report concrete findings with file paths, evidence, severity, and suggested verification.\n- If you find no confirmed issues, say so clearly."},
+		{"supplied `initial_review_tree`.", "supplied `initial_review_tree` and return candidate rows only."},
+		{judgeFindingsRule, strings.ReplaceAll(judgeRowsRule, "JD-A-001", exampleID)},
+	}
+}
+
 // releasedPromptEdits reverse, per agent, every asset edit made since v4.5.0
 // (f2f7d7b16), current text first and released text second, so the exact
 // prompt v4.5.0 installed is derived from the current one. An upgrading user's
@@ -161,6 +189,8 @@ var releasedPromptEdits = map[string][][2]string{
 		{"probe regression tests follow it.", "probe regression tests, then any requested `## Key Learnings` block, follow it."},
 		{verifyProgressRule, verifyCountedRule},
 	},
+	"jd-judge-a": judgePromptEdits("JD-A-001"),
+	"jd-judge-b": judgePromptEdits("JD-B-001"),
 }
 
 // releasedPrompt derives the prompt v4.5.0 installed for name from the current

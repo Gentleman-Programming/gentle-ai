@@ -10,6 +10,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -21,11 +22,10 @@ import (
 // at them (#4471). The skills component now owns them.
 
 const (
-	// runtimeAgentIDPlaceholder is the identity slot the shared review ledger
-	// contract carries; it is bound to the runtime that receives the bytes.
-	runtimeAgentIDPlaceholder = "{{GENTLE_AI_RUNTIME_AGENT_ID}}"
-	sharedDirName             = "_shared"
-	skillCommandsAssetDir     = "opencode/commands"
+	sharedDirName         = "_shared"
+	skillCommandsAssetDir = "opencode/commands"
+	// reviewContractFile is the one shared reference rendered per runtime.
+	reviewContractFile = "review-ledger-contract.md"
 	// compatibilityRuntimeSlot binds the shared ~/.agents/skills root, which
 	// every runtime reads, to a generic slot instead of one runtime identity.
 	compatibilityRuntimeSlot = "<runtime>"
@@ -158,9 +158,9 @@ func skillCommands(homeDir string, adapter agents.Adapter, skillIDs []model.Skil
 }
 
 // injectSupportFiles writes the shared references and skill commands for one
-// runtime, binding the runtime identity the shared review contract states.
+// runtime, with the review contract that runtime can follow.
 func injectSupportFiles(homeDir string, adapter agents.Adapter, skillDir string, skillIDs []model.SkillID) (InjectionResult, error) {
-	result, err := injectSharedReferences(skillDir, string(adapter.Agent()), filemerge.WriteFileAtomic)
+	result, err := injectSharedReferences(skillDir, reviewassets.InstalledContractFor(adapter.Agent()), filemerge.WriteFileAtomic)
 	if err != nil {
 		return InjectionResult{}, err
 	}
@@ -186,15 +186,18 @@ func injectSupportFiles(homeDir string, adapter agents.Adapter, skillDir string,
 }
 
 // injectSharedReferences writes every installable skills/_shared reference
-// through writeFile, binding the review contract's runtime placeholder.
-func injectSharedReferences(skillDir, runtime string, writeFile func(string, []byte, fs.FileMode) (filemerge.WriteResult, error)) (InjectionResult, error) {
+// through writeFile, with reviewContract as the rendered review contract.
+func injectSharedReferences(skillDir, reviewContract string, writeFile func(string, []byte, fs.FileMode) (filemerge.WriteResult, error)) (InjectionResult, error) {
 	result := InjectionResult{}
 	references, err := sharedReferences(skillDir)
 	if err != nil {
 		return InjectionResult{}, err
 	}
 	for _, reference := range references {
-		content := strings.ReplaceAll(reference.content, runtimeAgentIDPlaceholder, runtime)
+		content := reference.content
+		if reference.destination == filepath.Join(skillDir, sharedDirName, reviewContractFile) {
+			content = reviewContract
+		}
 		if err := result.write(writeFile, reference.destination, content); err != nil {
 			return InjectionResult{}, err
 		}

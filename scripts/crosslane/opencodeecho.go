@@ -134,7 +134,7 @@ func hostEchoedMaterialization(materialized string) (string, bool) {
 	return marker + "\n" + drifted, true
 }
 
-// openCodeMediumLensSlot walks consent, start, and status for one scratch
+// openCodeMediumLensSlot walks start and status for one scratch
 // repository and returns the reviewer collect arguments plus its opaque task.
 func (b *battery) openCodeMediumLensSlot(repo string) (map[string]string, string, string, bool) {
 	statusDoc, stderr, code := b.status(repo, "opencode")
@@ -143,17 +143,11 @@ func (b *battery) openCodeMediumLensSlot(repo string) (map[string]string, string
 		b.fail(openCodeLane, openCodeEchoStep, fmt.Sprintf("negotiated status exit=%d %s", code, firstLine(stderr)))
 		return nil, "", "", false
 	}
-	consent, stderr, _ := b.runJSON("consent", repo,
+	startDoc, stderr, code := b.runJSON("start", repo,
 		"review", "start", "--contract", reviewContract, "--cwd", repo,
 		"--target", target, "--projection", "workspace", "--agent", "opencode", "--consent", "relay")
-	granted := grantedInvocation(consent)
-	if granted == "" {
-		b.fail(openCodeLane, openCodeEchoStep, "no granted choice invocation in envelope; "+firstLine(stderr))
-		return nil, "", "", false
-	}
-	startDoc, stderr, code := b.runCommandLine("start", repo, granted)
 	if code != 0 || getString(startDoc, "state") != "reviewing" {
-		b.fail(openCodeLane, openCodeEchoStep, fmt.Sprintf("consent granted start exit=%d state=%q %s",
+		b.fail(openCodeLane, openCodeEchoStep, fmt.Sprintf("start exit=%d state=%q %s",
 			code, getString(startDoc, "state"), firstLine(stderr)))
 		return nil, "", "", false
 	}

@@ -216,17 +216,9 @@ func TestReviewStartContractValidatesDangerousSinkReason(t *testing.T) {
 			t.Fatalf("validateReviewStartRiskReasons accepted malformed %s reason", name)
 		}
 	}
-	for locale, phrases := range map[string][]string{
-		"English": reviewConsentEvidencePhrases([]reviewtransaction.RiskReason{valid}),
-		"Spanish": reviewConsentSpanishEvidencePhrases([]reviewtransaction.RiskReason{valid}),
-	} {
-		want := map[string]string{
-			"English": "a dangerous code pattern in internal/client/tls.go",
-			"Spanish": "un patrón de código peligroso en internal/client/tls.go",
-		}[locale]
-		if !reflect.DeepEqual(phrases, []string{want}) {
-			t.Fatalf("%s dangerous-sink evidence = %#v, want %#v", locale, phrases, []string{want})
-		}
+	want := []string{"a dangerous code pattern in internal/client/tls.go"}
+	if got := reviewConsentEvidencePhrases([]reviewtransaction.RiskReason{valid}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("dangerous-sink evidence = %#v, want %#v", got, want)
 	}
 }
 

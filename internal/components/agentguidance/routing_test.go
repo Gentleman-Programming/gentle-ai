@@ -360,18 +360,18 @@ func TestRenderRoutingOrganicTaskContinuity(t *testing.T) {
 			"Preserve existing native risk selection and applicable functional verification",
 			"Run applicable functional checks per task, not a review cycle per TODO checkbox",
 			"The native review candidate is a work-unit commit or a PR slice, never a TODO checkbox and never the accumulated feature branch",
-			"existing risk, consent, and authority",
+			"existing risk and authority",
 			"Never skip an existing delivery gate",
 			"A task list or assumption challenge never enables RDD",
 			"Never enable receipt-driven development on the user's behalf",
 		}},
-		{"native risk before candidate consent", []string{
+		{"native risk before a review that starts without asking", []string{
 			"When RDD is enabled, first use the existing native candidate risk assessment",
 			"gentle-ai review assess --cwd <repo> --agent <runtime> --json",
-			"Passive/low uses silent structural checks with no reviewer or consent ceremony",
-			"Medium/high relays the existing candidate consent",
-			"native review runs only on grant",
-			"a decline continues under ordinary policy",
+			"Passive/low uses silent structural checks with no reviewer",
+			"Medium/high runs the native review only when",
+			"it starts without asking whether to review",
+			"When the user leaves this candidate unreviewed, obey and continue under ordinary policy",
 			"Do not substitute model judgment, task size, or defect severity to lower prospective candidate risk",
 			"never infer low risk from a failed assessment",
 			"When RDD is disabled, do not start or prompt for RDD; ordinary checks remain",
@@ -480,9 +480,9 @@ func TestRenderRoutingClosesEachTaskWithAWorkUnitCommitAndReviewsIt(t *testing.T
 		// so the assessment outcome is recorded per commit.
 		{"boundaries advance and outcomes are recorded per commit", []string{
 			"The first boundary is the branch point, and every reviewed boundary becomes the next base",
-			"Record per commit the assessed tier and outcome: granted, declined, passive, medium, already reviewed, or unavailable",
+			"Record per commit the assessed tier and outcome: reviewed, left unreviewed by the user, passive, medium, already reviewed, or unavailable",
 			"An unavailable or failed assessment never lowers the tier: report the missing assessment proof; never infer `review_due` or construct a preflight transition",
-			"Keep existing risk, consent, and authority unchanged",
+			"Keep existing risk and authority unchanged",
 		}},
 	}
 	// Runtimes without receipt-driven development verify each work unit by

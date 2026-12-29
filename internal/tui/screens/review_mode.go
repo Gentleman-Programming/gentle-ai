@@ -21,6 +21,7 @@ func RenderReviewMode(status reviewtransaction.RDDModeStatus, err error, cursor 
 	var b strings.Builder
 	b.WriteString(styles.TitleStyle.Render("Receipt-Driven Development") + "\n\n")
 	b.WriteString(styles.SubtextStyle.Render("RDD runs a bounded review before delivery and records review evidence.") + "\n")
+	b.WriteString(styles.SubtextStyle.Render("While enabled, reviews that are due run without asking and use your models.") + "\n")
 	b.WriteString(styles.SubtextStyle.Render("Delivery remains governed by repository policy, including required checks and branch protection.") + "\n\n")
 	if status.Schema != "" {
 		state := "RDD is currently DISABLED globally."
