@@ -83,6 +83,9 @@ func TestInstalledJudgesHaveOneOutputContract(t *testing.T) {
 			if strings.Contains(installed["jd-fix-agent"], "{injected|") {
 				t.Error("jd-fix-agent reports the unknown skill resolution value `injected`")
 			}
+			if fix := installed["jd-fix-agent"]; strings.Contains(fix, "{paths-injected|") && !strings.Contains(fix, "|paths-invalid|") {
+				t.Error("jd-fix-agent cannot report skill paths that failed to load")
+			}
 		})
 	}
 }
