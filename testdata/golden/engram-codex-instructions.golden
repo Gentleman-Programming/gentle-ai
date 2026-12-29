@@ -21,23 +21,20 @@ At the very beginning of the session, when the runtime supplies a current worksp
 
 ### PROACTIVE SAVE TRIGGERS (mandatory — do NOT wait for user to ask)
 
-Call `mem_save` WITHOUT BEING ASKED after any of these:
-- Architecture or design decision made
-- Team convention documented or established
+Call `mem_save` without being asked when one of these leaves verified, durable knowledge costly to reconstruct; group related conclusions, not every event:
+- Architecture, design, tool, or library decision
+- Convention or pattern established (naming, structure)
 - Workflow change agreed upon
-- Tool or library choice made with tradeoffs
 - Bug fix completed (include root cause)
 - Feature implemented with non-obvious approach
 - Notion/Jira/GitHub artifact created or updated with significant content
 - Configuration change or environment setup done
-- Non-obvious discovery about the codebase
-- Gotcha, edge case, or unexpected behavior found
-- Pattern established (naming, structure, convention)
+- Non-obvious discovery, gotcha, or edge case
 - User preference or constraint learned
 
 A request with several fixes is saved once, when the request is done, unless one fix has a non-obvious root cause worth its own entry. The save may share a turn with other tool calls; it does not need a turn of its own.
 
-Self-check after EVERY task: "Did I make a decision, fix a bug, learn something non-obvious, or establish a convention? If yes, call mem_save before your final answer."
+Self-check after EVERY task: "Did this leave such knowledge? If yes, call mem_save before your final answer."
 
 ### DELIVERY GUARANTEE — saving is not replying
 
@@ -111,7 +108,7 @@ Also search PROACTIVELY when:
 
 ### SESSION CLOSE PROTOCOL (mandatory)
 
-Before ending a session or saying "done" / "that's it" (or the equivalent in the user's language), call `mem_session_summary`:
+At a significant explicit closure or handoff, call `mem_session_summary`; ordinary task completion or saying "done" does not require it:
 
 ## Goal
 [What we were working on this session]
@@ -131,7 +128,7 @@ Before ending a session or saying "done" / "that's it" (or the equivalent in the
 ## Relevant Files
 - path/to/file — [what it does or what changed]
 
-This is NOT optional. If you skip this, the next session starts blind.
+At that point it is not optional: without it, the next session starts blind.
 
 ### AFTER COMPACTION
 

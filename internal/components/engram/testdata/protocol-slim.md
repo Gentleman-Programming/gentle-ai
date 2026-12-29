@@ -16,11 +16,13 @@ MCP server instructions and the SessionStart hook. Always-on rules:
   pass the exact returned `project` as `project`. Never invent a name or fall
   back to all projects unless the user explicitly asks to recall across
   projects or from a named other project.
-- Call `mem_save` PROACTIVELY after any decision, bugfix, discovery, convention,
-  or config change — do not wait to be asked. Use `capture_prompt: false` for
-  automated artifacts.
+- Call `mem_save` without being asked for verified, durable knowledge that is
+  costly to reconstruct: decisions with rationale, non-obvious root causes,
+  conventions, real constraints; group related conclusions, not every event.
+  Use `capture_prompt: false` for automated artifacts.
 - On any reference to past work: `mem_context` → `mem_search` → `mem_get_observation`.
-- Before saying "done", call `mem_session_summary`.
+- Call `mem_session_summary` at a significant explicit closure or handoff;
+  ordinary task completion does not require it.
 - Saving to memory is bookkeeping, never the reply: it NEVER counts as answering.
   End every turn with the complete user-facing answer as the final message (no
   tool calls after it), and save memory before composing it — never collapse the

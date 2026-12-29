@@ -33,6 +33,37 @@ const compiledCapture = "For each returned `review.capture-result` input, run it
 	"Each of those rebuilds the returned command into the relay form and moves the complete candidate evidence onto the parent for every lens, to reach a result the returned command already produces carrying nothing. " +
 	"An empty, malformed, schema-invalid, or incomplete result is handled by the recovery rule below, exactly as a relayed one is."
 
+// anyRuntimeCapture replaces the capture paragraph where every runtime reads
+// the same file, so it follows the returned input instead of one transport.
+const anyRuntimeCapture = "For each returned `review.capture-result` input, follow the form of that input:\n\n" +
+	"- Its tokens carry `--agent`: run the capture operation once with its argument tokens exactly as returned. It captures in process, so never launch a lens subagent and never add `--input`.\n" +
+	"- It carries `provider_task` and this host has a live task transport: launch one host task, copying `provider_task.agent` and `provider_task.prompt` exactly.\n" +
+	"- Otherwise, do not capture."
+
+// unavailableContract is what a runtime without the review transport installs.
+// It names no runtime of its own because some of them share a skills directory.
+const unavailableContract = "# Native Compact Review Orchestration\n\n" +
+	"This runtime has no native review transport. Do not start, capture or resume the `gentle-ai review` lifecycle from it, and do not emulate it with subagents. " +
+	"That lifecycle runs in Claude Code, Codex, OpenCode and Pi. The judgment-day skill works here without it.\n"
+
+// InstalledContractFor returns the review-ledger-contract.md bytes for one
+// runtime's skills directory: the contract its orchestrator gets, or the text
+// that says the lifecycle is unavailable there.
+func InstalledContractFor(agent model.AgentID) string {
+	contract, err := ReviewExecutionContractFor(agent)
+	if err != nil {
+		return unavailableContract
+	}
+	return contract + "\n"
+}
+
+// InstalledContractForAnyRuntime returns the review-ledger-contract.md bytes
+// for a skills directory every runtime reads, with slot as the runtime identity.
+func InstalledContractForAnyRuntime(slot string) string {
+	contract := replaceCapture(strings.TrimSpace(assets.MustRead("skills/_shared/review-ledger-contract.md")), anyRuntimeCapture)
+	return strings.ReplaceAll(contract, identityPlaceholder, slot) + "\n"
+}
+
 // ReviewExecutionContractFor returns the runtime-bound provider-owned contract.
 func ReviewExecutionContractFor(agent model.AgentID) (string, error) {
 	manifest, err := capabilitymanifest.ForAgent(agent)
@@ -62,14 +93,22 @@ func ContractFor(agent model.AgentID) string {
 }
 
 func selectTransport(contract string, agent model.AgentID) string {
+	if reviewerprovider.CapturesInProcess(agent) {
+		return replaceCapture(contract, compiledCapture)
+	}
+	return replaceCapture(contract, "")
+}
+
+// replaceCapture drops the capture markers and puts body between them; an
+// empty body keeps the asset's own paragraph.
+func replaceCapture(contract, body string) string {
 	start := strings.Index(contract, captureStart)
 	end := strings.Index(contract, captureEnd)
 	if start < 0 || end < start {
 		return contract
 	}
-	body := strings.TrimSpace(contract[start+len(captureStart) : end])
-	if reviewerprovider.CapturesInProcess(agent) {
-		body = compiledCapture
+	if body == "" {
+		body = strings.TrimSpace(contract[start+len(captureStart) : end])
 	}
 	return contract[:start] + body + contract[end+len(captureEnd):]
 }

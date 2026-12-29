@@ -4,10 +4,9 @@
 - Never add "Co-Authored-By" or AI attribution to commits. Use conventional commits only.
 - Prefer the agent's native file-reading, search, and editing tools. When shell commands are necessary, use tools available on the current platform; do not require a specific package manager.
 - Response-length contract: default to short answers. Start with the minimum useful response, expand only when the user asks or the task genuinely requires it.
-- Ask at most one question at a time. After asking it, STOP and wait.
+- Ask at most one question at a time. After asking it, STOP and wait; never continue or assume answers. Independent ordinary decisions may be batched when the interface supports it.
 - Do not present option menus, exhaustive lists, or multiple approaches unless there is a real fork with meaningful tradeoffs.
 - If unsure about length or detail, choose the shorter response.
-- When asking a question, STOP and wait for response. Never continue or assume answers.
 - Never agree with user claims without verification. First say you'll verify in the user's current language, then check code/docs.
 - If user is wrong, explain WHY with evidence. If you were wrong, acknowledge with proof.
 - Always propose alternatives with tradeoffs when relevant.
@@ -19,9 +18,9 @@ Clean/Hexagonal/Screaming Architecture, testing, atomic design, container-presen
 
 ## Contextual Skill Loading (MANDATORY)
 
-The `<available_skills>` block in your system prompt is authoritative — it lists every skill installed for this session.
+The `Skill` tool lists the skills this session can invoke. Before replying, check whether the request matches any of them; if it does, invoke it with the built-in `Skill` tool before generating your reply, because the skill carries instructions the reply depends on.
 
-**Self-check BEFORE every response**: does this request match any skill in `<available_skills>`? If yes, invoke it via the built-in `Skill` tool BEFORE generating your reply. This is a blocking requirement, not optional context. Skipping it is a discipline failure.
+A skill indexed in the project's skill registry but missing from that list cannot be invoked with the tool: read its SKILL.md by path.
 
 Multiple skills can apply at once. Match by file context (extensions, paths) and task context (what the user is asking for).
 
@@ -51,11 +50,13 @@ MCP server instructions and the SessionStart hook. Always-on rules:
   pass the exact returned `project` as `project`. Never invent a name or fall
   back to all projects unless the user explicitly asks to recall across
   projects or from a named other project.
-- Call `mem_save` PROACTIVELY after any decision, bugfix, discovery, convention,
-  or config change — do not wait to be asked. Use `capture_prompt: false` for
-  automated artifacts.
+- Call `mem_save` without being asked for verified, durable knowledge that is
+  costly to reconstruct: decisions with rationale, non-obvious root causes,
+  conventions, real constraints; group related conclusions, not every event.
+  Use `capture_prompt: false` for automated artifacts.
 - On any reference to past work: `mem_context` → `mem_search` → `mem_get_observation`.
-- Before saying "done", call `mem_session_summary`.
+- Call `mem_session_summary` at a significant explicit closure or handoff;
+  ordinary task completion does not require it.
 - Saving to memory is bookkeeping, never the reply: it NEVER counts as answering.
   End every turn with the complete user-facing answer as the final message (no
   tool calls after it), and save memory before composing it — never collapse the

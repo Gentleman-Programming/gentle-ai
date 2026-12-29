@@ -1382,70 +1382,130 @@ func TestClaudeGentlemanPersonaPreventsEnglishGreetingCodeSwitching(t *testing.T
 	}
 }
 
+// personaAssets lists every persona file injected into a host's system prompt.
+var personaAssets = []string{
+	"claude/persona-gentleman.md", "claude/persona-neutral-residual.md",
+	"generic/persona-gentleman.md", "generic/persona-neutral.md",
+	"hermes/persona-gentleman.md", "hermes/persona-neutral.md",
+	"kimi/persona-gentleman.md", "kimi/persona-neutral-residual.md",
+	"kiro/persona-gentleman.md", "opencode/persona-gentleman.md",
+}
+
 // TestPersonasContainContextualSkillLoadingDirective verifies that every
-// persona asset injected into a host's system prompt carries the mandatory
-// "Contextual Skill Loading" directive (design Decisions 1 and 2 of the
-// contextual-skill-loading change). The hardcoded "Skills (Auto-load based
-// on context)" table MUST be removed at the same time.
-//
-// Claude variant references the native `Skill` tool by name. Non-Claude
-// variants instruct the model to read the matching SKILL.md using their
-// agent's read mechanism, since they have no Skill tool.
+// persona carries the contextual skill loading directive its host can follow
+// (#6437): Claude names its `Skill` tool, Hermes its own skills directory, and
+// the rest share one text that does not assume a skill list, a native skill
+// tool, or that the list is complete.
 func TestPersonasContainContextualSkillLoadingDirective(t *testing.T) {
-	tests := []struct {
-		path      string
-		isClaude  bool
-		invokeMsg string // wording specific to the agent family
-	}{
-		{path: "claude/persona-gentleman.md", isClaude: true, invokeMsg: "invoke it via the built-in `Skill` tool"},
-		{path: "opencode/persona-gentleman.md", isClaude: false, invokeMsg: "read the matching SKILL.md"},
-		{path: "generic/persona-gentleman.md", isClaude: false, invokeMsg: "read the matching SKILL.md"},
-		{path: "generic/persona-neutral.md", isClaude: false, invokeMsg: "read the matching SKILL.md"},
-		{path: "kiro/persona-gentleman.md", isClaude: false, invokeMsg: "read the matching SKILL.md"},
-		{path: "kimi/persona-gentleman.md", isClaude: false, invokeMsg: "read the matching SKILL.md"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.path, func(t *testing.T) {
-			content := MustRead(tc.path)
-
-			// The competing hardcoded table MUST be gone.
-			if strings.Contains(content, "## Skills (Auto-load based on context)") {
-				t.Errorf("%s still contains the hardcoded `## Skills (Auto-load based on context)` table — must be replaced by the contextual directive", tc.path)
+	const shared = "If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use a native skill tool if one lists it, otherwise read the matching SKILL.md with your agent's read mechanism."
+	for _, path := range personaAssets {
+		t.Run(path, func(t *testing.T) {
+			content := MustRead(path)
+			heading, required := "## Contextual Skill Loading (MANDATORY)", []string{shared}
+			switch {
+			case strings.HasPrefix(path, "claude/"):
+				required = []string{
+					"The `Skill` tool lists the skills this session can invoke.",
+					"invoke it with the built-in `Skill` tool before generating your reply, because the skill carries instructions the reply depends on.",
+					"A skill indexed in the project's skill registry but missing from that list cannot be invoked with the tool: read its SKILL.md by path.",
+				}
+			case strings.HasPrefix(path, "hermes/"):
+				required = []string{"`~/.hermes/skills/`", "because the skill carries instructions the reply depends on"}
+				if path == "hermes/persona-neutral.md" {
+					heading = "## Contextual Skill Loading for Hermes"
+				}
 			}
-			if strings.Contains(content, "| Context | Read this file |") {
-				t.Errorf("%s still contains the hardcoded skill trigger table header — must be replaced by the contextual directive", tc.path)
+			flat := strings.Join(strings.Fields(content), " ")
+			for _, want := range append(required, heading, "Multiple skills can apply at once.") {
+				if !strings.Contains(flat, want) {
+					t.Errorf("%s missing %q", path, want)
+				}
 			}
-
-			// The new directive MUST be present.
-			for _, required := range []string{
-				"## Contextual Skill Loading (MANDATORY)",
-				"<available_skills>",
-				"Self-check BEFORE every response",
-				"blocking requirement",
+			for _, reject := range []string{
+				"## Skills (Auto-load based on context)", "| Context | Read this file |",
+				"is authoritative", "discipline failure", "blocking requirement",
 			} {
-				if !strings.Contains(content, required) {
-					t.Errorf("%s missing required directive substring %q", tc.path, required)
+				if strings.Contains(flat, reject) {
+					t.Errorf("%s still contains %q", path, reject)
 				}
 			}
-
-			// Claude variant references the Skill tool; non-Claude variants
-			// instruct the model to read SKILL.md directly.
-			if !strings.Contains(content, tc.invokeMsg) {
-				t.Errorf("%s missing agent-specific invocation phrasing %q", tc.path, tc.invokeMsg)
-			}
-			if tc.isClaude {
-				if !strings.Contains(content, "`Skill` tool") {
-					t.Errorf("claude variant must name the `Skill` tool: %s", tc.path)
-				}
-			} else {
-				// Non-Claude personas must NOT reference the Skill tool — that
-				// would mislead users on agents that lack it.
-				if strings.Contains(content, "`Skill` tool") {
-					t.Errorf("non-Claude variant must not reference the `Skill` tool: %s", tc.path)
-				}
+			if !strings.HasPrefix(path, "claude/") && strings.Contains(flat, "`Skill` tool") {
+				t.Errorf("%s names the `Skill` tool its host lacks", path)
 			}
 		})
+	}
+}
+
+// TestPersonasStateTheQuestionRuleOnce: one question rule per persona, and the
+// "one question" limit leaves room for the grouped decisions the orchestrator
+// allows (#6437).
+func TestPersonasStateTheQuestionRuleOnce(t *testing.T) {
+	const batching = "Independent ordinary decisions may be batched when the interface supports it."
+	const rule = "- Ask at most one question at a time. After asking it, STOP and wait; never continue or assume answers. " + batching + "\n"
+	const waitOnly = "- When asking a question, STOP and wait for response. Never continue or assume answers.\n"
+	for _, path := range personaAssets {
+		content := MustRead(path)
+		want, reject := rule, waitOnly
+		if path == "kimi/persona-gentleman.md" || path == "kiro/persona-gentleman.md" {
+			want, reject = waitOnly, rule
+		}
+		if strings.Count(content, want) != 1 || strings.Contains(content, reject) {
+			t.Errorf("%s does not state exactly one question rule %q", path, want)
+		}
+	}
+	for path, bullet := range map[string]string{
+		"claude/output-style-gentleman.md": "- Ask one question at a time, then STOP.",
+		"kimi/output-style-gentleman.md":   "- Ask one question at a time, then STOP.",
+		"claude/output-style-neutral.md":   "- Ask at most one question at a time, then STOP and wait.",
+		"kimi/output-style-neutral.md":     "- Ask at most one question at a time, then STOP and wait.",
+	} {
+		if !strings.Contains(MustRead(path), bullet+" "+batching+"\n") {
+			t.Errorf("%s does not allow batching independent decisions", path)
+		}
+	}
+}
+
+// TestInstalledSkillTextNamesOnlyWhatShips keeps stale names, internal files,
+// and issue references out of installed skill text (#6437).
+func TestInstalledSkillTextNamesOnlyWhatShips(t *testing.T) {
+	err := fs.WalkDir(FS, "skills", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		for _, stale := range []string{"`pr-review`", "**pr-review", "backlog-triage"} {
+			if strings.Contains(MustRead(path), stale) {
+				t.Errorf("%s names %q, which gentle-ai does not ship", path, stale)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readme := MustRead("skills/_shared/README.md")
+	for _, reject := range []string{"odd-orchestrator-sections.md", "every embedded reference"} {
+		if strings.Contains(readme, reject) {
+			t.Errorf("_shared/README.md describes the uninstalled source through %q", reject)
+		}
+	}
+	if !strings.Contains(readme, "rendered for the runtime it is installed in") {
+		t.Error("_shared/README.md does not say the review contract is rendered per runtime")
+	}
+	if strings.Contains(MustRead("skills/_shared/review-ledger-contract.md"), "#5638") {
+		t.Error("the review contract cites an issue number")
+	}
+	resolver := MustRead("skills/_shared/skill-resolver.md")
+	for _, want := range []string{"- `paths-invalid` —", "except Judgment Day judges"} {
+		if !strings.Contains(resolver, want) {
+			t.Errorf("skill-resolver.md is missing %q", want)
+		}
+	}
+	if !strings.Contains(MustRead("skills/_shared/odd-orchestrator-sections.md"), "- `paths-invalid`: ") {
+		t.Error("the orchestrator's skill_resolution list is missing `paths-invalid`")
+	}
+	if strings.Contains(MustRead("skills/systemic-issue-triage/SKILL.md"), "13 states became 5") {
+		t.Error("systemic-issue-triage still tells its own history")
 	}
 }
 
