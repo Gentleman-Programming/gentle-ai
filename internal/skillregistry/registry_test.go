@@ -611,8 +611,8 @@ name: go-testing
 }
 
 // The OpenCode review skill works in OpenCode only, so the shared index leaves
-// it out. A skill of the user's stays listed, even one that quotes our marker or
-// a copy of ours in another folder.
+// it out, also where a linked skills folder shows it under another agent. A skill
+// of the user's stays listed, even one that quotes our marker.
 func TestListLeavesOutOnlyTheManagedOpenCodeReviewSkill(t *testing.T) {
 	const marker = "\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n"
 	const ours = "---\nname: gentle-ai-review\ndescription: d\n---\n" + marker
@@ -624,7 +624,7 @@ func TestListLeavesOutOnlyTheManagedOpenCodeReviewSkill(t *testing.T) {
 	writeSkill(t, openCode, ours)
 	assertSkillEntries(t, List(cwd, home), nil)
 	writeSkill(t, claude, ours)
-	assertSkillEntries(t, List(cwd, home), []SkillEntry{{Name: "gentle-ai-review", Path: claude, Description: "d"}})
+	assertSkillEntries(t, List(cwd, home), nil)
 	writeSkill(t, openCode, mine)
 	assertSkillEntries(t, List(cwd, home), []SkillEntry{{Name: "gentle-ai-review", Path: openCode, Description: "d"}})
 }

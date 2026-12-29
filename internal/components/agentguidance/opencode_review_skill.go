@@ -80,7 +80,7 @@ func CheckOpenCodeReviewSkill(path string) error {
 		return fmt.Errorf("%s is not a regular file", path)
 	}
 	raw, err := os.ReadFile(path)
-	if err == nil && !skillregistry.IsManagedOpenCodeReviewSkill(path, raw) {
+	if err == nil && !skillregistry.IsManagedOpenCodeReviewSkill(raw) {
 		err = fmt.Errorf("%s was not written by gentle-ai", path)
 	}
 	return err

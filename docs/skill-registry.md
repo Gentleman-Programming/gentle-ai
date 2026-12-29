@@ -52,7 +52,7 @@ gentle-ai skill-registry refresh
 
 ## Registry Contract
 
-The registry is an **index**, not a generated summary. Direct readers and `list` see disk skills only; Pi delegators select from the current effective session view instead. A selected subagent still reads the exact skill file. The [OpenCode review skill](rollback.md#opencode-review-skill) that Gentle AI installs is left out, because it works in OpenCode only; a skill of your own with that name is listed.
+The registry is an **index**, not a generated summary. Direct readers and `list` see disk skills only; Pi delegators select from the current effective session view instead. A selected subagent still reads the exact skill file. The [OpenCode review skill](rollback.md#opencode-review-skill) that Gentle AI installs is left out, because it works in OpenCode only; a skill of your own with that name is listed. Gentle Shell also writes this file and may list it.
 
 | Field | Meaning |
 | --- | --- |

@@ -33,10 +33,10 @@ func IsOpenCodeReviewSkillPath(path string) bool {
 	return strings.HasSuffix(path, filepath.Join(string(filepath.Separator), "opencode", "skills", "gentle-ai-review", "SKILL.md"))
 }
 
-// IsManagedOpenCodeReviewSkill reports whether Gentle AI wrote the file: its
-// header opens the content, at the path of the skill. Any other is the user's.
-func IsManagedOpenCodeReviewSkill(path string, content []byte) bool {
-	return IsOpenCodeReviewSkillPath(path) && managedOpenCodeReviewSkill.Match(content)
+// IsManagedOpenCodeReviewSkill reports whether Gentle AI wrote the content: its
+// header opens it. Any other is the user's.
+func IsManagedOpenCodeReviewSkill(content []byte) bool {
+	return managedOpenCodeReviewSkill.Match(content)
 }
 
 // Excluded skills never appear in the registry. This policy is intentionally
@@ -240,7 +240,7 @@ func LoadSkill(file string) (SkillEntry, bool) {
 	}
 	// The managed review skill works only in OpenCode, which finds it by itself;
 	// this index is shared with every agent.
-	if isExcluded(name) || IsManagedOpenCodeReviewSkill(file, data) {
+	if isExcluded(name) || IsManagedOpenCodeReviewSkill(data) {
 		return SkillEntry{}, false
 	}
 	return SkillEntry{Name: name, Path: file, Description: desc}, true
