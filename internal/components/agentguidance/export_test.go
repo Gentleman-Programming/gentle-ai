@@ -1,6 +1,10 @@
 package agentguidance
 
-import "github.com/gentleman-programming/gentle-ai/v5/internal/model"
+import (
+	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+)
 
 // Test-only seams. Production callers always pass the review contract source
 // explicitly through RoutingOptions.ReviewContract / RenderOrchestratorWithSource;
@@ -54,4 +58,14 @@ func SetReviewContractSource(source ReviewContractSource) {
 // use RenderOrchestratorWithSource or RoutingOptions.ReviewContract instead.
 func RenderOrchestrator(agent model.AgentID) (string, error) {
 	return RenderOrchestratorWithSource(agent, nil, "")
+}
+
+// installedVerifierMethod installs skills for a runtime and returns the
+// verification method it reads. TestMain wires it: the skills component renders
+// the review contract, so importing it from this package would be a cycle.
+var installedVerifierMethod func(t *testing.T, home string, agent model.AgentID) string
+
+// SetInstalledVerifierMethod wires installedVerifierMethod.
+func SetInstalledVerifierMethod(install func(t *testing.T, home string, agent model.AgentID) string) {
+	installedVerifierMethod = install
 }

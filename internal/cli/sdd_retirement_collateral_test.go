@@ -15,6 +15,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
@@ -118,8 +119,18 @@ func TestInstallLeavesNoDanglingSharedReferences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Contains(ledger, []byte("{{GENTLE_AI_RUNTIME_AGENT_ID}}")) || !bytes.Contains(ledger, []byte("--agent "+string(agent))) {
-				t.Errorf("review-ledger-contract.md is not bound to runtime %s", agent)
+			if bytes.Contains(ledger, []byte("{{GENTLE_AI_RUNTIME_AGENT_ID}}")) {
+				t.Error("review-ledger-contract.md keeps the runtime placeholder")
+			}
+			if contract, err := reviewassets.ReviewExecutionContractFor(agent); err == nil {
+				if string(ledger) != contract+"\n" || !bytes.Contains(ledger, []byte("--agent "+string(agent))) {
+					t.Errorf("review-ledger-contract.md is not the contract bound to runtime %s", agent)
+				}
+				if agent != model.AgentOpenCode && bytes.Contains(ledger, []byte("OpenCode Task")) {
+					t.Errorf("review-ledger-contract.md gives %s the OpenCode transport", agent)
+				}
+			} else if string(ledger) != reviewassets.InstalledContractFor(agent) || !bytes.Contains(ledger, []byte("no native review transport")) || bytes.Contains(ledger, []byte("--agent")) {
+				t.Errorf("review-ledger-contract.md does not tell %s that review is unavailable", agent)
 			}
 		})
 	}
@@ -364,6 +375,9 @@ func TestInstallRefreshesSharedReferencesInCompatibilityRoot(t *testing.T) {
 	}
 	if !bytes.Contains(ledger, []byte("--agent <runtime>")) {
 		t.Error("compatibility review-ledger-contract.md is not bound to the generic <runtime> slot")
+	}
+	if bytes.Contains(ledger, []byte("OpenCode Task")) {
+		t.Error("compatibility review-ledger-contract.md names one runtime's transport")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Errorf("legacy _shared/SKILL.md marker survived: %v", err)
