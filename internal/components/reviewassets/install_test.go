@@ -32,7 +32,7 @@ import (
 // and Kiro receive only Judgment Day, and Kimi keeps its main agent.
 var installedHashes = map[model.AgentID]map[string]string{
 	model.AgentClaudeCode: {
-		"jd-fix-agent.md": "9546baa0f41a0f59d52dadcacc8f573d6795ba596a57408828f8094c5ad3b60e", "jd-judge-a.md": "a3cdcfcf8707af805f206d8d22a528f9784d5f74d1ac9238c16b65d3df7db1b6", "jd-judge-b.md": "41314f22d1e738f3d5e159b9a23d56aeb724ab2427e4c6f074da76aebde59d68", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
+		"jd-fix-agent.md": "53a4adf3b709e899ed9e662bf7d8ea90765d5331fbbe8334d907a94ec6e73ce5", "jd-judge-a.md": "a3cdcfcf8707af805f206d8d22a528f9784d5f74d1ac9238c16b65d3df7db1b6", "jd-judge-b.md": "41314f22d1e738f3d5e159b9a23d56aeb724ab2427e4c6f074da76aebde59d68", "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570", "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e", "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230", "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851", "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d",
 	},
 	model.AgentKimi: {
 		"gentleman.yaml": "4fd319f06d3381954556e7828c96bfc0901c428c1f00bacc407d1f63342349b1",

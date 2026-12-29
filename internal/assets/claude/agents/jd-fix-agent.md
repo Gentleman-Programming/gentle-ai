@@ -20,7 +20,7 @@ provided in the delegate prompt exactly.
 - Treat the round as one bounded correction transaction composed of atomic work units tied only to confirmed ledger IDs.
 - For each work unit, record its focused test result, runtime evidence or justified `N/A`, and independent rollback boundary.
 - Return a summary: ## Fixes Applied - [file:line] — {what was fixed}
-- At the end, include: **Skill Resolution**: {paths-injected|fallback-registry|fallback-path|none} — {details}
+- At the end, include: **Skill Resolution**: {paths-injected|paths-invalid|fallback-registry|fallback-path|none} — {details}
 
 ## Review ledger contract (fix agent role)
 

@@ -1397,7 +1397,7 @@ var personaAssets = []string{
 // the rest share one text that does not assume a skill list, a native skill
 // tool, or that the list is complete.
 func TestPersonasContainContextualSkillLoadingDirective(t *testing.T) {
-	const shared = "If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use your runtime's native skill tool when it has one, otherwise read the matching SKILL.md with your agent's read mechanism."
+	const shared = "If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use the native skill tool for a skill it lists, otherwise read the matching SKILL.md with your agent's read mechanism."
 	for _, path := range personaAssets {
 		t.Run(path, func(t *testing.T) {
 			content := MustRead(path)
