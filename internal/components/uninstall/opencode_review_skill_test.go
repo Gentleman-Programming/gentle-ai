@@ -21,7 +21,7 @@ func TestOpenCodeUninstallRemovesOnlyItsReviewSkill(t *testing.T) {
 	}{
 		"complete":    {},
 		"skills only": {components: []model.ComponentID{model.ComponentSkills}, points: true, keeps: true},
-		"user file":   {userSkill: "mine\n", keeps: true},
+		"user file":   {userSkill: "---\nname: gentle-ai-review\ndescription: d\n---\n\nmine\n\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n", keeps: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

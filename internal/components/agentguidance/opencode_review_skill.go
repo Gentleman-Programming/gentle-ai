@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
@@ -18,14 +17,15 @@ import (
 const openCodeReviewSkill = "gentle-ai-review"
 
 const openCodeReviewSkillHeader = "---\nname: " + openCodeReviewSkill +
-	"\ndescription: \"Trigger: OpenCode only, before any gentle-ai review lifecycle command, resuming a review, or continuing one after a compaction.\"\n---\n" +
-	skillregistry.ManagedOpenCodeReviewSkillMarker + "\n# Gentle AI review lifecycle\n\n"
+	"\ndescription: \"Trigger: OpenCode only, before any gentle-ai review lifecycle command, resuming a review, or continuing one after a compaction.\"\n---\n\n<!-- " +
+	skillregistry.OpenCodeReviewSkillMarker + " -->\n\n# Gentle AI review lifecycle\n\n"
 
 // openCodeReviewSkillPointer replaces the review lifecycle in the prompt. The
 // one measured session that ran a review command without the skill was
 // following a command `review assess` had printed.
 const openCodeReviewSkillPointer = "On demand: before you run any `gentle-ai review` lifecycle command (inspect, status, start, capture, acknowledge, recover, abandon), resume a review, or continue one after a compaction, load the `" + openCodeReviewSkill + "` skill with the native `skill` tool. " +
 	"This includes a command that `gentle-ai review assess` or any other output suggests. " +
+	"A loaded skill without the `" + skillregistry.OpenCodeReviewSkillMarker + "` comment right under its title counts as not available. " +
 	"If the skill is not available, run no review command, `gentle-ai review status` included, and ask the user to run `gentle-ai sync`.\n"
 
 // buildOpenCodeReviewSkill splits the rendered OpenCode orchestrator into the
@@ -55,7 +55,7 @@ func OpenCodeReviewSkillPath(homeDir string) (string, error) {
 // what is at path: something it did not write, or a read-only folder, which the
 // atomic writer would leave 0755. Any path but the review skill's passes.
 func CheckOpenCodeReviewSkill(path string) error {
-	if !strings.HasSuffix(path, filepath.Join("opencode", "skills", openCodeReviewSkill, "SKILL.md")) {
+	if !skillregistry.IsOpenCodeReviewSkillPath(path) {
 		return nil
 	}
 	dir := filepath.Dir(path)
@@ -80,7 +80,7 @@ func CheckOpenCodeReviewSkill(path string) error {
 		return fmt.Errorf("%s is not a regular file", path)
 	}
 	raw, err := os.ReadFile(path)
-	if err == nil && !strings.Contains(string(raw), skillregistry.ManagedOpenCodeReviewSkillMarker) {
+	if err == nil && !skillregistry.IsManagedOpenCodeReviewSkill(path, raw) {
 		err = fmt.Errorf("%s was not written by gentle-ai", path)
 	}
 	return err

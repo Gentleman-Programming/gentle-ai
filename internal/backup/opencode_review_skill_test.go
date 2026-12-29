@@ -1,28 +1,34 @@
 package backup
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 // A restore puts back or removes the OpenCode review skill only while what is
-// there is still ours: a file or linked folder the user put there stays.
+// there is still ours: a file or linked folder the user put there stays, even
+// one that quotes our marker. A folder of another name restores as recorded.
 func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
-	const ours = "---\nname: gentle-ai-review\n---\n\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n\nours\n"
+	const marker = "\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n"
+	const ours = "---\nname: gentle-ai-review\ndescription: d\n---\n" + marker + "\nours\n"
+	const mine = "---\nname: gentle-ai-review\ndescription: d\n---\n\nmine\n" + marker
 	for name, tc := range map[string]struct {
 		before, now, want string // "" is no file
 		linked            bool   // now is in a folder of the user's, linked in place of ours
+		parent            string // "" is opencode
 	}{
-		"user file, skill absent in the snapshot": {now: "mine\n", want: "mine\n"},
-		"user file, skill in the snapshot":        {before: ours, now: "mine\n", want: "mine\n"},
-		"user folder, skill in the snapshot":      {before: ours, now: "mine\n", want: "mine\n", linked: true},
+		"user file, skill absent in the snapshot": {now: mine, want: mine},
+		"user file, skill in the snapshot":        {before: ours, now: mine, want: mine},
+		"user folder, skill in the snapshot":      {before: ours, now: ours + mine, want: ours + mine, linked: true},
 		"our file, skill absent in the snapshot":  {now: ours},
 		"our file, skill in the snapshot":         {before: ours, now: ours + "newer\n", want: ours},
+		"folder whose name ends like OpenCode's":  {before: "old\n", now: "new\n", want: "old\n", parent: "myopencode"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
-			skill := filepath.Join(home, ".config", "opencode", "skills", "gentle-ai-review", "SKILL.md")
+			skill := filepath.Join(home, ".config", cmp.Or(tc.parent, "opencode"), "skills", "gentle-ai-review", "SKILL.md")
 			if tc.before != "" {
 				writeConfigRootsFile(t, skill, tc.before)
 			}

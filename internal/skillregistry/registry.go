@@ -20,10 +20,24 @@ const (
 	atlIgnoreEntry  = ".atl/"
 )
 
-// ManagedOpenCodeReviewSkillMarker is the line that proves Gentle AI wrote the
-// OpenCode review skill; without it the file is the user's. agentguidance writes
-// the skill, but this package cannot import it: the assets tests import this one.
-const ManagedOpenCodeReviewSkillMarker = "\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n"
+// OpenCodeReviewSkillMarker is what Gentle AI writes in a comment right under the
+// frontmatter of its OpenCode review skill. agentguidance writes the skill, but
+// this package cannot import it: the assets tests import this one.
+const OpenCodeReviewSkillMarker = "gentle-ai:managed-opencode-review-skill/v1"
+
+// The description may differ: a later release can reword it.
+var managedOpenCodeReviewSkill = regexp.MustCompile(`\A---\nname: gentle-ai-review\ndescription: .*\n---\n\n<!-- ` + OpenCodeReviewSkillMarker + ` -->\n`)
+
+// IsOpenCodeReviewSkillPath reports whether path is where that skill goes.
+func IsOpenCodeReviewSkillPath(path string) bool {
+	return strings.HasSuffix(path, filepath.Join(string(filepath.Separator), "opencode", "skills", "gentle-ai-review", "SKILL.md"))
+}
+
+// IsManagedOpenCodeReviewSkill reports whether Gentle AI wrote the file: its
+// header opens the content, at the path of the skill. Any other is the user's.
+func IsManagedOpenCodeReviewSkill(path string, content []byte) bool {
+	return IsOpenCodeReviewSkillPath(path) && managedOpenCodeReviewSkill.Match(content)
+}
 
 // Excluded skills never appear in the registry. This policy is intentionally
 // hardcoded and applied silently: `_shared` and `skill-registry` are internal
@@ -226,7 +240,7 @@ func LoadSkill(file string) (SkillEntry, bool) {
 	}
 	// The managed review skill works only in OpenCode, which finds it by itself;
 	// this index is shared with every agent.
-	if isExcluded(name) || strings.Contains(string(data), ManagedOpenCodeReviewSkillMarker) {
+	if isExcluded(name) || IsManagedOpenCodeReviewSkill(file, data) {
 		return SkillEntry{}, false
 	}
 	return SkillEntry{Name: name, Path: file, Description: desc}, true

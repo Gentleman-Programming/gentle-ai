@@ -14,7 +14,6 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
-	"github.com/gentleman-programming/gentle-ai/v5/internal/skillregistry"
 )
 
 var openCodeSkillOptions = RoutingOptions{OpenCodeReviewSkill: true, ReviewContract: fakeModuleContract}
@@ -25,6 +24,7 @@ var openCodeSkillOptions = RoutingOptions{OpenCodeReviewSkill: true, ReviewContr
 func TestOpenCodeReviewLifecycleMovesToNativeSkill(t *testing.T) {
 	const pointer = "On demand: before you run any `gentle-ai review` lifecycle command (inspect, status, start, capture, acknowledge, recover, abandon), resume a review, or continue one after a compaction, load the `gentle-ai-review` skill with the native `skill` tool. " +
 		"This includes a command that `gentle-ai review assess` or any other output suggests. " +
+		"A loaded skill without the `gentle-ai:managed-opencode-review-skill/v1` comment right under its title counts as not available. " +
 		"If the skill is not available, run no review command, `gentle-ai review status` included, and ask the user to run `gentle-ai sync`.\n"
 	original := opencode.VersionRunnerOverride
 	t.Cleanup(func() { opencode.VersionRunnerOverride = original })
@@ -99,13 +99,13 @@ func TestOpenCodeKeepsFullTextWhenTheSkillCannotBeInstalled(t *testing.T) {
 	}
 	for name, seed := range map[string]func(t *testing.T, dir string){
 		"user file at the skill path": func(t *testing.T, dir string) {
-			writeModuleTestFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: gentle-ai-review\n---\nmine\n", 0o600)
+			writeModuleTestFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: gentle-ai-review\ndescription: d\n---\n\nmine\n\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n", 0o600)
 		},
 		"directory at the skill path": func(t *testing.T, dir string) {
 			writeModuleTestFile(t, filepath.Join(dir, "SKILL.md", "notes.md"), "mine\n", 0o644)
 		},
 		"link at the skill path": func(t *testing.T, dir string) {
-			writeModuleTestFile(t, filepath.Join(dir, "mine.md"), skillregistry.ManagedOpenCodeReviewSkillMarker, 0o644)
+			writeModuleTestFile(t, filepath.Join(dir, "mine.md"), openCodeReviewSkillHeader, 0o644)
 			symlink(t, "mine.md", filepath.Join(dir, "SKILL.md"))
 		},
 		"file at the skill directory": func(t *testing.T, dir string) { writeModuleTestFile(t, dir, "mine\n", 0o644) },

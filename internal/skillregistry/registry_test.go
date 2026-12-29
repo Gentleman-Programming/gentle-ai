@@ -611,16 +611,19 @@ name: go-testing
 }
 
 // The OpenCode review skill works in OpenCode only, so the shared index leaves
-// it out, and it never hides a skill of the user's with that name.
+// it out. A skill of the user's stays listed, even one that quotes our marker or
+// a copy of ours in another folder.
 func TestListLeavesOutOnlyTheManagedOpenCodeReviewSkill(t *testing.T) {
-	const mine = "---\nname: gentle-ai-review\ndescription: d\n---\n"
+	const marker = "\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n"
+	const ours = "---\nname: gentle-ai-review\ndescription: d\n---\n" + marker
+	const mine = "---\nname: gentle-ai-review\ndescription: d\n---\n\nmine\n" + marker
 	cwd, home := t.TempDir(), t.TempDir()
 	openCode := filepath.Join(home, ".config", "opencode", "skills", "gentle-ai-review", "SKILL.md")
 	claude := filepath.Join(home, ".claude", "skills", "gentle-ai-review", "SKILL.md")
 
-	writeSkill(t, openCode, mine+"\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n\nours\n")
+	writeSkill(t, openCode, ours)
 	assertSkillEntries(t, List(cwd, home), nil)
-	writeSkill(t, claude, mine)
+	writeSkill(t, claude, ours)
 	assertSkillEntries(t, List(cwd, home), []SkillEntry{{Name: "gentle-ai-review", Path: claude, Description: "d"}})
 	writeSkill(t, openCode, mine)
 	assertSkillEntries(t, List(cwd, home), []SkillEntry{{Name: "gentle-ai-review", Path: openCode, Description: "d"}})
