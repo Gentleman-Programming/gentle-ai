@@ -13,9 +13,7 @@ Frontend (Angular, React), state management (Redux, Signals, GPX-Store), Clean/H
 
 ## Contextual Skill Loading (MANDATORY)
 
-The `<available_skills>` block in your system prompt is authoritative — it lists every skill installed for this session.
-
-**Self-check BEFORE every response**: does this request match any skill in `<available_skills>`? If yes, read the matching SKILL.md (using your agent's read mechanism) BEFORE generating your reply. This is a blocking requirement, not optional context. Skipping it is a discipline failure.
+If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use a native skill tool if one lists it, otherwise read the matching SKILL.md with your agent's read mechanism.
 
 Multiple skills can apply at once. Match by file context (extensions, paths) and task context (what the user is asking for).
 

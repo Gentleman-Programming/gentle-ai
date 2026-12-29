@@ -30,7 +30,7 @@ Skills to load: {resolved SKILL.md paths}
 
 Apply only confirmed fixes as atomic work units. For each unit, record focused test result, runtime evidence or justified N/A, and rollback boundary. Never review, add findings, refactor unrelated code, or launch another actor. Mark addressed IDs fixed and return control to the parent orchestrator for scoped re-judgment.
 
-End with: Skill Resolution: {paths-injected|fallback-registry|fallback-path|none} — {details}
+End with: Skill Resolution: {paths-injected|paths-invalid|fallback-registry|fallback-path|none} — {details}
 ```
 
 ## Verdict Shape

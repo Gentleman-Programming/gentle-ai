@@ -17,6 +17,8 @@ var releasedAgentAssets = map[string]string{
 	"gentle-ai-explore": "44cec90dd0156fafe5a29e2ec9cb9070e83ba9e32086aa0eaccbf5dd3a538cee",
 	"gentle-ai-worker":  "856460b95ac45e0f74b02e4187b50278a6e4da2ed020e099aa926e03fd89fa7e",
 	"gentle-ai-verify":  "980896ec5384109fb14b834027d94937a3355d637680ac6930b6ba52e2d8231b",
+	"jd-judge-a":        "620a4f4181d4fec55bb52072ad491fc59e049127c13c705aea168892ffb248b2",
+	"jd-judge-b":        "26639646a19a8ac786c7dadcc75346e309863bbdb83bf411f7c442fb40e102bd",
 }
 
 // releasedVerifyMethod is the shared verification method v4.5.0 expanded into
@@ -92,8 +94,8 @@ func TestShapeRecognizesTheReleasedAgentPrompts(t *testing.T) {
 			}
 		})
 	}
-	if len(releasedAgentAssets) != 3 {
-		t.Fatalf("released fixtures = %d, want explore, worker, and verify", len(releasedAgentAssets))
+	if len(releasedAgentAssets) != 5 {
+		t.Fatalf("released fixtures = %d, want explore, worker, verify, and both judges", len(releasedAgentAssets))
 	}
 }
 
