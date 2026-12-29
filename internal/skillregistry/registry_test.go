@@ -610,6 +610,22 @@ name: go-testing
 	}
 }
 
+// The OpenCode review skill works in OpenCode only, so the shared index leaves
+// it out, and it never hides a skill of the user's with that name.
+func TestListLeavesOutOnlyTheManagedOpenCodeReviewSkill(t *testing.T) {
+	const mine = "---\nname: gentle-ai-review\ndescription: d\n---\n"
+	cwd, home := t.TempDir(), t.TempDir()
+	openCode := filepath.Join(home, ".config", "opencode", "skills", "gentle-ai-review", "SKILL.md")
+	claude := filepath.Join(home, ".claude", "skills", "gentle-ai-review", "SKILL.md")
+
+	writeSkill(t, openCode, mine+"\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n\nours\n")
+	assertSkillEntries(t, List(cwd, home), nil)
+	writeSkill(t, claude, mine)
+	assertSkillEntries(t, List(cwd, home), []SkillEntry{{Name: "gentle-ai-review", Path: claude, Description: "d"}})
+	writeSkill(t, openCode, mine)
+	assertSkillEntries(t, List(cwd, home), []SkillEntry{{Name: "gentle-ai-review", Path: openCode, Description: "d"}})
+}
+
 func TestParseFrontmatterHandlesCRLF(t *testing.T) {
 	cases := []struct {
 		name     string

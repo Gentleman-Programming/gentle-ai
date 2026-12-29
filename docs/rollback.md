@@ -132,11 +132,11 @@ A modified referenced module or malformed ledger rejects the module update witho
 
 ## OpenCode review skill
 
-User-global OpenCode install and sync keep the review entry rule in the `gentle-orchestrator` prompt of `~/.config/opencode/opencode.json` (or `.jsonc`) and the rest of the review contract in a native skill, `~/.config/opencode/skills/gentle-ai-review/SKILL.md`. A comment line in the file, `gentle-ai:managed-opencode-review-skill/v1`, marks it as ours: sync refreshes a file that has the line, your edits included, and brings back a deleted one. To keep your own version, remove that line.
+User-global OpenCode install and sync keep the review entry rule in the `gentle-orchestrator` prompt of `~/.config/opencode/opencode.json` (or `.jsonc`) and the rest of the review contract in a native skill, `~/.config/opencode/skills/gentle-ai-review/SKILL.md`. A comment line in the file, `gentle-ai:managed-opencode-review-skill/v1`, marks it as ours: sync refreshes a file that has the line, your edits included, and brings back a deleted one. As with our other skills, a read-only file is refreshed too and a linked `skills` folder is followed. To keep your own version, remove that line.
 
 A file without the line, a directory or link in its place, or a read-only `gentle-ai-review` folder stays untouched. The prompt then keeps the full contract and the run prints why; the next sync tries again. Workspace scope, project settings and settings under `OPENCODE_CONFIG_DIR` always keep the full contract. An OpenCode permission that denies skills makes this one absent for the agent: the prompt tells it to run no review and ask for `gentle-ai sync`, which cannot fix that. Allow `gentle-ai-review` in your `permission.skill` rules instead.
 
-Install, sync, upgrade and uninstall snapshots include the skill. Snapshots from earlier releases do not: restoring one, or downgrading, brings the full contract back to the prompt and leaves the skill on disk. A complete OpenCode uninstall removes the skill and its folder if it is empty; a component-only uninstall keeps both the skill and the prompt.
+Install, sync, upgrade and uninstall snapshots include the skill. Snapshots from earlier releases do not: restoring one, or downgrading, brings the full contract back to the prompt and leaves the skill on disk. If your own file is there by then, a restore keeps it and says so; run `gentle-ai sync` afterwards, because the restored prompt may point at the skill. A complete OpenCode uninstall removes the skill and its folder if it is empty; a component-only uninstall keeps both the skill and the prompt.
 
 ## If verification fails
 

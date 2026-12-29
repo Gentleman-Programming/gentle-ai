@@ -60,3 +60,24 @@ func TestOpenCodeUninstallRemovesOnlyItsReviewSkill(t *testing.T) {
 		})
 	}
 }
+
+// Without our file in it, an empty folder at the skill path is the user's.
+func TestOpenCodeUninstallKeepsAFolderWithoutItsReviewSkill(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OPENCODE_CONFIG_DIR", "")
+	dir := filepath.Join(home, ".config", "opencode", "skills", "gentle-ai-review")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.snapshotter = &recordingSnapshotter{}
+	if _, err := svc.PartialUninstall([]model.AgentID{model.AgentOpenCode}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("the user's empty folder is gone: %v", err)
+	}
+}

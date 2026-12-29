@@ -664,9 +664,10 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 			}
 			operationsByKey[key] = op
 		}
-		// The review skill goes with the prompt that points at it; an error means
-		// what is there is not ours to remove.
-		if path, err := agentguidance.OpenCodeReviewSkillPath(s.homeDir); err == nil {
+		// The review skill goes with the prompt that points at it. An error means
+		// what is there is not ours to remove; without the file, nor is its folder.
+		path, err := agentguidance.OpenCodeReviewSkillPath(s.homeDir)
+		if _, statErr := os.Lstat(path); err == nil && statErr == nil {
 			backupTargets[path] = struct{}{}
 			for _, op := range []operation{removeRegularFile(path), removeDirIfEmpty(filepath.Dir(path))} {
 				op.agents = []model.AgentID{model.AgentOpenCode}

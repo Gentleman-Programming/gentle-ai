@@ -3,6 +3,7 @@ package backup
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/trae"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/vscode"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/windsurf"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/gga"
 )
@@ -360,6 +362,9 @@ func (s RestoreService) restoreCompressed(manifest Manifest) error {
 		if !filepath.IsAbs(entry.OriginalPath) || !isPathUnderRoots(entry.OriginalPath, roots) {
 			return invalidOriginalPathErr(entry.OriginalPath, roots)
 		}
+		if leftToUser(entry.OriginalPath) {
+			continue
+		}
 
 		switch {
 		case entry.Kind == PathKindDirectory && entry.Existed:
@@ -470,6 +475,9 @@ func (s RestoreService) restorePlain(manifest Manifest) error {
 		if !filepath.IsAbs(entry.OriginalPath) || !isPathUnderRoots(entry.OriginalPath, roots) {
 			return invalidOriginalPathErr(entry.OriginalPath, roots)
 		}
+		if leftToUser(entry.OriginalPath) {
+			continue
+		}
 
 		switch {
 		case entry.Kind == PathKindDirectory && entry.Existed:
@@ -507,6 +515,16 @@ func (s RestoreService) restorePlain(manifest Manifest) error {
 	}
 
 	return nil
+}
+
+// leftToUser reports whether path is the OpenCode review skill's and holds
+// something Gentle AI did not write. Every other path restores as recorded.
+func leftToUser(path string) bool {
+	err := agentguidance.CheckOpenCodeReviewSkill(path)
+	if err != nil {
+		log.Printf("backup: kept what is at the OpenCode review skill path (%v); run `gentle-ai sync` after this restore", err)
+	}
+	return err != nil
 }
 
 // restoreEntry writes the snapshot file at entry.SnapshotPath back to entry.OriginalPath.
