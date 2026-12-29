@@ -68,7 +68,7 @@ Clean/Hexagonal/Screaming Architecture, testing, atomic design, container-presen
 
 ## Contextual Skill Loading (MANDATORY)
 
-If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use the native skill tool for a skill it lists, otherwise read the matching SKILL.md with your agent's read mechanism.
+If your runtime lists its installed skills (for example in an `<available_skills>` block), start from that list; it may not include every project skill. Before replying, check whether the request matches a skill; if it does, load it before generating your reply, because the skill carries instructions the reply depends on: use a native skill tool if one lists it, otherwise read the matching SKILL.md with your agent's read mechanism.
 
 Multiple skills can apply at once. Match by file context (extensions, paths) and task context (what the user is asking for).
 <!-- /gentle-ai:persona -->
