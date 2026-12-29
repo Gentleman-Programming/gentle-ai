@@ -9,7 +9,9 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/catalog"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -65,7 +67,7 @@ func TestInjectWritesSupportFiles(t *testing.T) {
 				if err != nil {
 					t.Fatalf("shared reference %s missing: %v", name, err)
 				}
-				if strings.Contains(string(content), runtimeAgentIDPlaceholder) {
+				if strings.Contains(string(content), "{{GENTLE_AI_RUNTIME_AGENT_ID}}") {
 					t.Fatalf("shared reference %s keeps the runtime placeholder", name)
 				}
 			}
@@ -125,6 +127,18 @@ func TestInjectDirectoryWithWriterBindsGenericRuntimeSlot(t *testing.T) {
 	if !strings.Contains(string(ledger), "--agent "+compatibilityRuntimeSlot) {
 		t.Fatal("compatibility review ledger contract is not bound to the generic runtime slot")
 	}
+	// Any runtime reads this root, so its capture rule follows the returned
+	// input instead of naming one runtime's transport (#6437).
+	for _, want := range []string{"tokens carry `--agent`", "never add `--input`", "`provider_task.agent`", "`provider_task.prompt`", "do not capture"} {
+		if !strings.Contains(string(ledger), want) {
+			t.Errorf("compatibility review ledger contract is missing %q", want)
+		}
+	}
+	for _, reject := range []string{"OpenCode Task", "reviewer-capture-transport", "{{GENTLE_AI_RUNTIME_AGENT_ID}}"} {
+		if strings.Contains(string(ledger), reject) {
+			t.Errorf("compatibility review ledger contract contains %q", reject)
+		}
+	}
 	declared, err := SharedReferencePaths(skillDir)
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +147,58 @@ func TestInjectDirectoryWithWriterBindsGenericRuntimeSlot(t *testing.T) {
 		if !slices.Contains(result.Files, path) {
 			t.Fatalf("declared shared reference %s was not written: %v", path, result.Files)
 		}
+	}
+}
+
+// TestInstalledReviewContractMatchesTheRuntime: a runtime with the review
+// transport reads the same contract its orchestrator gets; every other one
+// reads one shared text, because some of them share a skills directory (#6437).
+func TestInstalledReviewContractMatchesTheRuntime(t *testing.T) {
+	var unavailable string
+	for _, agent := range catalog.AllAgents() {
+		adapter, err := agents.NewAdapter(agent.ID)
+		if err != nil || !adapter.SupportsSkills() || adapter.SkillsDir(t.TempDir()) == "" {
+			continue
+		}
+		t.Run(string(agent.ID), func(t *testing.T) {
+			home := t.TempDir()
+			if _, err := Inject(home, adapter, []model.SkillID{model.SkillJudgmentDay}); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(adapter.SkillsDir(home), sharedDirName, "review-ledger-contract.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(raw)
+			if want, err := reviewassets.ReviewExecutionContractFor(agent.ID); err == nil {
+				if got != want+"\n" || !strings.Contains(got, "--agent "+string(agent.ID)) {
+					t.Error("installed contract differs from the orchestrator's")
+				}
+				if agent.ID != model.AgentOpenCode && strings.Contains(got, "OpenCode Task") {
+					t.Error("installed contract names the OpenCode transport")
+				}
+				return
+			}
+			if unavailable == "" {
+				unavailable = got
+			}
+			if got != unavailable {
+				t.Error("runtimes without the review transport install different texts")
+			}
+			for _, want := range []string{"# Native Compact Review Orchestration\n", "no native review transport", "do not emulate it with subagents", "Claude Code, Codex, OpenCode and Pi", "judgment-day"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("unavailable text is missing %q", want)
+				}
+			}
+			for _, reject := range []string{"--agent", "OpenCode Task", string(agent.ID)} {
+				if strings.Contains(got, reject) {
+					t.Errorf("unavailable text contains %q", reject)
+				}
+			}
+		})
+	}
+	if unavailable == "" {
+		t.Fatal("no runtime without the review transport was checked")
 	}
 }
 
