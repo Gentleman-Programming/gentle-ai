@@ -4,11 +4,11 @@ This directory contains ordinary Markdown references for Organic Driven Developm
 
 ## Contents
 
-- `odd-orchestrator-sections.md`: shared language and delegated verification sections.
 - `engram-convention.md` and `persistence-contract.md`: ODD task recovery and safe memory writes.
 - `skill-resolver.md`: exact skill-path handoff for delegated work.
 - `research-lifecycle.md`: optional, evidence-backed research.
-- `review-ledger-contract.md` and `review-ledger-contract-pi.md`: runtime-specific native RDD review contracts.
+- `review-ledger-contract.md`: the native RDD review contract, rendered for the runtime it is installed in.
+- `review-ledger-contract-pi.md`: the native RDD review contract for Pi.
 - `provider-defect-report.md`: the Gentle AI provider-defect report workflow (consent, privacy, duplicate lookup, uncertainty, resume) that the orchestrator's classification stub loads only when a Gentle AI invocation produced the failure.
 
-Install and sync deploy every embedded reference to each compatibility skill root. They remove only the obsolete `_shared/SKILL.md` marker; they do not delete user-authored files.
+Install and sync write this directory to each skill root. They remove only the obsolete `_shared/SKILL.md` marker; they do not delete user-authored files.

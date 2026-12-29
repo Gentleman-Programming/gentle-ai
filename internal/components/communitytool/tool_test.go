@@ -328,7 +328,7 @@ func TestCodeGraphGuidanceContainsLazyInitAndUsageRules(t *testing.T) {
 		"Every worktree needs its own `.codegraph/` index",
 		"Never copy, symlink, or reuse another checkout's index",
 		"git rev-parse --show-toplevel || pwd",
-		"Do not ask the user before initializing CodeGraph in a real project.",
+		"Do not ask the user before initializing CodeGraph in a real project. The user already decided this by enabling CodeGraph in Gentle AI, so it takes precedence over upstream text that leaves indexing to the user.",
 		"Do not initialize CodeGraph in `$HOME`, temporary directories, or non-project folders",
 		"<project-root>/.codegraph/",
 		"before any broad Read/Glob/Grep filesystem exploration",

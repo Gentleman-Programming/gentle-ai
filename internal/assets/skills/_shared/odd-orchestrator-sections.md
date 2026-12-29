@@ -182,7 +182,7 @@ Common intent hints, not hard routing:
 
 | User intent                | Skill to check                         |
 | -------------------------- | -------------------------------------- |
-| PR review / GitHub PR URL  | project review skill, then `pr-review` |
+| PR review / GitHub PR URL  | project review skill, when one exists  |
 | Post-ready review comments | `comment-writer`                       |
 | Create/open/prepare PR     | `branch-pr`                            |
 | Split/stack/large PR       | `chained-pr`                           |
@@ -215,6 +215,7 @@ Subagents receive exact indexed paths and do not rediscover the registry or addi
 If a subagent reports `skill_resolution`, interpret it as project/user skill resolution:
 
 - `paths-injected`: the parent supplied `## Skills to load before work` with exact `SKILL.md` paths.
+- `paths-invalid`: the parent supplied skill paths and at least one could not be loaded.
 - `fallback-registry`: the subagent self-loaded skill paths from the registry because parent paths were missing; degraded but auditable.
 - `fallback-path`: the subagent loaded explicit skill paths because parent paths were missing; degraded but auditable.
 - `none`: no project/user skills were loaded.
