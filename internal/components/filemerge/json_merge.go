@@ -998,6 +998,37 @@ func topLevelJSONCPropertyValueRange(content, key string) (int, int, int, bool) 
 	return 0, 0, 0, false
 }
 
+// InsertJSONCStringMember prepends a missing member to an existing top-level
+// object in decoded settings without rewriting its key, comments or values.
+func InsertJSONCStringMember(raw []byte, object, key, value string) ([]byte, error) {
+	if err := RejectDuplicateJSONKeys(raw); err != nil {
+		return raw, err
+	}
+	bom, _ := splitJSONBOM(raw)
+	s := string(raw)
+	i := scanJSONCWhitespaceAndComments(s, len(bom))
+	for i < len(s) && (s[i] == '{' || s[i] == ',') {
+		i = scanJSONCWhitespaceAndComments(s, i+1)
+		var name string
+		dec := json.NewDecoder(strings.NewReader(s[i:]))
+		if err := dec.Decode(&name); err != nil {
+			break
+		}
+		colon := scanJSONCWhitespaceAndComments(s, i+int(dec.InputOffset()))
+		i = scanJSONCWhitespaceAndComments(s, colon+1)
+		if name == object && i < len(s) && s[i] == '{' {
+			member := strconvQuote(key) + ": " + strconvQuote(value)
+			first := scanJSONCWhitespaceAndComments(s, i+1)
+			if first < len(s) && s[first] != '}' {
+				member += ","
+			}
+			return []byte(s[:i+1] + member + s[i+1:]), nil
+		}
+		i = scanJSONCWhitespaceAndComments(s, scanJSONCValueEnd(s, i))
+	}
+	return raw, fmt.Errorf("cannot locate JSONC object %q", object)
+}
+
 func scanJSONCWhitespaceAndComments(content string, i int) int {
 	for i < len(content) {
 		if isJSONWhitespace(content[i]) {

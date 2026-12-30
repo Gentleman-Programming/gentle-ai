@@ -84,6 +84,7 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 		hooks[e.key] = append(list, map[string]any{"matcher": e.matcher, "hooks": []any{hook}})
 		changed = true
 	}
+	preserveEnv := false
 	if global {
 		momentumChanged, err := appendMomentumHooks(hooks, adapter.Agent())
 		if err != nil {
@@ -98,14 +99,20 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 			return Result{}, fmt.Errorf("Claude settings %q has unsupported env shape: want object", path)
 		}
 		if _, set := env[todoTools]; !set {
-			data, err = filemerge.MergeOpenCodeJSONCObjects(data, []byte(`{"env":{"`+todoTools+`":"1"}}`))
+			if exists {
+				data, err = filemerge.InsertJSONCStringMember(data, "env", todoTools, "1")
+			} else {
+				data, err = filemerge.MergeOpenCodeJSONCObjects(data, []byte(`{"env":{"`+todoTools+`":"1"}}`))
+			}
 			if err != nil {
 				return Result{}, fmt.Errorf("rewrite Claude settings %q: %w", path, err)
 			}
-			// The hook encoder uses the decoded root for JSON and original bytes for JSONC.
-			root, err = decodeHookSettings(data)
-			if err != nil {
-				return Result{}, fmt.Errorf("parse updated Claude settings %q: %w", path, err)
+			preserveEnv = exists
+			if !exists {
+				root, err = decodeHookSettings(data)
+				if err != nil {
+					return Result{}, fmt.Errorf("parse updated Claude settings %q: %w", path, err)
+				}
 			}
 			changed = true
 		}
@@ -113,7 +120,13 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 	if !changed {
 		return Result{Files: []string{path}}, nil
 	}
-	out, err := encodeHookSettings(data, root, hooks)
+	var out []byte
+	if preserveEnv {
+		// Keep the original env spelling even in strict JSON.
+		out, err = encodeJSONCHookSettings(data, hooks)
+	} else {
+		out, err = encodeHookSettings(data, root, hooks)
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("rewrite Claude settings %q: %w", path, err)
 	}
