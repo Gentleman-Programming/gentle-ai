@@ -7,13 +7,14 @@ import (
 	"slices"
 )
 
+var successorFile = regexp.MustCompile(`(?m)^diff --git .*\n`)
 var successorNewLines = regexp.MustCompile(`(?m)^[> ].*\n`)
-var successorOldLines = regexp.MustCompile(`(?m)^[- ].*\n`)
-var successorMarker = regexp.MustCompile(`(?m)^.`)
-var successorNumber = regexp.MustCompile(`(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?`)
-var successorDeletion = regexp.MustCompile(`(?m)^-`)
+var successorOldLines = regexp.MustCompile(`(?m)^[< ].*\n`)
+var successorMarker = regexp.MustCompile(`(?m)^.|[\t\r\f\v \p{Zs}]+`)
+var successorRune = regexp.MustCompile(`.`)
+var successorDeletion = regexp.MustCompile(`(?m)^<`)
 
-// A moved finding can survive edits anywhere in its destination file.
+// A complete citation can span reflowed lines or comma-separated continuations, but not files.
 func (builder SnapshotBuilder) ChangedEscalationFinding(ctx context.Context, state CompactState, live Snapshot) (bool, error) {
 	old := state.CurrentSnapshot
 	if state.Recovery != nil || state.CorrectionAttemptConsumed() || state.ProposedCorrectionLines != nil ||
@@ -33,14 +34,9 @@ func (builder SnapshotBuilder) ChangedEscalationFinding(ctx context.Context, sta
 	if err != nil {
 		return false, err
 	}
-	normalize := func(lines []byte) []byte {
-		text := successorMarker.ReplaceAll(lines, nil)
-		return bytes.Join(bytes.Fields(successorNumber.ReplaceAll(text, []byte("\x00$0\x00"))), nil)
-	}
-	var current [][]byte
-	for _, file := range bytes.Split(changes, []byte("\ndiff --git ")) {
-		current = append(current, normalize(bytes.Join(successorNewLines.FindAll(file, -1), nil)))
-	}
+	changes = successorFile.ReplaceAll(changes, []byte(">\x00\n"))
+	text := successorMarker.ReplaceAll(bytes.Join(successorNewLines.FindAll(changes, -1), nil), nil)
+	current := bytes.ReplaceAll(text, []byte(","), []byte(",\n"))
 	for _, f := range view.Findings {
 		outcome := view.Outcomes[f.ID]
 		if outcome != OutcomeCorroborated && !(outcome == OutcomeInconclusive && view.Classifications[f.ID].Causality == CausalUnknown) {
@@ -50,18 +46,19 @@ func (builder SnapshotBuilder) ChangedEscalationFinding(ctx context.Context, sta
 		if err != nil || !slices.Contains(old.Paths, loc.Path) {
 			continue
 		}
-		diff, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "diff", "--ignore-all-space", "--unified=1000000000", "--no-renames", "--no-ext-diff", "--no-textconv", old.CandidateTree, live.CandidateTree, "--", literalPathspec(loc.Path))
+		diff, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "diff", "--ignore-all-space", "--output-indicator-old=<", "--unified=1000000000", "--no-renames", "--no-ext-diff", "--no-textconv", old.CandidateTree, live.CandidateTree, "--", literalPathspec(loc.Path))
 		if err != nil {
 			return false, err
 		}
-		_, body, _ := bytes.Cut(diff, []byte("\n@@ -"))
-		original := successorOldLines.FindAll(body, -1)
+		original := successorOldLines.FindAll(diff, -1)
 		if loc.EndLine > len(original) {
 			continue
 		}
 		cited := bytes.Join(original[loc.StartLine-1:loc.EndLine], nil)
-		evidence := normalize(cited)
-		if successorDeletion.Match(cited) && !slices.ContainsFunc(current, func(blob []byte) bool { return bytes.Contains(blob, evidence) }) {
+		evidence := bytes.Join(bytes.Fields(successorMarker.ReplaceAll(cited, nil)), nil)
+		pattern := successorRune.ReplaceAllStringFunc(string(evidence), func(r string) string { return regexp.QuoteMeta(r) + `\n*` })
+		survives, err := regexp.Match("(?m)^"+pattern+"$", current)
+		if err == nil && len(evidence) > 0 && successorDeletion.Match(cited) && !survives {
 			return true, nil
 		}
 	}

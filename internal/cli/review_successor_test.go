@@ -12,12 +12,15 @@ import (
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
 	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false, "") })
 	t.Run("numeric token", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 30\n", false, "") })
+	t.Run("identifier", func(t *testing.T) { checkFrozenSuccessor(t, "", "return err\n", "return errNotFound\n", false, "") })
 	t.Run("decimal", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 3.5\n", false, "") })
 	t.Run("deletion", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "", false, "") })
 	for _, tt := range []struct{ name, policy, before, after, moveTo string }{
 		{"pure rename", "", "candidate\n", "candidate\n", "moved.txt"},
 		{"rename and edit", "", "candidate\nold\n", "candidate\nnew\n", "moved.txt"},
 		{"rename and whitespace", "", "candidate\n", "candidate  \n", "moved.txt"},
+		{"member reflow", "", "const value = item1.price;\n", "const value = item1\n .price;\n// comment\n", ""},
+		{"moved member", "", "const value = item1.price;\n", "const value = item1 .price;\n", "moved.txt"},
 		{"comment after", "", "f(a, b)\ng()\n", "f(a,\nb)\n// comment\ng()\n", ""},
 		{"comment before", "", "f(a, b)\ng()\n", "// comment\nf(a,\nb)\ng()\n", ""},
 		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n", ""},
