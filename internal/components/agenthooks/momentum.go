@@ -125,8 +125,8 @@ func matchAll(group map[string]any) bool {
 }
 
 func coversMomentum(agent model.AgentID, event string, group map[string]any) bool {
-	return MomentumGroupMatches(agent, event, group) ||
-		(agent == model.AgentClaudeCode && event == "PostToolUse" && matchAll(group))
+	_, supported := momentumMatchers(agent)[event]
+	return supported && (matchAll(group) || MomentumGroupMatches(agent, event, group))
 }
 
 // Only installer-generated absolute paths carry this shell-local assignment.

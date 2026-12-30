@@ -27,8 +27,10 @@ func TestRunSyncWarnsAboutMissingMomentumPin(t *testing.T) {
   // Personal pins.
   "hooks":{"Stop":[{"hooks":[{"type":"command","command":%q}]}],
   "Interrupt":[{"hooks":[{"type":"command","command":%q}]}],
-  "PostToolUse":[{"hooks":[{"type":"command","command":%q}]}]}
-}`, pin, "command "+pin, pin)))
+  "PostToolUse":[{"hooks":[{"type":"command","command":%q}]}],
+  "PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":%q}]}],
+  "PostToolUseFailure":[{"matcher":"*","hooks":[{"type":"command","command":%q}]}]}
+}`, pin, "command "+pin, pin, pin, pin)))
 	warning := fmt.Sprintf("WARNING: Claude Code Momentum executable %q is missing. The personal hook was preserved; update its path in settings.json.", filepath.ToSlash(path))
 	for i, want := range []int{1, 1, 0} {
 		if i == 2 {
@@ -42,7 +44,7 @@ func TestRunSyncWarnsAboutMissingMomentumPin(t *testing.T) {
 			t.Errorf("sync %d: wanted %d warnings, got %v", i, want, result.ManualActions)
 		}
 		data, err := os.ReadFile(settings)
-		if err != nil || !strings.Contains(string(data), "// Personal pins.") || strings.Count(string(data), pin) != 3 || strings.Count(string(data), " momentum hook --agent claude-code") != 8 {
+		if err != nil || !strings.Contains(string(data), "// Personal pins.") || strings.Count(string(data), pin) != 5 || strings.Count(string(data), " momentum hook --agent claude-code") != 8 {
 			t.Fatalf("pins changed or duplicated: %s %v", data, err)
 		}
 	}
