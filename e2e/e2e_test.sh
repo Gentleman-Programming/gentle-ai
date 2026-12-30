@@ -764,7 +764,9 @@ test_oc_skills_minimal() {
     if $BINARY install --agent opencode --component skills --preset minimal --persona custom 2>&1; then
         local skill_dir="$HOME/.config/opencode/skills"
         if [ -d "$skill_dir" ]; then
-            assert_file_count "$skill_dir" "SKILL.md" 1 "Minimal OpenCode skills component installs only judgment-day"
+            # gentle-ai-review comes with the OpenCode prompt, not with this component.
+            assert_file_count "$skill_dir" "SKILL.md" 2 "Minimal OpenCode skills component installs only judgment-day"
+            assert_file_exists "$skill_dir/gentle-ai-review/SKILL.md" "OpenCode review skill installed with the prompt"
             assert_file_exists "$skill_dir/judgment-day/SKILL.md" "Minimal OpenCode skills include judgment-day"
         else
             log_fail "Minimal OpenCode skills component did not create judgment-day skills directory"
@@ -782,7 +784,7 @@ test_oc_skills_full() {
     if $BINARY install --agent opencode --component skills --preset full-gentleman 2>&1; then
         local skill_dir="$HOME/.config/opencode/skills"
         assert_dir_exists "$skill_dir" "OpenCode skill directory"
-        assert_file_count "$skill_dir" "SKILL.md" 8 "Full preset (skills alone): 8 skill files"
+        assert_file_count "$skill_dir" "SKILL.md" 9 "Full preset (skills alone): 8 skill files and the review skill"
         assert_file_exists "$skill_dir/go-testing/SKILL.md" "go-testing skill"
         assert_file_exists "$skill_dir/skill-creator/SKILL.md" "skill-creator skill"
         assert_file_not_exists "$skill_dir/branch-pr/SKILL.md" "branch-pr NOT installed by default"
@@ -1546,7 +1548,7 @@ test_integrity_full_preset_all_skills_nonempty() {
 
     if $BINARY install --agent opencode --component skills --preset full-gentleman 2>&1; then
         local skill_dir="$HOME/.config/opencode/skills"
-        assert_file_count "$skill_dir" "SKILL.md" 8 "Full preset installs 8 foundation skills"
+        assert_file_count "$skill_dir" "SKILL.md" 9 "Full preset installs 8 foundation skills and the review skill"
         local all_ok=true
         local empty_count=0
 
@@ -1562,10 +1564,10 @@ test_integrity_full_preset_all_skills_nonempty() {
 
         local total
         total=$(find "$skill_dir" -name "SKILL.md" -type f | wc -l | tr -d ' ')
-        if $all_ok && [ "$total" -eq 8 ]; then
-            log_pass "All 8 foundation skill files have >= 100 bytes of real content"
+        if $all_ok && [ "$total" -eq 9 ]; then
+            log_pass "All 9 skill files have >= 100 bytes of real content"
         else
-            log_fail "Expected 8 non-empty foundation skills (found $total; $empty_count empty or corrupt)"
+            log_fail "Expected 9 non-empty skills (found $total; $empty_count empty or corrupt)"
         fi
     else
         log_fail "Full preset install for integrity check failed"
