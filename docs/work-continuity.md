@@ -134,6 +134,15 @@ Install or sync the global agent configuration to register the synchronous
 hooks. Claude Code uses the user's global settings across projects. A
 workspace-only Claude installation adds no Momentum hook to the project.
 Codex uses its home-level hook file.
+
+When a tool preference is missing, install and sync set
+`env.CLAUDE_CODE_ENABLE_TODO_TOOLS` to `"1"` in Claude's global `settings.json`
+and `tools.update_plan.enabled` to `true` in Codex's `config.toml`.
+Explicit choices, including disabled tools, take precedence. These host
+preferences remain after uninstall. Codex requires separate hook trust:
+review the five Momentum commands in `/hooks`. Trusting the project alone
+is not enough. Gentle AI never grants that trust.
+
 `gentle-ai momentum hook --agent claude-code` and `gentle-ai momentum hook --agent codex`
 read a single host event from standard input. These are host entry points,
 not commands to run in the chat. Older hosts that lack the required events

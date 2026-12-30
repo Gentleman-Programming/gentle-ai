@@ -4919,6 +4919,26 @@ func setSyncTestHome(t *testing.T, home string) {
 	cmdLookPath = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
 }
 
+func TestMomentumCodexSettingsBackup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", "")
+	selection := model.Selection{Agents: []model.AgentID{model.AgentCodex}, Components: []model.ComponentID{model.ComponentPersona}}
+	path := filepath.Join(home, ".codex", "config.toml")
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	for _, scope := range []InstallScope{ScopeGlobal, ScopeWorkspace} {
+		workspace := t.TempDir()
+		install, err := installBackupTargets(home, workspace, scope, selection, resolved, false)
+		if err != nil || !containsPath(install, path) {
+			t.Errorf("%s install: missing Codex config backup: %v", scope, err)
+		}
+		// Workspace sync skips global Codex routing, unlike workspace install.
+		sync, err := syncBackupTargetsScoped(home, workspace, scope, selection, resolveAdapters(selection.Agents))
+		if err != nil || containsPath(sync, path) != (scope == ScopeGlobal) {
+			t.Errorf("%s sync: unexpected Codex config backup coverage: %v", scope, err)
+		}
+	}
+}
+
 func TestSyncBackupManifestIncludesCodexHooksJSON(t *testing.T) {
 	home := t.TempDir()
 	hooksPath := filepath.Join(home, ".codex", "hooks.json")

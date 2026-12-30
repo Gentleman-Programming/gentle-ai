@@ -19,23 +19,23 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 	if err := system.ValidateCodexHome(homeDir); err != nil {
 		return Result{}, err
 	}
-	hooksPath := filepath.Join(adapter.GlobalConfigDir(homeDir), "hooks.json")
-	var data []byte
-	info, err := os.Lstat(hooksPath)
-	if err != nil && !os.IsNotExist(err) {
+	dir := adapter.GlobalConfigDir(homeDir)
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		return Result{}, fmt.Errorf("Codex home %q is not a directory", dir)
+	} else if err != nil && !os.IsNotExist(err) {
 		return Result{}, err
 	}
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return Result{}, fmt.Errorf("Codex hooks %q is not a regular file", hooksPath)
-		}
-		if data, err = os.ReadFile(hooksPath); err != nil {
-			return Result{}, err
-		}
+	hooksPath := filepath.Join(dir, "hooks.json")
+	data, err := readCodexFile(hooksPath)
+	if err != nil {
+		return Result{}, err
 	}
 	root, err := decodeHookSettings(data)
 	if err != nil {
 		return Result{}, fmt.Errorf("parse Codex hooks %q: %w", hooksPath, err)
+	}
+	if root == nil {
+		return Result{}, fmt.Errorf("Codex hooks %q must be an object", hooksPath)
 	}
 	hooksRaw, hasHooks := root["hooks"]
 	hooksMap, _ := hooksRaw.(map[string]any)
@@ -66,21 +66,40 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 	if err != nil {
 		return Result{}, fmt.Errorf("Codex hooks %q: %w", hooksPath, err)
 	}
-	if !changed && !momentumChanged {
-		return Result{Files: []string{hooksPath}}, nil
-	}
-	out, err := encodeHookSettings(data, root, hooksMap)
-	if err != nil {
-		return Result{}, fmt.Errorf("rewrite Codex hooks %q: %w", hooksPath, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
-		return Result{}, err
-	}
-	wr, err := filemerge.WriteFileAtomic(hooksPath, out, 0o644)
+	configPath := filepath.Join(dir, "config.toml")
+	plan, err := prepareCodexPlan(configPath)
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Changed: wr.Changed, Files: []string{hooksPath}}, nil
+	var out []byte
+	if changed || momentumChanged {
+		out, err = encodeHookSettings(data, root, hooksMap)
+		if err != nil {
+			return Result{}, fmt.Errorf("rewrite Codex hooks %q: %w", hooksPath, err)
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Result{}, err
+	}
+	var result Result
+	for _, file := range []struct {
+		path string
+		data []byte
+		mode os.FileMode
+	}{{hooksPath, out, 0o644}, {configPath, plan, 0o600}} {
+		if file.data == nil {
+			continue
+		}
+		wr, err := filemerge.WriteFileAtomic(file.path, file.data, file.mode)
+		if wr.Changed {
+			result.Changed = true
+			result.Files = append(result.Files, file.path)
+		}
+		if err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func codexHookCommandExists(hooksMap map[string]any, event, command string) bool {

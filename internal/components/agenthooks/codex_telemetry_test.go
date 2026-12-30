@@ -19,8 +19,11 @@ func TestInstallCodexTelemetry(t *testing.T) {
 	}
 	path := filepath.Join(adapter.GlobalConfigDir(home), "hooks.json")
 	first, err := InstallCodexTelemetry(home, adapter)
-	if err != nil || !first.Changed || len(first.Files) != 1 || first.Files[0] != path {
+	if err != nil || !first.Changed || len(first.Files) != 2 || first.Files[0] != path || first.Files[1] != filepath.Join(filepath.Dir(path), "config.toml") {
 		t.Fatalf("first = %+v, %v", first, err)
+	}
+	if plan, err := os.ReadFile(first.Files[1]); err != nil || string(plan) != "[tools.update_plan]\nenabled = true\n" {
+		t.Fatalf("plan = %q, %v", plan, err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -68,6 +71,7 @@ func TestInstallCodexTelemetryRejectsUnsafePathsAndShapes(t *testing.T) {
 		symlink       bool
 	}{
 		{name: "invalid JSON", content: "{"},
+		{name: "null document", content: "null"},
 		{name: "invalid hooks", content: `{"hooks":[]}`},
 		{name: "invalid event", content: `{"hooks":{"Stop":{}}}`},
 		{name: "symlink", symlink: true},
@@ -88,6 +92,9 @@ func TestInstallCodexTelemetryRejectsUnsafePathsAndShapes(t *testing.T) {
 			result, err := InstallCodexTelemetry(home, adapter)
 			if err == nil || result.Changed {
 				t.Fatalf("result = %+v, error = %v", result, err)
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "config.toml")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected config: %v", err)
 			}
 			if !tc.symlink {
 				got, readErr := os.ReadFile(path)
