@@ -52,6 +52,20 @@ func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
 	return installerCommand(path) == command
 }
 
+// MomentumGroupMatches distinguishes managed tool coverage from personal filters.
+func MomentumGroupMatches(agent model.AgentID, event string, group map[string]any) bool {
+	want, ok := momentumMatchers(agent)[event]
+	got, set := group["matcher"]
+	return ok && ((!set && want == "") || got == want)
+}
+
+// OwnsMomentumEntry keeps legacy bare-command cleanup for unfiltered groups.
+func OwnsMomentumEntry(agent model.AgentID, event, cmd string, group map[string]any) bool {
+	_, filtered := group["matcher"]
+	return OwnsMomentumHook(agent, event, cmd) &&
+		(MomentumGroupMatches(agent, event, group) || (!filtered && cmd == "gentle-ai"+momentumTail))
+}
+
 // Append synchronous groups in the host's existing atomic settings update.
 func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error) {
 	changed := false
@@ -69,11 +83,17 @@ func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error
 		found := false
 		for _, rawGroup := range groups {
 			group, _ := rawGroup.(map[string]any)
+			if !MomentumGroupMatches(agent, event, group) {
+				continue
+			}
 			handlers, _ := group["hooks"].([]any)
+			if len(handlers) != 1 {
+				continue
+			}
 			for _, rawHandler := range handlers {
 				handler, _ := rawHandler.(map[string]any)
 				old, _ := handler["command"].(string)
-				if handler["type"] != "command" || !OwnsMomentumHook(agent, event, old) {
+				if len(handler) != 2 || handler["type"] != "command" || !OwnsMomentumHook(agent, event, old) {
 					continue
 				}
 				found = true

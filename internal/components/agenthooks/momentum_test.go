@@ -9,6 +9,24 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
+func TestMomentumKeepsPersonalMatcher(t *testing.T) {
+	personal := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	handler := map[string]any{"command": personal, "type": "command"}
+	group := map[string]any{"matcher": "Bash", "hooks": []any{handler}}
+	hooks := map[string]any{"PostToolUse": []any{group}}
+	for _, want := range []bool{true, false} {
+		changed, err := appendMomentumHooks(hooks, model.AgentClaudeCode)
+		groups := hooks["PostToolUse"].([]any)
+		if err != nil || changed != want || len(groups) != 2 || handler["command"] != personal || group["matcher"] != "Bash" {
+			t.Fatalf("personal hook changed or required group missing: %v %v", groups, err)
+		}
+		managed := groups[1].(map[string]any)
+		if managed["matcher"] != "^(TaskUpdate|TodoWrite)$" || !claudeHookListContains(groups[1:], "gentle-ai"+momentumTail) {
+			t.Fatalf("wrong managed group: %v", managed)
+		}
+	}
+}
+
 func TestMomentumRelocatesInstaller(t *testing.T) {
 	const agent = model.AgentClaudeCode
 	const tail = " momentum hook --agent claude-code"
