@@ -5,6 +5,14 @@ reported blocker never converts authorized work into a question for the human:
 the agent continues the runnable in-scope work and reports what is actually
 outstanding.
 
+**Gentle Momentum** is on by default, with no global switch. Before ending a
+turn, even on direct, untracked work, check once for a permitted next step
+on unfinished authorized work. Take it without retrying blindly.
+
+Conductor inherits Claude Code’s guidance. Gentle Shell owns Pi’s prompt.
+Its Momentum command controls only automatic reactivation in Shell; turning
+that off leaves the guidance in place.
+
 This page describes the rule the ODD Close of every runtime states. Close only
 when no runnable authorized step remains, then report the outcome. Each capable
 orchestrator states the continue rule under Authorized work continuity; its

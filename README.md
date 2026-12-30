@@ -237,6 +237,8 @@ A model that guesses the next step guesses differently tomorrow, and differently
 
 Gentle Shell is a separate Pi integration package. Gentle AI configures supported agents; Gentle Shell owns its own Pi runtime, agents, and interface. Installing or updating this binary does not itself establish Pi behavior parity.
 
+[Gentle Momentum](docs/work-continuity.md) is default guidance for continuing authorized work. Only Gentle Shell can automatically reactivate a turn.
+
 On a clean machine, the [Gentle Shell installers](https://github.com/Gentleman-Programming/gentle-shell#get-started) set up a self-contained, bundled Gentle Shell with its exact Pi, its pinned Gentle AI, and Engram.
 
 **[Docs →](docs/pi.md)**

@@ -1285,6 +1285,15 @@ func TestRunSyncSucceedsWithDetectionOnlyConductor(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Conductor inherits Claude Code's guidance, without a second prompt.
+	selection := model.Selection{Agents: []model.AgentID{model.AgentClaudeCode, model.AgentConductor}}
+	runInstallInjectionSteps(t, newTestInstallRuntime(t, home, selection))
+	path := systemPromptFileFor(t, home, model.AgentClaudeCode)
+	installed := readTextFile(t, path)
+	if strings.Count(installed, "Gentle Momentum:") != 1 {
+		t.Fatal("expected one Gentle Momentum rule in Claude Code's prompt")
+	}
+
 	result, err := RunSync([]string{"--agent", "conductor"})
 	if err != nil {
 		t.Fatalf("RunSync() error = %v", err)
@@ -1293,6 +1302,9 @@ func TestRunSyncSucceedsWithDetectionOnlyConductor(t *testing.T) {
 		if check.ID == "verify:sync:file:" {
 			t.Errorf("post-sync verification checks an empty path: %+v", check)
 		}
+	}
+	if containsPath(result.ChangedFiles, path) || readTextFile(t, path) != installed {
+		t.Error("Conductor sync rewrote inherited Claude Code guidance")
 	}
 	entries, err := os.ReadDir(filepath.Join(home, ".conductor"))
 	if err != nil {

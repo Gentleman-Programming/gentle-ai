@@ -78,9 +78,15 @@ func TestInstalledApprovalContinuity(t *testing.T) {
 	}
 	var carriers []carrier
 	for _, agent := range orchestratorRuntimes(t) {
-		carriers = append(carriers, carrier{string(agent), agent, RoutingOptions{}})
+		carriers = append(carriers,
+			carrier{string(agent), agent, RoutingOptions{}},
+			carrier{string(agent) + "/small", agent, RoutingOptions{OrchestratorCapability: "small"}},
+		)
 	}
-	carriers = append(carriers, carrier{"small-generic", model.AgentVSCodeCopilot, RoutingOptions{OrchestratorCapability: "small"}})
+	carriers = append(carriers,
+		carrier{"claude-global-modules", model.AgentClaudeCode, RoutingOptions{ClaudeGlobalModules: true}},
+		carrier{"codex-global-modules", model.AgentCodex, RoutingOptions{CodexGlobalModules: true}},
+	)
 
 	for _, carrier := range carriers {
 		t.Run(carrier.name, func(t *testing.T) {
@@ -97,7 +103,11 @@ func TestInstalledApprovalContinuity(t *testing.T) {
 				} else if prompt != first {
 					t.Error("identical sync changed guidance")
 				}
-				if carrier.name == "small-generic" && !strings.Contains(prompt, "Orchestrator Instructions (Small Model)") {
+				const momentum = "Gentle Momentum: Before stopping, even on untracked work, check once for an authorized next step. Act within limits; never retry blindly."
+				if strings.Count(prompt, "Gentle Momentum:") != 1 || !strings.Contains(prompt, "Authorized work continuity "+momentum) {
+					t.Errorf("%s: expected one Gentle Momentum rule under Authorized work continuity", phase)
+				}
+				if carrier.agent == model.AgentVSCodeCopilot && carrier.options.OrchestratorCapability == "small" && !strings.Contains(prompt, "Orchestrator Instructions (Small Model)") {
 					t.Error("small capability did not select the small-model variant")
 				}
 				for _, want := range []string{
