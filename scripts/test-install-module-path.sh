@@ -64,17 +64,15 @@ reset_mocks() {
     INSTALL_LOG=""; GO_WAS_CALLED=0
 }
 
-# curl is always invoked as `curl -sL -w "\n%{http_code}" URL` by the code
-# under test; discarding dash-flags leaves the URL as the lone positional.
+# The code under test always passes the URL last. The latest release comes from
+# the page's redirect; asking the API for it gets the 403 of a spent quota.
 mock_curl() {
-    local url=""
-    while [ $# -gt 0 ]; do
-        case "$1" in -*) shift ;; *) url="$1"; shift ;; esac
-    done
+    local url="${!#}"
     case "${url}" in
+        "https://api.github.com/"*"/releases/latest") printf '\n403\n' ;;
         *"/releases/latest")
-            if [ "${RELEASES_HTTP}" != "200" ]; then printf '\n%s\n' "${RELEASES_HTTP}"; return 0; fi
-            printf '{"tag_name":"%s"}\n200\n' "${EXPECTED_TAG}" ;;
+            if [ "${RELEASES_HTTP}" != "200" ]; then return 22; fi
+            printf '%s' "${url%/latest}/tag/${EXPECTED_TAG}" ;;
         *"/commits/main")
             if [ "${COMMITS_HTTP}" != "200" ]; then printf '\n%s\n' "${COMMITS_HTTP}"; return 0; fi
             printf '{"sha":"%s"}\n200\n' "${EXPECTED_SHA}" ;;

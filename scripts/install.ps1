@@ -98,11 +98,17 @@ function Install-ViaGo {
         # Stable pins the latest release tag and derives the module path from
         # its major. Never use @latest: before a tag for a new module major
         # exists, Go can resolve that path to an unreleased pseudo-version.
-        $releaseUrl = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+        $releaseUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         $tag = ""
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            $tag = [string](Invoke-RestMethod -Uri $releaseUrl -UseBasicParsing).tag_name
+            # The page's redirect, not the API: the API's anonymous quota is shared
+            # by everyone on the same network and answers 403 once it is spent.
+            $request = [Net.WebRequest]::Create($releaseUrl)
+            $request.AllowAutoRedirect = $false
+            $response = $request.GetResponse()
+            $tag = ([string]$response.Headers["Location"] -split "/releases/tag/")[-1]
+            $response.Close()
         } catch {}
         if ($tag -notmatch '^v(\d+)\.\d+\.\d+$') {
             Stop-WithError ("Could not resolve a valid latest release tag from {0}; refusing to install an unreleased version." -f $releaseUrl)

@@ -265,7 +265,28 @@ func fetchLatestEngramVersion() (string, error) {
 		}
 	}
 
+	if version, ok := latestEngramVersionFromRedirect(); ok {
+		return version, nil
+	}
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		return "", errors.New("GitHub is not taking more requests from this network for now; try again in a few minutes")
+	}
 	return "", err
+}
+
+// latestEngramVersionFromRedirect reads the version from where
+// github.com/OWNER/REPO/releases/latest redirects to. Unlike the API, it has no
+// anonymous quota shared by everyone on the same network.
+func latestEngramVersionFromRedirect() (string, bool) {
+	client := *engramHTTPClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Head(fmt.Sprintf("%s/%s/%s/releases/latest", engramGitHubBaseURL, engramOwner, engramRepo))
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	_, tag, _ := strings.Cut(resp.Header.Get("Location"), "/releases/tag/")
+	return strings.TrimPrefix(tag, "v"), engramCoreTagRE.MatchString(tag)
 }
 
 func fetchLatestEngramVersionRequest(token string) (string, int, error) {
