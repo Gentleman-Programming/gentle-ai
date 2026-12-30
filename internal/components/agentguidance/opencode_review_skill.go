@@ -68,8 +68,9 @@ func linkedInside(target, dir string) bool {
 }
 
 // CheckOpenCodeReviewSkill says why Gentle AI must neither replace nor remove
-// what is at path: something it did not write, or a read-only folder, which the
-// atomic writer would leave 0755. Any path but the review skill's passes.
+// what is at path: something it did not write, a broken link in place of the
+// skills folder, or a read-only folder, which the atomic writer would leave 0755.
+// Any path but the review skill's passes.
 func CheckOpenCodeReviewSkill(path string) error {
 	if !skillregistry.IsOpenCodeReviewSkillPath(path) {
 		return nil
@@ -78,6 +79,12 @@ func CheckOpenCodeReviewSkill(path string) error {
 	info, err := os.Lstat(dir)
 	switch {
 	case os.IsNotExist(err):
+		if _, err := os.Readlink(filepath.Dir(dir)); err != nil {
+			return nil
+		}
+		if _, err := os.Stat(filepath.Dir(dir)); err != nil {
+			return fmt.Errorf("a broken link hides %s: %w", dir, err)
+		}
 		return nil
 	case err != nil:
 		return err

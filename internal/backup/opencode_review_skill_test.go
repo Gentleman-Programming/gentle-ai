@@ -72,6 +72,39 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 	}
 }
 
+// A skills link to a disk that is not connected stays as it is, and the rest of
+// the snapshot is restored.
+func TestRestoreGoesOnPastABrokenSkillsLink(t *testing.T) {
+	home, target := t.TempDir(), filepath.Join(t.TempDir(), "disconnected")
+	skills, other := filepath.Join(home, ".config", "opencode", "skills"), filepath.Join(home, "other.md")
+	skill := filepath.Join(skills, "gentle-ai-review", "SKILL.md")
+	writeConfigRootsFile(t, skill, "ours\n")
+	writeConfigRootsFile(t, other, "before\n")
+	manifest, err := NewSnapshotter().Create(filepath.Join(t.TempDir(), "snap"), []string{skill, other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(skills); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, skills); err != nil {
+		t.Skipf("needs symlink privileges: %v", err)
+	}
+	writeConfigRootsFile(t, other, "after\n")
+	if err := (RestoreService{Roots: []string{home}}).Restore(manifest); err != nil {
+		t.Error(err)
+	}
+	if got, err := os.ReadFile(other); string(got) != "before\n" {
+		t.Errorf("next entry = %q, %v; want it restored", got, err)
+	}
+	if got, err := os.Readlink(skills); got != target {
+		t.Errorf("link = %q, %v; want %q", got, err, target)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Errorf("restore created the link target: %v", err)
+	}
+}
+
 // Only a link of the user's is skipped: a manifest whose own path is outside the
 // roots is refused, as for any other file.
 func TestRestoreRefusesAnOpenCodeReviewSkillPathOutsideTheRoots(t *testing.T) {

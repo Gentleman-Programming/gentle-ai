@@ -116,6 +116,12 @@ func TestOpenCodeKeepsFullTextWhenTheSkillCannotBeInstalled(t *testing.T) {
 			}
 			symlink(t, t.TempDir(), filepath.Dir(dir))
 		},
+		"broken link at the skills directory": func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Dir(dir)); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, filepath.Join(t.TempDir(), "disconnected"), filepath.Dir(dir))
+		},
 		"read-only skill directory":  readOnly,
 		"read-only skills directory": func(t *testing.T, dir string) { readOnly(t, filepath.Dir(dir)) },
 	} {
