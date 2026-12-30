@@ -269,7 +269,7 @@ func fetchLatestEngramVersion() (string, error) {
 		return version, nil
 	}
 	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
-		return "", errors.New("GitHub is not taking more requests from this network for now; try again in a few minutes")
+		return "", errors.New("GitHub is not taking more requests from this network for now; try again later")
 	}
 	return "", err
 }

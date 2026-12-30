@@ -2289,3 +2289,45 @@ func mockCmd(name string, args ...string) *exec.Cmd {
 	}
 	return exec.Command(name, args...)
 }
+
+// GitHub's API answers 403 to whole networks once its anonymous quota is spent.
+// The public page still says which is the latest release, for each tool's channel.
+func TestFetchLatestReleaseForToolSurvivesGitHubAPIRateLimit(t *testing.T) {
+	origClient := httpClient
+	t.Cleanup(func() { httpClient = origClient })
+	const page = "https://github.com/o/r/releases/tag/"
+	tests := []struct {
+		name, pattern, tag string
+		wantErr            bool
+	}{
+		{"any release", "", "v1.2.3", false},
+		{"its channel's release", `^v[0-9]+\.[0-9]+\.[0-9]+$`, "v1.2.3", false},
+		{"another channel's release", `^v[0-9]+\.[0-9]+\.[0-9]+$`, "pi-v1.2.3", true},
+		{"no redirect", "", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/o/r/releases/latest" && tt.tag != "" {
+					http.Redirect(w, r, page+tt.tag, http.StatusFound)
+					return
+				}
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			defer server.Close()
+			httpClient = server.Client()
+			httpClient.Transport = &testTransport{server: server}
+
+			release, err := fetchLatestReleaseForTool(context.Background(), ToolInfo{Owner: "o", Repo: "r", ReleaseTagPattern: tt.pattern})
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "rate limit") {
+					t.Fatalf("release = %+v, error = %v; want the API's own error", release, err)
+				}
+				return
+			}
+			if err != nil || release.TagName != tt.tag || release.HTMLURL != page+tt.tag {
+				t.Fatalf("release = %+v, error = %v", release, err)
+			}
+		})
+	}
+}

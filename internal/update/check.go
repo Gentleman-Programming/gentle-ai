@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -378,10 +379,22 @@ func shortCommit(sha string) string {
 }
 
 func fetchLatestReleaseForTool(ctx context.Context, tool ToolInfo) (githubRelease, error) {
-	if pattern := strings.TrimSpace(tool.ReleaseTagPattern); pattern != "" {
-		return fetchLatestReleaseMatchingPattern(ctx, tool.Owner, tool.Repo, pattern)
+	pattern := strings.TrimSpace(tool.ReleaseTagPattern)
+	var release githubRelease
+	var err error
+	if pattern != "" {
+		release, err = fetchLatestReleaseMatchingPattern(ctx, tool.Owner, tool.Repo, pattern)
+	} else {
+		release, err = fetchLatestRelease(ctx, tool.Owner, tool.Repo)
 	}
-	return fetchLatestRelease(ctx, tool.Owner, tool.Repo)
+	if errors.Is(err, errGitHubRateLimit) {
+		if public, ok := latestReleaseFromRedirect(ctx, tool.Owner, tool.Repo); ok {
+			if matches, _ := regexp.MatchString(pattern, public.TagName); matches {
+				return public, nil
+			}
+		}
+	}
+	return release, err
 }
 
 // normalizeVersion strips a leading "v" and extracts a semver pattern.

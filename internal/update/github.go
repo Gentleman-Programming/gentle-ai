@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,6 +91,27 @@ func fetchLatestRelease(ctx context.Context, owner, repo string) (githubRelease,
 	}
 
 	return release, nil
+}
+
+// latestReleaseFromRedirect reads the latest release from where its public page
+// redirects to. Unlike the API, it has no anonymous quota shared by everyone on
+// the same network.
+func latestReleaseFromRedirect(ctx context.Context, owner, repo string) (githubRelease, bool) {
+	page := fmt.Sprintf("https://github.com/%s/%s/releases/latest", owner, repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, page, nil)
+	if err != nil {
+		return githubRelease{}, false
+	}
+	client := *httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return githubRelease{}, false
+	}
+	defer resp.Body.Close()
+	location := resp.Header.Get("Location")
+	_, tag, _ := strings.Cut(location, "/releases/tag/")
+	return githubRelease{TagName: tag, HTMLURL: location}, tag != ""
 }
 
 func fetchMainCommit(ctx context.Context, owner, repo string) (githubCommit, error) {
@@ -318,12 +340,14 @@ func doGitHubRequest(ctx context.Context, url string) (*http.Response, error) {
 	return resp, nil
 }
 
+var errGitHubRateLimit = errors.New("github API rate limit exceeded")
+
 func checkGitHubResponse(resp *http.Response, owner, repo string) error {
 	switch resp.StatusCode {
 	case http.StatusOK:
 		return nil
-	case http.StatusForbidden:
-		return fmt.Errorf("github API rate limit exceeded (HTTP 403)")
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		return fmt.Errorf("%w (HTTP %d)", errGitHubRateLimit, resp.StatusCode)
 	case http.StatusNotFound:
 		return fmt.Errorf("no releases found for %s/%s (HTTP 404)", owner, repo)
 	default:
