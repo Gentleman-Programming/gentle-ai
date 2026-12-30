@@ -28,7 +28,7 @@ func TestMomentumBypassesDetection(t *testing.T) {
 		{"momentum", "hook", "--agent", "claude-code", "extra"},
 	} {
 		err := RunArgs(args, &out)
-		if err == nil || err.Error() != "usage: gentle-ai momentum hook --agent claude-code" || out.Len() != 0 {
+		if err == nil || err.Error() != "usage: gentle-ai momentum hook --agent <agent> (Claude Code only)" || out.Len() != 0 {
 			t.Errorf("%v: %v, %q", args, err, out.String())
 		}
 	}

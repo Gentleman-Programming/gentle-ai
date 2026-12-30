@@ -21,21 +21,23 @@ func momentumMatchers(agent model.AgentID) map[string]string {
 	return nil
 }
 
-const momentumTail = " momentum hook --agent claude-code"
+func momentumSuffix(agent model.AgentID) string {
+	return " momentum hook --agent " + string(agent)
+}
 
-func installerCommand(path string) string {
+func installerCommand(agent model.AgentID, path string) string {
 	// Never persist a test runner or go run's temporary executable.
 	name := filepath.Base(path)
 	if !filepath.IsAbs(path) || (name != "gentle-ai" && name != "gentle-ai.exe") || strings.ContainsAny(path, "\r\n\x00") {
-		return "gentle-ai" + momentumTail
+		return "gentle-ai" + momentumSuffix(agent)
 	}
 	path = filepath.ToSlash(path)
 	for _, part := range strings.Split(path, "/") {
 		if strings.HasPrefix(part, "go-build") && len(part) > len("go-build") && strings.Trim(part[len("go-build"):], "0123456789") == "" {
-			return "gentle-ai" + momentumTail
+			return "gentle-ai" + momentumSuffix(agent)
 		}
 	}
-	return managedPrefix + "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + momentumTail
+	return managedPrefix + "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + momentumSuffix(agent)
 }
 
 // OwnsMomentumHook limits cleanup to the commands and events installed for this host.
@@ -43,31 +45,31 @@ func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
 	if _, ok := momentumMatchers(agent)[event]; !ok {
 		return false
 	}
-	if command == "gentle-ai"+momentumTail {
+	if command == "gentle-ai"+momentumSuffix(agent) {
 		return true
 	}
 	absolute, marked := strings.CutPrefix(command, managedPrefix)
-	return marked && canonicalMomentumPath(absolute) != ""
+	return marked && canonicalMomentumPath(agent, absolute) != ""
 }
 
-func canonicalMomentumPath(command string) string {
-	quoted, ok := strings.CutSuffix(command, "'"+momentumTail)
+func canonicalMomentumPath(agent model.AgentID, command string) string {
+	quoted, ok := strings.CutSuffix(command, "'"+momentumSuffix(agent))
 	if !ok || !strings.HasPrefix(quoted, "'") {
 		return ""
 	}
 	path := strings.ReplaceAll(quoted[1:], `'\''`, "'")
-	if installerCommand(path) != managedPrefix+command {
+	if installerCommand(agent, path) != managedPrefix+command {
 		return ""
 	}
 	return path
 }
 
-func personalMomentumPath(handler map[string]any) string {
+func personalMomentumPath(agent model.AgentID, handler map[string]any) string {
 	if handler["type"] != "command" {
 		return ""
 	}
 	cmd, _ := handler["command"].(string)
-	return canonicalMomentumPath(strings.TrimPrefix(cmd, "command "))
+	return canonicalMomentumPath(agent, strings.TrimPrefix(cmd, "command "))
 }
 
 // MissingClaudeMomentumPins reports absent personal executables without running them.
@@ -96,7 +98,7 @@ func MissingClaudeMomentumPins(settings string) []string {
 			handlers, _ := group["hooks"].([]any)
 			for _, entry := range handlers {
 				handler, _ := entry.(map[string]any)
-				if path := personalMomentumPath(handler); path != "" {
+				if path := personalMomentumPath(model.AgentClaudeCode, handler); path != "" {
 					paths[path] = true
 				}
 			}
@@ -139,7 +141,7 @@ func OwnsMomentumEntry(agent model.AgentID, event string, handler, group map[str
 		return false
 	}
 	return OwnsMomentumHook(agent, event, cmd) &&
-		(MomentumGroupMatches(agent, event, group) || (matchAll(group) && cmd == "gentle-ai"+momentumTail))
+		(MomentumGroupMatches(agent, event, group) || (matchAll(group) && cmd == "gentle-ai"+momentumSuffix(agent)))
 }
 
 // Append synchronous groups in the host's existing atomic settings update.
@@ -148,14 +150,14 @@ func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error
 	if err != nil {
 		return false, fmt.Errorf("locate Momentum executable: %w", err)
 	}
-	return reconcileMomentumHooks(hooks, agent, bindingCommand(exe))
+	return reconcileMomentumHooks(hooks, agent, bindingCommand(agent, exe))
 }
 
 // Check custody only when binding. Cleanup must still recognize a removed
 // executable. Even a sticky shared directory permits reuse after deletion.
-func bindingCommand(exe string) string {
-	const bare = "gentle-ai" + momentumTail
-	if installerCommand(exe) == bare {
+func bindingCommand(agent model.AgentID, exe string) string {
+	bare := "gentle-ai" + momentumSuffix(agent)
+	if installerCommand(agent, exe) == bare {
 		return bare
 	}
 	resolved, err := filepath.EvalSymlinks(exe)
@@ -178,7 +180,7 @@ func bindingCommand(exe string) string {
 			return bare
 		}
 		if filepath.Dir(path) == path {
-			return installerCommand(resolved)
+			return installerCommand(agent, resolved)
 		}
 	}
 }
@@ -216,7 +218,7 @@ func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command s
 						handler["command"] = command
 						changed = true
 					}
-				} else if coversMomentum(agent, event, group) && personalMomentumPath(handler) != "" {
+				} else if coversMomentum(agent, event, group) && personalMomentumPath(agent, handler) != "" {
 					// Unmarked absolute paths cover the event but are personal pins.
 					found = true
 				}

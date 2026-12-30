@@ -9,8 +9,10 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
+const momentumTail = " momentum hook --agent claude-code"
+
 func TestMomentumKeepsPersonalMatcher(t *testing.T) {
-	personal := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	personal := installerCommand(model.AgentClaudeCode, filepath.Join(t.TempDir(), "gentle-ai"))
 	handler := map[string]any{"command": personal, "type": "command"}
 	group := map[string]any{"matcher": "Bash", "hooks": []any{handler}}
 	hooks := map[string]any{"PostToolUse": []any{group}}
@@ -49,7 +51,7 @@ func TestMomentumMovesUnfilteredLegacyHandler(t *testing.T) {
 	other := map[string]any{"type": "command", "command": "echo keep"}
 	group := map[string]any{"hooks": []any{legacy, other}}
 	hooks := map[string]any{"PostToolUse": []any{group}}
-	next := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	next := installerCommand(agent, filepath.Join(t.TempDir(), "gentle-ai"))
 	for _, want := range []bool{true, false} {
 		changed, err := reconcileMomentumHooks(hooks, agent, next)
 		groups := hooks["PostToolUse"].([]any)
@@ -92,7 +94,7 @@ func TestMomentumCustomHandlers(t *testing.T) {
 	stop := map[string]any{"hooks": []any{pinned}}
 	pre := map[string]any{"hooks": []any{other, bare}}
 	hooks := map[string]any{"Stop": []any{stop}, "PreToolUse": []any{pre}}
-	next := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	next := installerCommand(agent, filepath.Join(t.TempDir(), "gentle-ai"))
 	for _, changed := range []bool{true, false} {
 		if got, err := reconcileMomentumHooks(hooks, agent, next); err != nil || got != changed {
 			t.Fatalf("sync: %v %v", got, err)
@@ -104,7 +106,7 @@ func TestMomentumCustomHandlers(t *testing.T) {
 	if bare["command"] != next || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) {
 		t.Errorf("lost managed migration: %v", bare)
 	}
-	moved := installerCommand(filepath.Join(t.TempDir(), "second install", "gentle-ai"))
+	moved := installerCommand(agent, filepath.Join(t.TempDir(), "second install", "gentle-ai"))
 	if changed, err := reconcileMomentumHooks(hooks, agent, moved); err != nil || !changed {
 		t.Fatalf("relocation: %v %v", changed, err)
 	}
@@ -155,31 +157,30 @@ func TestMomentumRejectsSharedBinding(t *testing.T) {
 	if err := os.Chmod(dir, os.ModeSticky|0777); err != nil {
 		t.Fatal(err)
 	}
-	if got := bindingCommand(exe); got != "gentle-ai"+momentumTail {
+	if got := bindingCommand(model.AgentClaudeCode, exe); got != "gentle-ai"+momentumTail {
 		t.Fatalf("shared path persisted: %q", got)
 	}
-	if !OwnsMomentumHook(model.AgentClaudeCode, "Stop", installerCommand(exe)) {
+	if !OwnsMomentumHook(model.AgentClaudeCode, "Stop", installerCommand(model.AgentClaudeCode, exe)) {
 		t.Fatal("cleanup lost historical ownership")
 	}
 }
 
 func TestMomentumRelocatesInstaller(t *testing.T) {
 	const agent = model.AgentClaudeCode
-	const tail = " momentum hook --agent claude-code"
 	dir := filepath.Join(t.TempDir(), "user's tools")
 	exe := filepath.Join(dir, "gentle-ai")
-	expected := "GENTLE_AI_MOMENTUM_MANAGED=1 '" + strings.ReplaceAll(filepath.ToSlash(exe), "'", `'\''`) + "'" + tail
+	expected := "GENTLE_AI_MOMENTUM_MANAGED=1 '" + strings.ReplaceAll(filepath.ToSlash(exe), "'", `'\''`) + "'" + momentumTail
 	if !OwnsMomentumHook(agent, "Stop", expected) {
 		t.Fatalf("unrecognized installed command %q", expected)
 	}
-	for _, foreign := range []string{"echo " + expected, expected + " extra", "'/another/tool'" + tail} {
+	for _, foreign := range []string{"echo " + expected, expected + " extra", "'/another/tool'" + momentumTail} {
 		if OwnsMomentumHook(agent, "Stop", foreign) {
 			t.Fatalf("foreign: %s", foreign)
 		}
 	}
 	home := t.TempDir()
 	adapter, path := hookSettingsPath(t, home, agent)
-	seed := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"` + expected + `"}]}],"Interrupt":[{"hooks":[{"type":"command","command":"gentle-ai` + tail + `"}]}]}}`
+	seed := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"` + expected + `"}]}],"Interrupt":[{"hooks":[{"type":"command","command":"gentle-ai` + momentumTail + `"}]}]}}`
 	if err := os.WriteFile(path, []byte(strings.ReplaceAll(seed, `\`, `\\`)), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestMomentumRelocatesInstaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || strings.Count(string(data), tail) != 8 || strings.Contains(string(data), "s tools/gentle-ai") {
+	if err != nil || strings.Count(string(data), momentumTail) != 8 || strings.Contains(string(data), "s tools/gentle-ai") {
 		t.Fatalf("migration: %s %v", data, err)
 	}
 }
