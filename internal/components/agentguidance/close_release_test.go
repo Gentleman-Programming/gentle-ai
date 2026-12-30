@@ -44,6 +44,9 @@ func TestReleasedOpenCodeCloseUpgradesAndUninstalls(t *testing.T) {
 	releasedRouting := before + "\n" + releasedOpenCodeClose + "\n" + after
 	releasedRouting = strings.Replace(releasedRouting, "- After an escalated assessment, use `next_transition.command` with your lens selection. The returned STATUS already carries the escalation; never append it again to STATUS or START. Run the returned START unchanged.\n", "", 1)
 	releasedRouting = strings.NewReplacer(
+		"small if understood, risk is contained and work resumes from the request and `git diff`; large only if not resumable. File, command, test and fix counts or a todo request never decide size.", "small when understood, risk is contained, and the work could be resumed from the original request and `git diff` alone; large only when that resume test fails. Never classify by counting files, commands, tests, fixes, or a requested todo list.",
+		"Run unasked on every request.", "Every request enters it, on every runtime, without the user asking for a workflow, a plan, or task tracking.",
+		"Handle implementation details and review metadata without interrupting the user. ", "",
 		"outcome: reviewed, left unreviewed by the user, passive,", "outcome: granted, declined, passive,",
 		"Keep existing risk and authority unchanged.", "Keep existing risk, consent, and authority unchanged.",
 		"replaces its roles, or adds", "replaces its roles or candidate consent, or adds",
