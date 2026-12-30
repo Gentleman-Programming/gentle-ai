@@ -2483,7 +2483,7 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 	}
 	predecessorRevision, successor := reviewSuccessorRevision(strings.TrimSpace(*lineage))
 	if successor && (*contract != ReviewIntegrationContractV2 || reviewFlagWasProvided(flags, "request-context") || reviewFlagWasProvided(flags, "policy") || reviewFlagWasProvided(flags, "focus")) {
-		return reviewPreflightError(errors.New("use the exact successor START from bound review status"))
+		return reviewPreflightError(errors.New("use the exact successor START returned by gentle-ai review status with the same predecessor lineage and selectors"))
 	}
 	requestContext, err := reviewRequestContextContent(*requestContextSource)
 	if err != nil {
@@ -2621,7 +2621,7 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 		}
 		if successor {
 			if consentMode != reviewConsentModeRelay {
-				return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(errors.New("use the consent from bound review status"))
+				return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(errors.New("use the consent returned by gentle-ai review status with the same predecessor lineage and selectors"))
 			}
 			requestContext, err = reviewSuccessorRequest(ctx, root, *lineage, predecessorRevision, target, snapshot, lenses, reviewLensSelectionReason(selection), escalation)
 			if err != nil {

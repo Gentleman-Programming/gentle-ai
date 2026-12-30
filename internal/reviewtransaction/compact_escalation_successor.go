@@ -1,6 +1,7 @@
 package reviewtransaction
 
 import (
+	"bytes"
 	"context"
 	"regexp"
 	"slices"
@@ -35,9 +36,23 @@ func (builder SnapshotBuilder) ChangedEscalationFinding(ctx context.Context, sta
 		if err != nil || !slices.Contains(old.Paths, loc.Path) {
 			continue
 		}
-		diff, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "diff", "--word-diff=porcelain", "--word-diff-regex=[^[:space:]]", "--unified=0", "--no-renames", "--no-ext-diff", "--no-textconv", old.CandidateTree, live.CandidateTree, "--", literalPathspec(loc.Path))
+		diff, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "diff", "--ignore-all-space", "--word-diff=porcelain", "--word-diff-regex=[^[:space:]]", "--unified=0", "--no-renames", "--no-ext-diff", "--no-textconv", old.CandidateTree, live.CandidateTree, "--", literalPathspec(loc.Path))
 		if err != nil {
 			return false, err
+		}
+		var content [2][]byte
+		for i, tree := range []string{old.CandidateTree, live.CandidateTree} {
+			if i == 1 && bytes.Contains(diff, []byte("\n+++ /dev/null\n")) {
+				break
+			}
+			blob, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "cat-file", "blob", tree+":"+loc.Path)
+			if err != nil {
+				return false, err
+			}
+			content[i] = bytes.Join(bytes.Fields(blob), nil)
+		}
+		if bytes.Equal(content[0], content[1]) {
+			continue
 		}
 		for _, hunk := range successorOldHunk.FindAllSubmatch(diff, -1) {
 			start, _ := strconv.Atoi(string(hunk[1]))

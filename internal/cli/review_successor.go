@@ -73,7 +73,7 @@ func reviewSuccessorRequest(ctx context.Context, root, name, revision string, ta
 			return "", err
 		}
 		if eligible != name {
-			return "", errors.New("successor no longer eligible; rerun bound review status")
+			return "", errors.New("successor no longer eligible; rerun gentle-ai review status with the same predecessor lineage and selectors")
 		}
 		if _, err := reviewStatusRecoverySuccessor(ctx, root, ReviewTransitionBinding{LineageID: predecessor.LineageID, TargetIdentity: live.Identity}, ""); err != nil {
 			return "", err
@@ -81,7 +81,7 @@ func reviewSuccessorRequest(ctx context.Context, root, name, revision string, ta
 		state = predecessor
 	}
 	if !slices.Equal(lenses, state.SelectedLenses) || reason != state.LensSelectionReason || !reflect.DeepEqual(escalation, state.AgentEscalation) {
-		return "", errors.New("successor options changed; rerun bound review status")
+		return "", errors.New("successor options changed; rerun gentle-ai review status with the same predecessor lineage and selectors")
 	}
 	if state.FrozenRequestContext != nil {
 		return *state.FrozenRequestContext, nil

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,35 +10,34 @@ import (
 )
 
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
-	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "") })
-	t.Run("custom policy", func(t *testing.T) { checkFrozenSuccessor(t, writeRequestContextFile(t, "custom policy")) })
+	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false) })
+	t.Run("custom policy", func(t *testing.T) {
+		checkFrozenSuccessor(t, writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n", true)
+	})
+	t.Run("split reflow", func(t *testing.T) {
+		checkFrozenSuccessor(t, "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n", true)
+	})
+	t.Run("adjacent edit", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\nold\n", "candidate  \nnew\n", true) })
 }
 
-func checkFrozenSuccessor(t *testing.T, policy string) {
+func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
-	writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
+	writeReviewStartCandidate(t, repo, "tracked.txt", before, 0o644)
 	runReviewCLIGit(t, repo, "commit", "-am", "candidate")
 	path := writeRequestContextFile(t, requestContextFixture)
 	start := runNegotiatedReviewStartWith(t, repo, "with-request", "--base-ref", base, "--policy", policy, "--request-context", path, "--lenses", "risk", "--lenses-reason", "scope", "--escalate-item", "2", "--escalate-reason", "authority")
 	binding := ReviewFacadeStartResult{LineageID: start.LineageID, TargetIdentity: start.RepositoryContext.TargetIdentity, SelectedLenses: start.SelectedLenses}
-	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains candidate"}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
+	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains " + strings.Split(before, "\n")[0]}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
 	captureCLIReviewerResultWithFindings(t, repo, binding, 0, []facadeFinding{finding}, &bytes.Buffer{})
-	writeReviewStartCandidate(t, repo, "tracked.txt", "corrected\n", 0o644)
+	writeReviewStartCandidate(t, repo, "tracked.txt", after, 0o644)
 	runReviewCLIGit(t, repo, "commit", "-am", "fix")
-	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if err := RunReviewStatus([]string{"--cwd", repo, "--lineage", start.LineageID, "--contract", ReviewIntegrationContractV2, "--next-transition", "--base-ref", base, "--committed-only"}, &out); err != nil {
-		t.Fatal(err)
-	}
-	var status ReviewTargetStatusResult
-	decodeStrictReviewJSON(t, out.Bytes(), &status)
-	if policy != "" {
+	mustWriteFile(t, path, []byte("replacement"))
+	status := continuationProbeStatus(t, []string{"status", "--cwd", repo, "--lineage", start.LineageID, "--contract", ReviewIntegrationContractV2, "--next-transition", "--base-ref", base, "--committed-only"})
+	if stop {
 		if status.NextTransition.Kind != "stop" || status.NextTransition.Execute != nil {
-			t.Fatal("offered a successor that drops the frozen policy")
+			t.Fatalf("unexpected successor: %+v", status.NextTransition)
 		}
 		return
 	}
@@ -55,19 +53,16 @@ func checkFrozenSuccessor(t *testing.T, policy string) {
 		slices.DeleteFunc(slices.Clone(args), func(s string) bool { return strings.HasPrefix(s, "--consent=") }),
 		wrongRevision, wrongReason,
 	} {
-		out.Reset()
-		if err := RunReview(bad, &out); err == nil || !strings.Contains(out.String(), `"mutation_outcome": "not_started"`) {
-			t.Fatalf("accepted conflicting START: %v %s", err, out.String())
+		if out, err := continuationProbeRun(t, bad); err == nil || !bytes.Contains(out, []byte(`"mutation_outcome": "not_started"`)) {
+			t.Fatalf("accepted conflicting START: %v %s", err, out)
 		}
 	}
-	var started ReviewIntegrationStartResult
-	decodeStrictReviewJSON(t, executeSelectorTransition(t, repo, status), &started)
+	started := decodeNegotiatedReviewStart(t, executeSelectorTransition(t, repo, status))
 	state := loadRequestContextRecord(t, repo, started.LineageID).State
 	if started.Action == "replayed" || state.FrozenRequestContext == nil || *state.FrozenRequestContext != requestContextFixture || state.InitialAtomicStart.RequestContextHash != facadePayloadHash([]byte(requestContextFixture)) || state.LensSelectionReason != "scope" || !slices.Equal(state.SelectedLenses, start.SelectedLenses) || state.AgentEscalation == nil {
 		t.Fatalf("lost frozen inputs for %s", started.LineageID)
 	}
-	decodeStrictReviewJSON(t, executeSelectorTransition(t, repo, status), &started)
-	if started.Action != "replayed" {
+	if replay := decodeNegotiatedReviewStart(t, executeSelectorTransition(t, repo, status)); replay.Action != "replayed" {
 		t.Fatal("expected exact successor replay")
 	}
 }
@@ -79,13 +74,7 @@ func TestReviewUnknownCausalitySuccessor(t *testing.T) {
 		t.Helper()
 		writeReviewStartCandidate(t, repo, "tracked.txt", body, 0o644)
 		args := []string{"status", "--cwd", repo, "--lineage", lineage, "--contract", ReviewIntegrationContractV2, "--next-transition"}
-		var out bytes.Buffer
-		if err := RunReview(append(args, extra...), &out); err != nil {
-			t.Fatal(err)
-		}
-		var result ReviewTargetStatusResult
-		decodeStrictReviewJSON(t, out.Bytes(), &result)
-		return result
+		return continuationProbeStatus(t, append(args, extra...))
 	}
 	for _, body := range []string{"candidate\n", "candidate\nunrelated\n", "candidate  \n", "candi\ndate\n"} {
 		if next := status(body).NextTransition; next.Kind != "stop" || next.Execute != nil {
@@ -93,9 +82,7 @@ func TestReviewUnknownCausalitySuccessor(t *testing.T) {
 		}
 	}
 	stale := status("occupied\n")
-	if _, err := runLegacyFacadeStartForTestBytes(t, []string{"--cwd", repo, "--lineage", "other-review"}); err != nil {
-		t.Fatal(err)
-	}
+	runNegotiatedReviewStart(t, repo, "other-review")
 	if payload, err := runSelectorTransition(repo, stale); err == nil || !bytes.Contains(payload, []byte(`"mutation_outcome": "not_started"`)) {
 		t.Fatalf("bypassed intervening review: %v %s", err, payload)
 	}
@@ -110,13 +97,11 @@ func TestReviewUnknownCausalitySuccessor(t *testing.T) {
 	if next := offer.NextTransition; next.Execute == nil || next.Execute.Operation != "review.start" || next.Execute.Binding.LineageID == lineage {
 		t.Fatalf("want ordinary successor START: %+v", next)
 	}
-	var started ReviewIntegrationStartResult
-	decodeStrictReviewJSON(t, executeSelectorTransition(t, repo, offer), &started)
+	started := decodeNegotiatedReviewStart(t, executeSelectorTransition(t, repo, offer))
 	if started.State != reviewtransaction.StateReviewing || started.NextTransition == nil || started.NextTransition.Execute.Operation != "review.status" {
 		t.Fatalf("not reviewing: %+v", started)
 	}
-	var replay ReviewIntegrationStartResult
-	decodeStrictReviewJSON(t, executeSelectorTransition(t, repo, offer), &replay)
+	replay := decodeNegotiatedReviewStart(t, executeSelectorTransition(t, repo, offer))
 	if replay.Action != "replayed" || replay.LineageID != started.LineageID || !slices.Equal(replay.SelectedLenses, predecessor.State.SelectedLenses) {
 		t.Fatalf("unsafe replay: %+v", replay)
 	}
