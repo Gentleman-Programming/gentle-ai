@@ -75,6 +75,8 @@ func (adapter *ClaudeAdapter) Review(ctx context.Context, invocation Invocation)
 	}
 	command := commandContext(ctx, binary, arguments...)
 	command.Dir = scratch
+	// The prompt is plain text: Claude attaches nothing for what it says.
+	command.Env = append(command.Environ(), "CLAUDE_CODE_DISABLE_ATTACHMENTS=1")
 	// On Windows, `claude` from an npm-style install resolves to a `.cmd`
 	// shim; launching it goes through cmd.exe's own command-line reparsing,
 	// which needs its own quoting when the resolved path contains a space
