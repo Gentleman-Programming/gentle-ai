@@ -79,11 +79,16 @@ func CheckOpenCodeReviewSkill(path string) error {
 	info, err := os.Lstat(dir)
 	switch {
 	case os.IsNotExist(err):
-		if _, err := os.Readlink(filepath.Dir(dir)); err != nil {
+		skills := filepath.Dir(dir)
+		if _, err := os.Lstat(skills); os.IsNotExist(err) {
 			return nil
 		}
-		if _, err := os.Stat(filepath.Dir(dir)); err != nil {
+		info, err := os.Stat(skills)
+		if err != nil {
 			return fmt.Errorf("a broken link hides %s: %w", dir, err)
+		}
+		if info.Mode().Perm()&0o200 == 0 {
+			return fmt.Errorf("%s cannot be created: %s is read-only", dir, skills)
 		}
 		return nil
 	case err != nil:

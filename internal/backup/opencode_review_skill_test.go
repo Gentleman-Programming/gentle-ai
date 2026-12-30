@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -69,6 +70,37 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 				t.Errorf("skill after the restore = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A read-only skills folder without our skill stays as it is, and the rest of the
+// snapshot is restored.
+func TestRestoreGoesOnPastAReadOnlySkillsFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions enforced for the current user")
+	}
+	home := t.TempDir()
+	skills, other := filepath.Join(home, ".config", "opencode", "skills"), filepath.Join(home, "other.md")
+	skill := filepath.Join(skills, "gentle-ai-review", "SKILL.md")
+	writeConfigRootsFile(t, skill, "ours\n")
+	writeConfigRootsFile(t, other, "before\n")
+	manifest, err := NewSnapshotter().Create(filepath.Join(t.TempDir(), "snap"), []string{skill, other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(skills, 0o755) })
+	if err := errors.Join(os.RemoveAll(filepath.Dir(skill)), os.Chmod(skills, 0o555)); err != nil {
+		t.Fatal(err)
+	}
+	writeConfigRootsFile(t, other, "after\n")
+	if err := (RestoreService{Roots: []string{home}}).Restore(manifest); err != nil {
+		t.Error(err)
+	}
+	if got, err := os.ReadFile(other); string(got) != "before\n" {
+		t.Errorf("next entry = %q, %v; want it restored", got, err)
+	}
+	if info, err := os.Stat(skills); err != nil || info.Mode().Perm() != 0o555 {
+		t.Errorf("skills folder = %v, %v; want it still read-only", info, err)
 	}
 }
 
