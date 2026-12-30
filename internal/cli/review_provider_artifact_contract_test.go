@@ -249,7 +249,7 @@ func TestReviewProviderArtifactConformanceSchemasArePinned(t *testing.T) {
 		// issues #4223/#4226/#4453: last-event-closure publishes rejected
 		// targeted-validator evidence, terminal escalation, and complete admitted
 		// reviewer results before acknowledgement. Deliberate, not drift.
-		"schemas/last-event-closure.schema.json": "d0fa6e52fbe0cf22862ac0ab31f76996885dd9454b5dbe70eca17e7416af5d56",
+		"schemas/last-event-closure.schema.json": "0694e39a65f0273e84a1192201e0441139a96864498fd71b1cf9d41a9db2511a",
 		// issue #3894: start/v4 publishes the reviewing status continuation, so
 		// transition-execution gains the start_status_execution definition it
 		// references. Deliberate, not drift.
