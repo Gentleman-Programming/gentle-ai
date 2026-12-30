@@ -173,6 +173,11 @@ it must not infer a lineage or retry with unbound tokens. For manual selection,
 rerun STATUS with the same lineage and target selector, adding `--untracked-scope`,
 `--expected-untracked-inventory`, and `--intended-untracked` for each selected path.
 
+#### Unknown causality: one ordinary successor
+
+After an `unknown_causality` closure, apply a new fix and repeat the **bound v2 STATUS** with the same selectors. A substantive change to an unknown or corroborated finding’s original lines can offer `review.start`, not maintenance. Follow its returned STATUS. The successor name binds the predecessor revision; the original authority remains escalated.
+Unchanged bytes, whitespace alone, unrelated edits and repeat attempts do not qualify. Run the returned START unchanged: it checks the live candidate and predecessor revision, then inherits the frozen request without reopening its file. Do not append `--request-context` or change the consent, escalation, or lens selection. Replay the same tokens to resume. Never turn a stop into a selectorless retry. Explicit recovery remains separate.
+
 #### Native recovery for an explicitly selected lineage
 
 When native STATUS selects legal, representable recovery, its returned

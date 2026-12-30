@@ -564,6 +564,8 @@ func TestGeneratedOrchestrationEntryCarriesTheBoundPiContract(t *testing.T) {
 		"`gentle_review_capture_group`",
 		"set `reviewerForecastId` to the current `cost_forecast.forecast_id`",
 		"omit `reviewerForecastId` when no ID is issued",
+		"reconsult bound facade STATUS once",
+		"only the provider-offered ordinary `execute(review.start)` successor",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("orchestration/pi.md missing Pi facade route %q", want)
