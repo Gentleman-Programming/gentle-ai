@@ -44,6 +44,7 @@ func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
 	if command == "gentle-ai"+momentumTail {
 		return true
 	}
+	command = strings.TrimPrefix(command, migratedPrefix)
 	quoted, ok := strings.CutSuffix(command, "'"+momentumTail)
 	if !ok || !strings.HasPrefix(quoted, "'") {
 		return false
@@ -59,10 +60,14 @@ func MomentumGroupMatches(agent model.AgentID, event string, group map[string]an
 	return ok && ((!set && want == "") || got == want)
 }
 
+// Bash's command builtin distinguishes a migrated legacy handler with
+// extra settings from a user's explicitly pinned executable.
+const migratedPrefix = "command "
+
 // OwnsMomentumEntry keeps legacy bare-command cleanup for unfiltered groups.
 func OwnsMomentumEntry(agent model.AgentID, event string, handler, group map[string]any) bool {
 	cmd, _ := handler["command"].(string)
-	if handler["type"] != "command" || (cmd != "gentle-ai"+momentumTail && len(handler) != 2) {
+	if handler["type"] != "command" || (cmd != "gentle-ai"+momentumTail && len(handler) != 2 && !strings.HasPrefix(cmd, migratedPrefix)) {
 		return false
 	}
 	_, filtered := group["matcher"]
@@ -102,8 +107,15 @@ func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command s
 				}
 				found = true
 				// A customized absolute pin covers this event but belongs to the user.
-				if old != command && OwnsMomentumEntry(agent, event, handler, group) {
-					handler["command"] = command
+				if !OwnsMomentumEntry(agent, event, handler, group) {
+					continue
+				}
+				target := command
+				if len(handler) != 2 && command != "gentle-ai"+momentumTail {
+					target = migratedPrefix + command
+				}
+				if old != target {
+					handler["command"] = target
 					changed = true
 				}
 			}

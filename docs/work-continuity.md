@@ -160,7 +160,10 @@ that installed the hooks, quoted for Bash (Git Bash on Windows). After moving
 it, run `gentle-ai sync --scope global --agent claude-code` from the new
 installation. Development runs with temporary Go binaries or nonstandard
 binary names use `gentle-ai` on `PATH` instead.
-Sync updates bare commands in place, including in shared groups. A quoted
+Sync updates bare commands in place, including in shared groups. When
+migrating a bare command with extra settings, it uses Bash's `command`
+builtin before the absolute path so later sync and uninstall can recognize
+that migration without discarding the settings during relocation. A quoted
 absolute command with custom fields (such as a timeout) is a personal pin:
 sync does not duplicate or redirect it and uninstall leaves it in place.
 If you move that binary, update the personal path yourself.

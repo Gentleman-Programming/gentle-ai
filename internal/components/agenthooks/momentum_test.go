@@ -45,7 +45,17 @@ func TestMomentumCustomHandlers(t *testing.T) {
 	if len(hooks["Stop"].([]any)) != 1 || pinned["command"] != personal || pinned["timeout"] != 9 || OwnsMomentumEntry(agent, "Stop", pinned, stop) {
 		t.Error("custom pin replaced, duplicated or marked for removal")
 	}
-	if len(hooks["PreToolUse"].([]any)) != 1 || bare["command"] != next || bare["timeout"] != 8 || OwnsMomentumEntry(agent, "PreToolUse", bare, pre) || other["command"] != "echo keep" {
+	if bare["command"] != "command "+next || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) {
+		t.Errorf("lost managed migration: %v", bare)
+	}
+	moved := installerCommand(filepath.Join(t.TempDir(), "second install", "gentle-ai"))
+	if changed, err := reconcileMomentumHooks(hooks, agent, moved); err != nil || !changed {
+		t.Fatalf("relocation: %v %v", changed, err)
+	}
+	if pinned["command"] != personal || OwnsMomentumEntry(agent, "Stop", pinned, stop) {
+		t.Fatal("personal pin adopted during relocation")
+	}
+	if len(hooks["PreToolUse"].([]any)) != 1 || bare["command"] != "command "+moved || bare["timeout"] != 8 || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) || other["command"] != "echo keep" {
 		t.Error("shared hook duplicated or customized settings lost")
 	}
 }
