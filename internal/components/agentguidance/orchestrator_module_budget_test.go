@@ -30,7 +30,7 @@ var claudeModuleFiles = map[string]struct {
 	bytes  int
 	sha256 string
 }{
-	"orchestrator-verification.md": {17535, "9264eb07abe236ef03fcb7b511437c3ac648f658dbc5c97d18e52f27b844c5f8"},
+	"orchestrator-verification.md": {17939, "63af90c7dab94797f0b64761cf5314bd3a87b7b45d67036b81a3e8fa32fa84a8"},
 }
 
 // TestOrchestratorModuleBudgetClaudeGlobal measures the real user-global
