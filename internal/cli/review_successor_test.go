@@ -11,13 +11,15 @@ import (
 
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
 	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false) })
-	t.Run("custom policy", func(t *testing.T) {
-		checkFrozenSuccessor(t, writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n", true)
-	})
-	t.Run("split reflow", func(t *testing.T) {
-		checkFrozenSuccessor(t, "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n", true)
-	})
-	t.Run("adjacent edit", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\nold\n", "candidate  \nnew\n", true) })
+	for _, tt := range []struct{ name, policy, before, after string }{
+		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n"},
+		{"split reflow", "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n"},
+		{"adjacent edit", "", "candidate\nold\n", "candidate  \nnew\n"},
+		{"reflow and unrelated edit", "", "return sum(first,\n next,\n next, last)\n// unchanged\nlimit = 2\n", "return sum(first, next,\n next,\n last)\n// unchanged\nlimit = 3\n"},
+		{"duplicate", "", "candidate\nkeep\ncandidate\n", "corrected\nkeep\ncandidate\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) { checkFrozenSuccessor(t, tt.policy, tt.before, tt.after, true) })
+	}
 }
 
 func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool) {
