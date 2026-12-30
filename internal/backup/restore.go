@@ -18,6 +18,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/gga"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/skillregistry"
 )
 
 // UserHomeDirFn is the function used to resolve the user's home directory.
@@ -357,7 +358,7 @@ func (s RestoreService) restoreCompressed(manifest Manifest) error {
 	}
 
 	for _, entry := range manifest.Entries {
-		if leftToUser(entry.OriginalPath) {
+		if leftToUser(entry.OriginalPath, roots) {
 			continue
 		}
 		// All paths must be absolute and under an allowed root — both
@@ -470,7 +471,7 @@ func (s RestoreService) restorePlain(manifest Manifest) error {
 	}
 
 	for _, entry := range manifest.Entries {
-		if leftToUser(entry.OriginalPath) {
+		if leftToUser(entry.OriginalPath, roots) {
 			continue
 		}
 		// All paths must be absolute and under an allowed root — both
@@ -518,9 +519,19 @@ func (s RestoreService) restorePlain(manifest Manifest) error {
 }
 
 // leftToUser reports whether path is the OpenCode review skill's and holds
-// something Gentle AI did not write. Every other path restores as recorded.
-func leftToUser(path string) bool {
-	err := agentguidance.CheckOpenCodeReviewSkill(path)
+// something Gentle AI did not write, or a link now takes it outside roots, whose
+// target is not read. A path recorded outside roots is not skipped: the caller
+// refuses it. Every other path restores as recorded.
+func leftToUser(path string, roots []string) bool {
+	if !skillregistry.IsOpenCodeReviewSkillPath(path) || !slices.ContainsFunc(roots, func(root string) bool {
+		return canonicalWithin(filepath.Clean(path), filepath.Clean(root))
+	}) {
+		return false
+	}
+	err := fmt.Errorf("a link puts %s outside %s", path, strings.Join(roots, ", "))
+	if isPathUnderRoots(path, roots) {
+		err = agentguidance.CheckOpenCodeReviewSkill(path)
+	}
 	if err != nil {
 		log.Printf("backup: kept what is at the OpenCode review skill path (%v); run `gentle-ai sync` after this restore", err)
 	}

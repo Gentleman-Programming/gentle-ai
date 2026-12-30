@@ -136,6 +136,8 @@ User-global OpenCode install and sync keep the review entry rule in the `gentle-
 
 A file without the comment there, a directory or link in its place, or a read-only `gentle-ai-review` folder stays untouched. Nothing is written either when `skills` links outside your home, where a restore cannot reach. The prompt then keeps the full contract and the run prints why; the next sync tries again. Workspace scope, project settings and settings under `OPENCODE_CONFIG_DIR` always keep the full contract. An OpenCode permission that denies skills makes this one absent for the agent: the prompt tells it to run no review and ask for `gentle-ai sync`, which cannot fix that. Allow `gentle-ai-review` in your `permission.skill` rules instead.
 
+If the whole OpenCode folder is outside your home, through a link or `XDG_CONFIG_HOME`, the skill goes there with your settings. A restore stops at those settings, as it did before this skill existed.
+
 Install, sync, upgrade and uninstall snapshots include the skill. Snapshots from earlier releases do not: restoring one, or downgrading, brings the full contract back to the prompt and leaves the skill on disk. If your own file is there by then, a restore keeps it and says so. The restored prompt may still point at our skill, and then the agent runs no review until you run `gentle-ai sync`. A complete OpenCode uninstall removes the skill and its folder if it is empty, or says why it kept them; a component-only uninstall keeps both the skill and the prompt.
 
 ## If verification fails

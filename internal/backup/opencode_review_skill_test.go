@@ -2,6 +2,7 @@ package backup
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +10,8 @@ import (
 
 // A restore puts back or removes the OpenCode review skill only while what is
 // there is still ours: a file or linked folder the user put there stays, even
-// one that quotes our marker. A folder of another name restores as recorded.
+// one that quotes our marker. A link that takes it outside the restore roots does
+// not stop the rest. A folder of another name restores as recorded.
 func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 	const marker = "\n<!-- gentle-ai:managed-opencode-review-skill/v1 -->\n"
 	const ours = "---\nname: gentle-ai-review\ndescription: d\n---\n" + marker + "\nours\n"
@@ -18,12 +20,15 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 		before, now, want string // "" is no file
 		linked            bool   // now is in a folder of the user's, linked in place of ours
 		outside           bool   // and that folder is not under home
+		skills            bool   // and the link is at skills, the folder above
 		parent            string // "" is opencode
 	}{
 		"user file, skill absent in the snapshot": {now: mine, want: mine},
 		"user file, skill in the snapshot":        {before: ours, now: mine, want: mine},
 		"user folder, skill in the snapshot":      {before: ours, now: ours + mine, want: ours + mine, linked: true},
 		"user folder outside the restore roots":   {before: ours, now: mine, want: mine, linked: true, outside: true},
+		"skills folder moved outside the roots":   {before: ours, now: ours + "newer\n", want: ours + "newer\n", linked: true, outside: true, skills: true},
+		"the same, skill absent in the snapshot":  {now: ours, want: ours, linked: true, outside: true, skills: true},
 		"our file, skill absent in the snapshot":  {now: ours},
 		"our file, skill in the snapshot":         {before: ours, now: ours + "newer\n", want: ours},
 		"folder whose name ends like OpenCode's":  {before: "old\n", now: "new\n", want: "old\n", parent: "myopencode"},
@@ -43,11 +48,15 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 				if tc.outside {
 					notes = t.TempDir()
 				}
-				writeConfigRootsFile(t, filepath.Join(notes, "SKILL.md"), tc.now)
-				if err := os.RemoveAll(filepath.Dir(skill)); err != nil {
+				link, inside := filepath.Dir(skill), "SKILL.md"
+				if tc.skills {
+					link, inside = filepath.Dir(link), filepath.Join("gentle-ai-review", inside)
+				}
+				writeConfigRootsFile(t, filepath.Join(notes, inside), tc.now)
+				if err := errors.Join(os.RemoveAll(link), os.MkdirAll(filepath.Dir(link), 0o755)); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(notes, filepath.Dir(skill)); err != nil {
+				if err := os.Symlink(notes, link); err != nil {
 					t.Skipf("needs symlink privileges: %v", err)
 				}
 			} else {
@@ -60,5 +69,19 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 				t.Errorf("skill after the restore = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// Only a link of the user's is skipped: a manifest whose own path is outside the
+// roots is refused, as for any other file.
+func TestRestoreRefusesAnOpenCodeReviewSkillPathOutsideTheRoots(t *testing.T) {
+	skill := filepath.Join(t.TempDir(), "opencode", "skills", "gentle-ai-review", "SKILL.md")
+	writeConfigRootsFile(t, skill, "mine\n")
+	manifest, err := NewSnapshotter().Create(filepath.Join(t.TempDir(), "snap"), []string{skill})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (RestoreService{Roots: []string{t.TempDir()}}).Restore(manifest); err == nil {
+		t.Error("restore accepted a path outside its roots")
 	}
 }
