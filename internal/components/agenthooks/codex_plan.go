@@ -11,7 +11,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 )
 
-func readCodexFile(path string) ([]byte, error) {
+func readCodexFile(path, kind string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -20,17 +20,13 @@ func readCodexFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("Codex file %q is not a regular file", path)
+		return nil, fmt.Errorf("Codex %s %q is not a regular file", kind, path)
 	}
 	return os.ReadFile(path)
 }
 
 // prepareCodexPlan returns nil when the user has already chosen a value.
-func prepareCodexPlan(path string) ([]byte, error) {
-	data, err := readCodexFile(path)
-	if err != nil {
-		return nil, err
-	}
+func prepareCodexPlan(path string, data []byte) ([]byte, error) {
 	content := string(data)
 	var want map[string]any
 	if _, err := toml.Decode(content, &want); err != nil {

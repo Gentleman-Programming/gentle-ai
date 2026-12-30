@@ -1,6 +1,7 @@
 package agenthooks
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,10 @@ import (
 
 // InstallCodexTelemetry installs telemetry and Momentum hooks independently of SDD selection.
 func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, error) {
+	return installCodexTelemetry(homeDir, adapter, filemerge.WriteFileAtomic)
+}
+
+func installCodexTelemetry(homeDir string, adapter agents.Adapter, write func(string, []byte, os.FileMode) (filemerge.WriteResult, error)) (Result, error) {
 	if adapter.Agent() != model.AgentCodex {
 		return Result{}, nil
 	}
@@ -26,7 +31,7 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 		return Result{}, err
 	}
 	hooksPath := filepath.Join(dir, "hooks.json")
-	data, err := readCodexFile(hooksPath)
+	data, err := readCodexFile(hooksPath, "hooks")
 	if err != nil {
 		return Result{}, err
 	}
@@ -67,7 +72,11 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 		return Result{}, fmt.Errorf("Codex hooks %q: %w", hooksPath, err)
 	}
 	configPath := filepath.Join(dir, "config.toml")
-	plan, err := prepareCodexPlan(configPath)
+	original, err := readCodexFile(configPath, "config")
+	if err != nil {
+		return Result{}, err
+	}
+	plan, err := prepareCodexPlan(configPath, original)
 	if err != nil {
 		return Result{}, err
 	}
@@ -90,7 +99,24 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 		if file.data == nil {
 			continue
 		}
-		wr, err := filemerge.WriteFileAtomic(file.path, file.data, file.mode)
+		if file.path == configPath {
+			// Codex can change trust or plan settings while hooks are being written.
+			// Merge against the latest bytes rather than restoring the old snapshot.
+			current, err := readCodexFile(configPath, "config")
+			if err != nil {
+				return result, err
+			}
+			if !bytes.Equal(current, original) {
+				file.data, err = prepareCodexPlan(configPath, current)
+				if err != nil {
+					return result, err
+				}
+				if file.data == nil {
+					continue
+				}
+			}
+		}
+		wr, err := write(file.path, file.data, file.mode)
 		if wr.Changed {
 			result.Changed = true
 			result.Files = append(result.Files, file.path)
