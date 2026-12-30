@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,8 @@ import (
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
 	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false) })
 	t.Run("numeric token", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 30\n", false) })
+	t.Run("decimal", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 3.5\n", false) })
+	t.Run("deletion", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "", false) })
 	for _, tt := range []struct{ name, policy, before, after string }{
 		{"pure rename", "", "candidate\n", "candidate\n"},
 		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n"},
@@ -35,9 +39,15 @@ func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool)
 	binding := ReviewFacadeStartResult{LineageID: start.LineageID, TargetIdentity: start.RepositoryContext.TargetIdentity, SelectedLenses: start.SelectedLenses}
 	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains " + strings.Split(before, "\n")[0]}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
 	captureCLIReviewerResultWithFindings(t, repo, binding, 0, []facadeFinding{finding}, &bytes.Buffer{})
-	writeReviewStartCandidate(t, repo, "tracked.txt", after, 0o644)
-	if before == after {
+	switch after {
+	case "":
+		if err := os.Rename(filepath.Join(repo, "tracked.txt"), filepath.Join(t.TempDir(), "tracked.txt")); err != nil {
+			t.Fatal(err)
+		}
+	case before:
 		runReviewCLIGit(t, repo, "mv", "tracked.txt", "moved.txt")
+	default:
+		writeReviewStartCandidate(t, repo, "tracked.txt", after, 0o644)
 	}
 	runReviewCLIGit(t, repo, "commit", "-am", "fix")
 	mustWriteFile(t, path, []byte("replacement"))
