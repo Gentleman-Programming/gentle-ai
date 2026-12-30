@@ -155,6 +155,12 @@ If `env.CLAUDE_CODE_ENABLE_TODO_TOOLS` is missing from global `settings.json`,
 install and sync set it to `"1"`. Explicit choices, including disabled tools,
 take precedence. This preference remains after uninstall.
 
+Momentum uses the absolute path of the `gentle-ai` or `gentle-ai.exe` binary
+that installed the hooks, quoted for Bash (Git Bash on Windows). After moving
+it, run `gentle-ai sync --scope global --agent claude-code` from the new
+installation. Development runs with temporary Go binaries or nonstandard
+binary names use `gentle-ai` on `PATH` instead.
+
 Claude Code runs `gentle-ai momentum hook --agent claude-code` with a single
 event on standard input. This is a host entry point, not a chat command.
 Older hosts without the required events or identifiers cannot use it.

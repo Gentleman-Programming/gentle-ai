@@ -2,6 +2,9 @@ package agenthooks
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
@@ -16,30 +19,71 @@ func momentumMatchers(agent model.AgentID) map[string]string {
 	return nil
 }
 
-func momentumCommand(agent model.AgentID) string {
-	return "gentle-ai momentum hook --agent " + string(agent)
+const momentumTail = " momentum hook --agent claude-code"
+
+func installerCommand(path string) string {
+	// Never persist a test runner or go run's temporary executable.
+	name := filepath.Base(path)
+	if !filepath.IsAbs(path) || (name != "gentle-ai" && name != "gentle-ai.exe") || strings.ContainsAny(path, "\r\n\x00") {
+		return "gentle-ai" + momentumTail
+	}
+	path = filepath.ToSlash(path)
+	for _, part := range strings.Split(path, "/") {
+		if strings.HasPrefix(part, "go-build") && len(part) > len("go-build") && strings.Trim(part[len("go-build"):], "0123456789") == "" {
+			return "gentle-ai" + momentumTail
+		}
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + momentumTail
 }
 
 // OwnsMomentumHook limits cleanup to the commands and events installed for this host.
 func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
-	if command != momentumCommand(agent) {
+	if _, ok := momentumMatchers(agent)[event]; !ok {
 		return false
 	}
-	_, ok := momentumMatchers(agent)[event]
-	return ok
+	if command == "gentle-ai"+momentumTail {
+		return true
+	}
+	quoted, ok := strings.CutSuffix(command, "'"+momentumTail)
+	if !ok || !strings.HasPrefix(quoted, "'") {
+		return false
+	}
+	path := strings.ReplaceAll(quoted[1:], `'\''`, "'")
+	return installerCommand(path) == command
 }
 
 // Append synchronous groups in the host's existing atomic settings update.
 func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error) {
 	changed := false
-	command := momentumCommand(agent)
+	exe, err := os.Executable()
+	if err != nil {
+		return false, fmt.Errorf("locate Momentum executable: %w", err)
+	}
+	command := installerCommand(exe)
 	for event, matcher := range momentumMatchers(agent) {
 		raw, exists := hooks[event]
 		groups, ok := raw.([]any)
 		if exists && !ok {
 			return false, fmt.Errorf("unsupported hooks.%s shape: want array", event)
 		}
-		if claudeHookListContains(groups, command) {
+		found := false
+		for _, rawGroup := range groups {
+			group, _ := rawGroup.(map[string]any)
+			handlers, _ := group["hooks"].([]any)
+			for _, rawHandler := range handlers {
+				handler, _ := rawHandler.(map[string]any)
+				old, _ := handler["command"].(string)
+				if handler["type"] != "command" || !OwnsMomentumHook(agent, event, old) {
+					continue
+				}
+				found = true
+				if old != command {
+					handler["command"] = command
+					changed = true
+				}
+			}
+		}
+		if found {
 			continue
 		}
 		group := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command}}}
