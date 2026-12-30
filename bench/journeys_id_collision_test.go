@@ -25,6 +25,7 @@ func journeySources() []journeySource {
 		{"journeys.go", coreJourneys()},
 		{"journeys_correction_unavailable.go", correctionUnavailableJourneys()},
 		{"journeys_assess_escalation.go", assessEscalationJourneys()},
+		{"journeys_successor.go", successorJourneys()},
 		{"journeys_edge.go", edgeJourneys()},
 		{"journeys_review_recovery.go", reviewRecoveryJourneys()},
 		{"journeys_issue_3065.go", issue3065Journeys()},

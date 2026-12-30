@@ -61,6 +61,7 @@ type CompactTargetedValidatorEvidence struct {
 type CompactEscalationEvidence struct {
 	Cause           string           `json:"cause"`
 	FindingIDs      []string         `json:"finding_ids"`
+	Findings        []Finding        `json:"findings,omitempty"`
 	RefuterOutcomes []EvidenceResult `json:"refuter_outcomes,omitempty"`
 }
 
@@ -132,6 +133,15 @@ func (state CompactState) EscalationEvidence() *CompactEscalationEvidence {
 			} else if hasMissingRefuter {
 				cause = "missing_refuter_outcome"
 			}
+			// Use admitted content and effective causality in the same order as finding_ids.
+			findings := make([]Finding, len(unresolvedIDs))
+			for _, finding := range view.Findings {
+				i := sort.SearchStrings(unresolvedIDs, finding.ID)
+				if i < len(unresolvedIDs) && unresolvedIDs[i] == finding.ID {
+					finding.CausalDisposition = view.Classifications[finding.ID].Causality
+					findings[i] = finding
+				}
+			}
 			var refuterOutcomes []EvidenceResult
 			if len(view.RefuterOutcomes) > 0 {
 				refuterOutcomes = append([]EvidenceResult(nil), view.RefuterOutcomes...)
@@ -139,6 +149,7 @@ func (state CompactState) EscalationEvidence() *CompactEscalationEvidence {
 			return &CompactEscalationEvidence{
 				Cause:           cause,
 				FindingIDs:      unresolvedIDs,
+				Findings:        findings,
 				RefuterOutcomes: refuterOutcomes,
 			}
 		}

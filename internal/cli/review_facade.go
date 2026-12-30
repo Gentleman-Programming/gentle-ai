@@ -1626,6 +1626,29 @@ func runReviewStatus(ctx context.Context, args []string, stdout io.Writer) error
 				if err != nil {
 					return err
 				}
+				if *contract == ReviewIntegrationContractV2 && requestedLineage == native.LineageID && native.Escalation != nil &&
+					native.Escalation.Cause == "unknown_causality" && !input.RecoveryInputsProvided && !reviewFlagWasProvided(flags, "recovery-successor-lineage") && !intendedScope.NeedsSelection {
+					var predecessor *reviewtransaction.CompactState
+					input.StartLineage, predecessor, err = reviewUnknownSuccessor(ctx, root, native.LineageID, native.Revision, target, liveSnapshot)
+					if err != nil {
+						return err
+					}
+					if input.StartLineage == "" || startOptions.declared() {
+						result.Action, result.ActionDisposition = reviewtransaction.TargetStatusActionStop, ""
+					} else {
+						startOptions.Escalation = predecessor.AgentEscalation
+						if predecessor.LensSelectionReason != "" {
+							startOptions.LensSelection = &reviewLensSelection{Lenses: predecessor.SelectedLenses, Reason: predecessor.LensSelectionReason}
+						}
+						fresh := newReviewTargetStatusResultForContract(reviewFreshAtomicTargetStatus(target, liveSnapshot), *contract)
+						fresh.repositoryRoot, fresh.rddMode, fresh.rddModeResolved = root, result.rddMode, true
+						fresh.startOptions, fresh.intendedUntracked, fresh.EligibleUntrackedInventory = startOptions, intendedScope, result.EligibleUntrackedInventory
+						result, compactAuthority = fresh, nil
+					}
+					if *actionEligibility {
+						result.Eligibility = newReviewActionEligibility(result)
+					}
+				}
 				transition = newReviewNextTransition(result, native.SelectedLenses, artifacts, artifactErr, input)
 			}
 			// Only an OpenCode-driven STATUS seals a handle. When sealing failed,
@@ -2458,6 +2481,10 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 	if err := validateReviewStartBinding(args, negotiated, *targetIdentity, *projection, *baseRef, *lineage, *committedOnly, *workspaceOverlay, *consent, *locale, strings.TrimSpace(*targetEvidence)); err != nil {
 		return reviewPreflightError(err)
 	}
+	predecessorRevision, successor := reviewSuccessorRevision(strings.TrimSpace(*lineage))
+	if successor && (*contract != ReviewIntegrationContractV2 || reviewFlagWasProvided(flags, "request-context") || reviewFlagWasProvided(flags, "policy") || reviewFlagWasProvided(flags, "focus")) {
+		return reviewPreflightError(errors.New("use the exact successor START returned by gentle-ai review status with the same predecessor lineage and selectors"))
+	}
 	requestContext, err := reviewRequestContextContent(*requestContextSource)
 	if err != nil {
 		return reviewPreflightError(err)
@@ -2591,6 +2618,15 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 		request, err := prepareReviewFacadeCompactAtomicStartFor(ctx, root, strings.TrimSpace(*lineage), strings.TrimSpace(*policySource), target, snapshot, assessment, changedLines, lenses, reviewLensSelectionReason(selection), startRuntime)
 		if err != nil {
 			return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(fmt.Errorf("prepare compact atomic facade review: %w", err))
+		}
+		if successor {
+			if consentMode != reviewConsentModeRelay {
+				return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(errors.New("use the consent returned by gentle-ai review status with the same predecessor lineage and selectors"))
+			}
+			requestContext, err = reviewSuccessorRequest(ctx, root, *lineage, predecessorRevision, target, snapshot, lenses, reviewLensSelectionReason(selection), escalation)
+			if err != nil {
+				return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(err)
+			}
 		}
 		// Charge the frozen request context against the same evidence budget.
 		if requestContext != "" {
