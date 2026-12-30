@@ -9,8 +9,18 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
-// InstallRetainedClaudeHooks installs review and telemetry hooks independently of SDD.
+// InstallRetainedClaudeHooks installs global review, telemetry and Momentum hooks.
 func InstallRetainedClaudeHooks(homeDir string, adapter agents.Adapter) (Result, error) {
+	return installClaudeHooks(homeDir, adapter, true)
+}
+
+// InstallWorkspaceClaudeHooks keeps review and telemetry local. Momentum is global
+// because uninstall has no record of which workspaces it may safely edit.
+func InstallWorkspaceClaudeHooks(workspaceDir string, adapter agents.Adapter) (Result, error) {
+	return installClaudeHooks(workspaceDir, adapter, false)
+}
+
+func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Result, error) {
 	if adapter.Agent() != model.AgentClaudeCode {
 		return Result{}, nil
 	}
@@ -70,6 +80,13 @@ func InstallRetainedClaudeHooks(homeDir string, adapter agents.Adapter) (Result,
 		}
 		hooks[e.key] = append(list, map[string]any{"matcher": e.matcher, "hooks": []any{hook}})
 		changed = true
+	}
+	if global {
+		momentumChanged, err := appendMomentumHooks(hooks, adapter.Agent())
+		if err != nil {
+			return Result{}, fmt.Errorf("Claude settings %q: %w", path, err)
+		}
+		changed = changed || momentumChanged
 	}
 	if !changed {
 		return Result{Files: []string{path}}, nil

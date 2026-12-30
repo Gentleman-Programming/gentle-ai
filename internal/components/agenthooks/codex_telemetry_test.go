@@ -36,7 +36,11 @@ func TestInstallCodexTelemetry(t *testing.T) {
 	}
 	for _, event := range []string{"SubagentStop", "Stop"} {
 		entries := root.Hooks[event]
-		if len(entries) != 1 || len(entries[0].Hooks) != 1 {
+		want := 1
+		if event == "Stop" {
+			want++ // Momentum runs separately from async telemetry.
+		}
+		if len(entries) != want || len(entries[0].Hooks) != 1 {
 			t.Fatalf("%s: %+v", event, entries)
 		}
 		hook := entries[0].Hooks[0]

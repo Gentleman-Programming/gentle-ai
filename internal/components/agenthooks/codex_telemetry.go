@@ -11,7 +11,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
 
-// InstallCodexTelemetry installs runtime stop hooks independently of SDD selection.
+// InstallCodexTelemetry installs telemetry and Momentum hooks independently of SDD selection.
 func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, error) {
 	if adapter.Agent() != model.AgentCodex {
 		return Result{}, nil
@@ -62,7 +62,11 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 		hooksMap[event] = entries
 		changed = true
 	}
-	if !changed {
+	momentumChanged, err := appendMomentumHooks(hooksMap, adapter.Agent())
+	if err != nil {
+		return Result{}, fmt.Errorf("Codex hooks %q: %w", hooksPath, err)
+	}
+	if !changed && !momentumChanged {
 		return Result{Files: []string{hooksPath}}, nil
 	}
 	out, err := encodeHookSettings(data, root, hooksMap)

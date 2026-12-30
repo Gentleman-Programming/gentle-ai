@@ -19,6 +19,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agenthooks"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/antigravityrules"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/engram"
@@ -533,7 +534,7 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 			}
 			if path != "" {
 				backupTargets[path] = struct{}{}
-				op := rewriteSkillRegistryHook(path)
+				op := rewriteSkillRegistryHook(path, agentID)
 				op.agents = []model.AgentID{agentID}
 				key := operationKey(op)
 				if existing, ok := operationsByKey[key]; ok {
@@ -1779,7 +1780,7 @@ func rewriteClaudeUserConfig(homeDir string, jsonPaths ...jsonPath) operation {
 	}
 }
 
-func rewriteSkillRegistryHook(path string) operation {
+func rewriteSkillRegistryHook(path string, agent model.AgentID) operation {
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1791,7 +1792,7 @@ func rewriteSkillRegistryHook(path string) operation {
 				}
 				return false, false, fmt.Errorf("read skill-registry hook config %q: %w", path, err)
 			}
-			updated, changed, err := removeSkillRegistryHook(raw)
+			updated, changed, err := removeSkillRegistryHook(raw, agent)
 			if err != nil {
 				return false, false, fmt.Errorf("clean skill-registry hook %q: %w", path, err)
 			}
@@ -1826,7 +1827,7 @@ func managedRetainedHookCommand(cmd string) bool {
 // removeSkillRegistryHook removes the managed hook commands. Strict JSON is
 // re-encoded; JSONC keeps every byte outside the hooks value and refuses,
 // rather than normalizes, hooks spelled with escapes or holding comments.
-func removeSkillRegistryHook(raw []byte) ([]byte, bool, error) {
+func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, error) {
 	strict := json.Valid(raw)
 	root := map[string]any{}
 	if strict {
@@ -1849,9 +1850,11 @@ func removeSkillRegistryHook(raw []byte) ([]byte, bool, error) {
 		events = append(events, event)
 	}
 	changed := false
-	for _, hookKey := range []string{"UserPromptSubmit", "SessionStart", "Stop", "SubagentStop", "PreToolUse", "PostToolUse", "SessionEnd"} {
+	retainedEvents := []string{"UserPromptSubmit", "SessionStart", "Stop", "SubagentStop", "PreToolUse", "PostToolUse", "SessionEnd"}
+	for _, hookKey := range events {
+		retained := slices.Contains(retainedEvents, hookKey)
 		entries, ok := hooksMap[hookKey].([]any)
-		if !ok {
+		if !ok || len(entries) == 0 {
 			continue
 		}
 		keptEntries := make([]any, 0, len(entries))
@@ -1862,7 +1865,7 @@ func removeSkillRegistryHook(raw []byte) ([]byte, bool, error) {
 				continue
 			}
 			hooks, ok := entryMap["hooks"].([]any)
-			if !ok {
+			if !ok || len(hooks) == 0 {
 				keptEntries = append(keptEntries, entry)
 				continue
 			}
@@ -1870,7 +1873,7 @@ func removeSkillRegistryHook(raw []byte) ([]byte, bool, error) {
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && managedRetainedHookCommand(cmd) {
+				if ok && ((retained && managedRetainedHookCommand(cmd)) || agenthooks.OwnsMomentumHook(agent, hookKey, cmd)) {
 					changed = true
 					continue
 				}

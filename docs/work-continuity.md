@@ -115,6 +115,52 @@ abandoning runnable work or presenting an unverified outcome as final.
   self-fix; if the test still cannot reproduce the failure, return `status: partial`
   with the reproduction blocker and its evidence.
 
+## When a host can ask for one more assessment
+
+Gentle Momentum distinguishes guidance from a runtime intervention. A host
+can ask the agent to check unfinished work before accepting a stop. That
+request grants no permission, does not retry a tool, and does not override a
+user decision. A completed answer or a dirty working tree alone is not a
+reason to continue.
+
+| Host | Runtime boundary |
+| --- | --- |
+| Claude Code | [Stop hooks](https://code.claude.com/docs/en/hooks#stop) can request a reassessment on a prompt with successful task updates. |
+| Codex | [Stop hooks](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/events/stop.rs) can request a reassessment after `update_plan` succeeds. Plan mode rejects that tool. |
+| Pi | Gentle Shell owns this behavior. Gentle AI installs no second hook. |
+| OpenCode | No automatic follow-up. Cancellation can also produce `session.idle`. |
+
+Install or sync the global agent configuration to register the synchronous
+hooks. Claude Code uses the user's global settings across projects. A
+workspace-only Claude installation adds no Momentum hook to the project.
+Codex uses its home-level hook file.
+`gentle-ai momentum hook --agent claude-code` and `gentle-ai momentum hook --agent codex`
+read a single host event from standard input. These are host entry points,
+not commands to run in the chat. Older hosts that lack the required events
+or identifiers cannot provide this behavior.
+
+The host must report a matching request and a successful plan update with
+work in progress (`TaskUpdate` or `TodoWrite` on Claude, `update_plan` on
+Codex). Starting another tool clears that evidence. Claude also has to report
+empty background task and scheduled job lists. An eligible stop can receive
+one `block` decision within ten minutes of submission; this asks the model
+to reassess, not to execute a specific action. A reassessment may cost tokens.
+
+An interrupt or a reported denial cancels the check. The hook also looks
+for common English and Spanish stop or limit phrases. This is a conservative
+filter, not a way to infer permission from text. The hook cannot observe a
+decision that the host does not report.
+
+The hook stores request and tool fingerprints, time, progress state and a
+cancellation marker under `momentum/` in the Gentle AI state directory,
+not prompts or transcripts.
+It does not need telemetry. If the host omits required evidence, the hook
+stays silent.
+
+The scope is limited to hosts that support receipt-driven development. The
+review switch does not turn Momentum on or off. Other agents keep their
+normal guidance. Host permissions and hook trust still apply.
+
 ## Checklist
 
 - [ ] The authorized next step ran instead of being announced.
