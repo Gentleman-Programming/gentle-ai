@@ -34,6 +34,66 @@ func TestMomentumClaudeWorkspaceUninstall(t *testing.T) {
 	}
 }
 
+func TestMomentumCodexPreviewUpgrade(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", "")
+	path := filepath.Join(home, ".codex", "hooks.json")
+	config := filepath.Join(home, ".codex", "config.toml")
+	const trust = "[hooks.state.personal]\ntrusted_hash = 'keep'\n"
+	const command = "gentle-ai momentum hook --agent codex"
+	const old = `{"hooks":[{"type":"command","command":"` + command + `"}]}`
+	const post = `{"matcher":"^update_plan$","hooks":[{"type":"command","command":"` + command + `"}]}`
+	const personal = `{"hooks":[{"type":"command","command":"echo keep"}]}`
+	const preview = `{"hooks":{"UserPromptSubmit":[` + old + `],"PreToolUse":[` + old +
+		`],"PostToolUse":[` + post + `],"Stop":[` + personal + `,` + old + `],"Interrupt":[` + old + `]}}`
+	mustWriteFile(t, config, []byte(trust))
+	mustWriteFile(t, path, []byte(preview))
+	selection := model.Selection{Agents: []model.AgentID{model.AgentCodex}}
+	runSyncInjectionSteps(t, home, selection)
+	raw := readTextFile(t, path)
+	if strings.Count(raw, command) != 5 || readTextFile(t, config) != trust {
+		t.Fatal("sync unexpectedly modified preview registrations or native trust")
+	}
+
+	// Follow the one-time manual cleanup in docs/work-continuity.md.
+	var root struct {
+		Hooks map[string][]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(raw), &root); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "Interrupt"} {
+		var kept []json.RawMessage
+		for _, group := range root.Hooks[event] {
+			var entry struct {
+				Hooks []struct{ Type, Command string }
+			}
+			if err := json.Unmarshal(group, &entry); err != nil {
+				t.Fatal(err)
+			}
+			if len(entry.Hooks) != 1 || entry.Hooks[0].Type != "command" || entry.Hooks[0].Command != command {
+				kept = append(kept, group)
+			}
+		}
+		if len(kept) == 0 {
+			delete(root.Hooks, event)
+		} else {
+			root.Hooks[event] = kept
+		}
+	}
+	cleaned, err := json.Marshal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, path, cleaned)
+	runSyncInjectionSteps(t, home, selection)
+	got := readTextFile(t, path)
+	if strings.Contains(got, command) || !strings.Contains(got, "echo keep") ||
+		strings.Count(got, "telemetry runtime codex") != 2 || readTextFile(t, config) != trust {
+		t.Fatalf("unexpected settings after manual cleanup and sync: %s", got)
+	}
+}
+
 func TestMomentumInstallAndSync(t *testing.T) {
 	for _, tc := range []struct {
 		agent model.AgentID

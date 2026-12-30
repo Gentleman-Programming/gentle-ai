@@ -130,6 +130,25 @@ reason to continue.
 | Pi | Gentle Shell owns this behavior. Gentle AI installs no second hook. |
 | OpenCode | No automatic follow-up. Cancellation can also produce `session.idle`. |
 
+### Retiring experimental Codex hooks
+
+Only if you installed an earlier build of PR #6652: the old command now
+returns a usage error. Sync and uninstall do not delete existing Codex
+Momentum registrations. Before upgrading (or now if already upgraded):
+
+1. Close Codex and back up `$CODEX_HOME/hooks.json` (default: `~/.codex/hooks.json`).
+2. In `hooks`, check `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (matcher
+   `^update_plan$`), `Stop` and `Interrupt`. Remove only the experimental
+   handler objects with type `command` and the exact command
+   `gentle-ai momentum hook --agent codex`. Remove a group only if that
+   leaves it empty. Keep personal commands, telemetry and other handlers.
+3. Save valid JSON. Leave `config.toml` and native trust decisions untouched.
+   Run `gentle-ai sync --scope global --agent codex`, restart Codex and
+   check `/hooks` for the absence of those five commands. If the file fails
+   to load, restore the backup before editing again.
+
+### Claude Code setup
+
 Global install and sync register synchronous hooks in Claude Code's user
 settings. A workspace-only installation adds no Momentum hook to the project.
 If `env.CLAUDE_CODE_ENABLE_TODO_TOOLS` is missing from global `settings.json`,
