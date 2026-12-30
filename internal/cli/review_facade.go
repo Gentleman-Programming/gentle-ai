@@ -2481,8 +2481,7 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 	if err := validateReviewStartBinding(args, negotiated, *targetIdentity, *projection, *baseRef, *lineage, *committedOnly, *workspaceOverlay, *consent, *locale, strings.TrimSpace(*targetEvidence)); err != nil {
 		return reviewPreflightError(err)
 	}
-	suffix, successor := strings.CutPrefix(strings.TrimSpace(*lineage), reviewSuccessorPrefix)
-	successor = successor && validReviewCapabilitySHA256("sha256:"+suffix)
+	predecessorRevision, successor := reviewSuccessorRevision(strings.TrimSpace(*lineage))
 	if successor && (*contract != ReviewIntegrationContractV2 || reviewFlagWasProvided(flags, "request-context") || reviewFlagWasProvided(flags, "policy") || reviewFlagWasProvided(flags, "focus")) {
 		return reviewPreflightError(errors.New("use the exact successor START from bound review status"))
 	}
@@ -2624,7 +2623,7 @@ func runReviewFacadeStart(ctx context.Context, args []string, stdout io.Writer) 
 			if consentMode != reviewConsentModeRelay {
 				return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(errors.New("use the consent from bound review status"))
 			}
-			requestContext, err = reviewSuccessorRequest(ctx, root, *lineage, "sha256:"+suffix, target, snapshot, lenses, reviewLensSelectionReason(selection), escalation)
+			requestContext, err = reviewSuccessorRequest(ctx, root, *lineage, predecessorRevision, target, snapshot, lenses, reviewLensSelectionReason(selection), escalation)
 			if err != nil {
 				return reviewtransaction.CompactAtomicStartRequest{}, reviewPreflightError(err)
 			}

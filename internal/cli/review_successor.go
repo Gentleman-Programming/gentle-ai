@@ -15,15 +15,21 @@ import (
 // ordinary successor is never itself a source for another automatic START.
 const reviewSuccessorPrefix = "successor-"
 
+func reviewSuccessorRevision(name string) (string, bool) {
+	suffix, ok := strings.CutPrefix(name, reviewSuccessorPrefix)
+	return "sha256:" + suffix, ok && validReviewCapabilitySHA256("sha256:"+suffix)
+}
+
 func reviewUnknownSuccessor(ctx context.Context, root, lineage, revision string, target reviewtransaction.Target, live reviewtransaction.Snapshot) (string, *reviewtransaction.CompactState, error) {
 	// Both STATUS and START must still see the predecessor as the owner.
 	owner, current, err := reviewtransaction.AssessTargetStatusWithSnapshot(ctx, root, reviewtransaction.TargetStatusRequest{Target: target})
+	_, successor := reviewSuccessorRevision(owner.LineageID)
 	if err != nil || current.Identity != live.Identity || owner.Revision != revision || lineage != "" && owner.LineageID != lineage ||
-		owner.Action != reviewtransaction.TargetStatusActionRecover || owner.Escalation == nil || owner.Escalation.Cause != "unknown_causality" || strings.HasPrefix(owner.LineageID, reviewSuccessorPrefix) {
+		owner.Action != reviewtransaction.TargetStatusActionRecover || owner.Escalation == nil || owner.Escalation.Cause != "unknown_causality" || successor {
 		return "", nil, err
 	}
 	_, record, err := discoverCompactFacadeReview(ctx, root, owner.LineageID, false)
-	if err != nil || record.HistoricalCompat || record.Revision != revision {
+	if err != nil || record.HistoricalCompat || record.Revision != revision || record.State.PolicyHash != facadePayloadHash([]byte(facadeReviewPolicy)) {
 		return "", nil, err
 	}
 	name := reviewSuccessorPrefix + strings.TrimPrefix(revision, "sha256:")
