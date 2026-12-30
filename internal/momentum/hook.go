@@ -22,6 +22,7 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/filecoord"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 )
 
@@ -36,10 +37,13 @@ func str(m object, key string) string {
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
+// HookUsage describes the only supported host entry point.
+const HookUsage = "momentum hook --agent " + string(model.AgentClaudeCode)
+
 // Run reports invocation errors but stays silent on unusable host payloads.
 func Run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || args[2] != "claude-code" {
-		return errors.New("usage: gentle-ai momentum hook --agent <agent> (Claude Code only)")
+	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || args[2] != string(model.AgentClaudeCode) {
+		return errors.New("usage: gentle-ai " + HookUsage)
 	}
 	runEvent(in, out)
 	return nil

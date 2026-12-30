@@ -177,8 +177,7 @@ moves to the task filter without changing the coverage of neighboring hooks.
 Omitted, empty and `*` matchers cover all tools. Personal paths with that
 coverage stay in place without a second task hook.
 
-In `gentle-ai momentum hook --agent <agent>`, the only supported value is
-`claude-code`. Claude Code runs the hook with a single
+Claude Code runs `gentle-ai momentum hook --agent claude-code` with a single
 event on standard input. This is a host entry point, not a chat command.
 Older hosts without the required events or identifiers cannot use it.
 

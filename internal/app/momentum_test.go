@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func TestMomentumHelp(t *testing.T) {
+	var out bytes.Buffer
+	const want = "\n  momentum hook --agent claude-code\n               Read one host hook event from stdin; reassess active work at most once\n"
+	if err := RunArgs([]string{"--help"}, &out); err != nil || !bytes.Contains(out.Bytes(), []byte(want)) {
+		t.Fatalf("missing Momentum help %q: %v, %q", want, err, out.String())
+	}
+}
+
 func TestMomentumBypassesDetection(t *testing.T) {
 	t.Setenv("GENTLE_AI_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -28,7 +36,7 @@ func TestMomentumBypassesDetection(t *testing.T) {
 		{"momentum", "hook", "--agent", "claude-code", "extra"},
 	} {
 		err := RunArgs(args, &out)
-		if err == nil || err.Error() != "usage: gentle-ai momentum hook --agent <agent> (Claude Code only)" || out.Len() != 0 {
+		if err == nil || err.Error() != "usage: gentle-ai momentum hook --agent claude-code" || out.Len() != 0 {
 			t.Errorf("%v: %v, %q", args, err, out.String())
 		}
 	}
