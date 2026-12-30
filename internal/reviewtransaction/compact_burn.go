@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ReviewAuthorityBurnStateError reports an exact authority whose state cannot be
@@ -119,9 +120,26 @@ func CommitApprovedCompactAcknowledgement(ctx context.Context, store CompactStor
 		traceOutcome = &CompactTraceOutcome{}
 		store.TraceOutcome = traceOutcome
 	}
-	revision, err := store.ReplaceContext(ctx, expectedRevision, operation, next)
-	if err != nil {
-		return ApprovedCompactAcknowledgement{}, err
+	// The final event may already be admitted. Retry only a refused lock
+	// acquisition, never admission or a lost CAS, with the same token and predecessor.
+	deadline := time.NewTimer(maintenanceLockTimeout)
+	defer deadline.Stop()
+	var revision string
+	for {
+		revision, err = store.ReplaceContext(ctx, expectedRevision, operation, next)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrStoreLockContended) {
+			return ApprovedCompactAcknowledgement{}, err
+		}
+		select {
+		case <-ctx.Done():
+			return ApprovedCompactAcknowledgement{}, ctx.Err()
+		case <-deadline.C:
+			return ApprovedCompactAcknowledgement{}, err
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	return ApprovedCompactAcknowledgement{
 		LineageID:        next.LineageID,
