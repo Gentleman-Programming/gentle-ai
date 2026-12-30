@@ -144,7 +144,8 @@ func TestRunSyncRetiresOwnedSDDSkillsCommandsAndHook(t *testing.T) {
 		}
 		return found
 	}
-	if root.Model != "opus" || !slices.Equal(commands("PreToolUse"), []any{"echo pre && true"}) || !slices.Contains(commands("Stop"), any("echo keep")) {
+	wantPre := []any{"echo pre && true", "gentle-ai momentum hook --agent claude-code"}
+	if root.Model != "opus" || !slices.Equal(commands("PreToolUse"), wantPre) || !slices.Contains(commands("Stop"), any("echo keep")) {
 		t.Fatalf("sync lost user settings while retiring the hook:\n%s", raw)
 	}
 	if _, ok := snapshot[settings]; !ok {
