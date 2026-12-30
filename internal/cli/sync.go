@@ -21,6 +21,7 @@ import (
 	opencodeagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agenthooks"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
@@ -856,7 +857,9 @@ func syncBackupTargetsScoped(homeDir, workspaceDir string, scope InstallScope, s
 		}
 		if !workspace && adapter.Agent() == model.AgentCodex {
 			paths[filepath.Join(adapter.GlobalConfigDir(homeDir), "hooks.json")] = struct{}{}
-			paths[adapter.MCPConfigPath(homeDir, "")] = struct{}{}
+			if path := adapter.MCPConfigPath(homeDir, ""); !agenthooks.IsCodexConfigSymlink(path) {
+				paths[path] = struct{}{}
+			}
 		}
 	}
 	if configDir := openCodeTelemetryConfigDir(homeDir, workspaceDir, scope, selection.Agents); configDir != "" {

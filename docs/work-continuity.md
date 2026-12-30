@@ -138,6 +138,8 @@ Codex uses its home-level hook file.
 When a tool preference is missing, install and sync set
 `env.CLAUDE_CODE_ENABLE_TODO_TOOLS` to `"1"` in Claude's global `settings.json`
 and `tools.update_plan.enabled` to `true` in Codex's `config.toml`.
+If `config.toml` is a symbolic link, Momentum installs its hooks without changing
+the linked settings. Enable `tools.update_plan.enabled` there yourself if needed.
 Explicit choices, including disabled tools, take precedence. These host
 preferences remain after uninstall. Codex requires separate hook trust:
 review the five Momentum commands in `/hooks`. Trusting the project alone

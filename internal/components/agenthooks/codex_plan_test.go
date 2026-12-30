@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
@@ -64,13 +65,48 @@ func TestInstallCodexTelemetryPlan(t *testing.T) {
 	}
 }
 
+func TestInstallCodexTelemetryLeavesLinkedConfigAlone(t *testing.T) {
+	adapter, err := agents.NewAdapter(model.AgentCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	dir := adapter.GlobalConfigDir(home)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(home, "target")
+	const content = "[tools.update_plan]\nenabled=false\n"
+	if err := os.WriteFile(target, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.toml")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range []bool{true, false} {
+		if result, err := InstallCodexTelemetry(home, adapter); err != nil || result.Changed != changed || slices.Contains(result.Files, path) {
+			t.Fatalf("install: %+v, %v", result, err)
+		}
+		if got, err := os.Readlink(path); err != nil || got != target {
+			t.Fatalf("link changed: %q, %v", got, err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != content {
+			t.Fatalf("config changed: %q, %v", got, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "hooks.json")); err != nil || strings.Count(string(got), " momentum hook --agent codex") != 5 {
+			t.Fatalf("hooks: %s, %v", got, err)
+		}
+	}
+}
+
 func TestInstallCodexTelemetryRejectsUnsafeConfig(t *testing.T) {
 	adapter, err := agents.NewAdapter(model.AgentCodex)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, content string }{
-		{"malformed", "[broken"}, {"wrong shape", "tools.update_plan = false"}, {"symlink", "# keep"},
+		{"malformed", "[broken"}, {"wrong shape", "tools.update_plan = false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -79,13 +115,6 @@ func TestInstallCodexTelemetryRejectsUnsafeConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(dir, "config.toml")
-			if tc.name == "symlink" {
-				target := filepath.Join(home, "target")
-				if err := os.Symlink(target, path); err != nil {
-					t.Fatal(err)
-				}
-				path = target
-			}
 			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
 				t.Fatal(err)
 			}

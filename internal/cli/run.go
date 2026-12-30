@@ -4214,7 +4214,9 @@ func installBackupTargets(homeDir, workspaceDir string, scope InstallScope, sele
 	for _, adapter := range adapters {
 		if adapter.Agent() == model.AgentCodex {
 			paths[filepath.Join(adapter.GlobalConfigDir(homeDir), "hooks.json")] = struct{}{}
-			paths[adapter.MCPConfigPath(homeDir, "")] = struct{}{}
+			if path := adapter.MCPConfigPath(homeDir, ""); !agenthooks.IsCodexConfigSymlink(path) {
+				paths[path] = struct{}{}
+			}
 		}
 		for _, path := range retiredSDDAgentBackupPaths(homeDir, scope, []agents.Adapter{adapter}) {
 			paths[path] = struct{}{}

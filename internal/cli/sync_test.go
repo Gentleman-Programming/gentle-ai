@@ -4939,6 +4939,30 @@ func TestMomentumCodexSettingsBackup(t *testing.T) {
 	}
 }
 
+func TestMomentumCodexLinkedSettingsBackup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", "")
+	path := filepath.Join(home, ".codex", "config.toml")
+	target := filepath.Join(home, "external.toml")
+	mustWriteFile(t, target, []byte("# external"))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	selection := model.Selection{Agents: []model.AgentID{model.AgentCodex}, Components: []model.ComponentID{model.ComponentSkills}}
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	install, err := installBackupTargets(home, "", ScopeGlobal, selection, resolved, false)
+	if err != nil || containsPath(install, path) {
+		t.Errorf("install should leave linked settings alone: %v, %v", install, err)
+	}
+	sync, err := syncBackupTargetsScoped(home, "", ScopeGlobal, selection, resolveAdapters(selection.Agents))
+	if err != nil || containsPath(sync, path) {
+		t.Errorf("sync should leave linked settings alone: %v, %v", sync, err)
+	}
+}
+
 func TestSyncBackupManifestIncludesCodexHooksJSON(t *testing.T) {
 	home := t.TempDir()
 	hooksPath := filepath.Join(home, ".codex", "hooks.json")

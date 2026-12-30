@@ -11,6 +11,13 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 )
 
+// IsCodexConfigSymlink keeps externally managed settings out of both
+// Momentum's backup inventory and its preference updates.
+func IsCodexConfigSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
 func readCodexFile(path, kind string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {

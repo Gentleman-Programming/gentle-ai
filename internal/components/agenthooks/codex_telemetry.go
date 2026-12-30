@@ -72,13 +72,16 @@ func installCodexTelemetry(homeDir string, adapter agents.Adapter, write func(st
 		return Result{}, fmt.Errorf("Codex hooks %q: %w", hooksPath, err)
 	}
 	configPath := filepath.Join(dir, "config.toml")
-	original, err := readCodexFile(configPath, "config")
-	if err != nil {
-		return Result{}, err
-	}
-	plan, err := prepareCodexPlan(configPath, original)
-	if err != nil {
-		return Result{}, err
+	var original, plan []byte
+	if !IsCodexConfigSymlink(configPath) {
+		original, err = readCodexFile(configPath, "config")
+		if err != nil {
+			return Result{}, err
+		}
+		plan, err = prepareCodexPlan(configPath, original)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	var out []byte
 	if changed || momentumChanged {
@@ -103,6 +106,9 @@ func installCodexTelemetry(homeDir string, adapter agents.Adapter, write func(st
 		if file.path == configPath {
 			// Codex can change trust or plan settings while hooks are being written.
 			// Merge against the latest bytes rather than restoring the old snapshot.
+			if IsCodexConfigSymlink(configPath) {
+				continue
+			}
 			var current []byte
 			current, err = readCodexFile(configPath, "config")
 			if err != nil {
