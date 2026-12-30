@@ -27,9 +27,46 @@ func TestMomentumKeepsPersonalMatcher(t *testing.T) {
 	}
 }
 
+func TestMomentumPreservesUnmarkedPins(t *testing.T) {
+	const agent = model.AgentClaudeCode
+	for _, prefix := range []string{"", "command "} {
+		pin := prefix + "'" + filepath.ToSlash(filepath.Join(t.TempDir(), "gentle-ai")) + "'" + momentumTail
+		handler := map[string]any{"type": "command", "command": pin}
+		group := map[string]any{"hooks": []any{handler}}
+		hooks := map[string]any{"Stop": []any{group}}
+		for _, want := range []bool{true, false} {
+			changed, err := appendMomentumHooks(hooks, agent)
+			if err != nil || changed != want || len(hooks["Stop"].([]any)) != 1 || handler["command"] != pin || OwnsMomentumEntry(agent, "Stop", handler, group) {
+				t.Errorf("personal pin %q changed, duplicated or claimed: %v %v", pin, hooks["Stop"], err)
+			}
+		}
+	}
+}
+
+func TestMomentumMovesUnfilteredLegacyHandler(t *testing.T) {
+	const agent = model.AgentClaudeCode
+	legacy := map[string]any{"type": "command", "command": "gentle-ai" + momentumTail, "timeout": 8}
+	other := map[string]any{"type": "command", "command": "echo keep"}
+	group := map[string]any{"hooks": []any{legacy, other}}
+	hooks := map[string]any{"PostToolUse": []any{group}}
+	next := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	for _, want := range []bool{true, false} {
+		changed, err := reconcileMomentumHooks(hooks, agent, next)
+		groups := hooks["PostToolUse"].([]any)
+		if err != nil || changed != want || len(groups) != 2 || group["matcher"] != nil || len(group["hooks"].([]any)) != 1 || !claudeHookListContains(groups[:1], "echo keep") {
+			t.Fatalf("shared group: %v %v", groups, err)
+		}
+		managed := groups[1].(map[string]any)
+		items := managed["hooks"].([]any)
+		if len(items) != 1 || managed["matcher"] != "^(TaskUpdate|TodoWrite)$" || !claudeHookListContains(groups[1:], next) || items[0].(map[string]any)["timeout"] != 8 {
+			t.Fatalf("migration: %v", managed)
+		}
+	}
+}
+
 func TestMomentumCustomHandlers(t *testing.T) {
 	const agent = model.AgentClaudeCode
-	personal := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	personal := "'" + filepath.ToSlash(filepath.Join(t.TempDir(), "gentle-ai")) + "'" + momentumTail
 	pinned := map[string]any{"command": personal, "type": "command", "timeout": 9}
 	bare := map[string]any{"command": "gentle-ai" + momentumTail, "type": "command", "timeout": 8}
 	other := map[string]any{"command": "echo keep", "type": "command"}
@@ -45,7 +82,7 @@ func TestMomentumCustomHandlers(t *testing.T) {
 	if len(hooks["Stop"].([]any)) != 1 || pinned["command"] != personal || pinned["timeout"] != 9 || OwnsMomentumEntry(agent, "Stop", pinned, stop) {
 		t.Error("custom pin replaced, duplicated or marked for removal")
 	}
-	if bare["command"] != "command "+next || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) {
+	if bare["command"] != next || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) {
 		t.Errorf("lost managed migration: %v", bare)
 	}
 	moved := installerCommand(filepath.Join(t.TempDir(), "second install", "gentle-ai"))
@@ -55,7 +92,7 @@ func TestMomentumCustomHandlers(t *testing.T) {
 	if pinned["command"] != personal || OwnsMomentumEntry(agent, "Stop", pinned, stop) {
 		t.Fatal("personal pin adopted during relocation")
 	}
-	if len(hooks["PreToolUse"].([]any)) != 1 || bare["command"] != "command "+moved || bare["timeout"] != 8 || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) || other["command"] != "echo keep" {
+	if len(hooks["PreToolUse"].([]any)) != 1 || bare["command"] != moved || bare["timeout"] != 8 || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) || other["command"] != "echo keep" {
 		t.Error("shared hook duplicated or customized settings lost")
 	}
 }
@@ -65,7 +102,7 @@ func TestMomentumRelocatesInstaller(t *testing.T) {
 	const tail = " momentum hook --agent claude-code"
 	dir := filepath.Join(t.TempDir(), "user's tools")
 	exe := filepath.Join(dir, "gentle-ai")
-	expected := "'" + strings.ReplaceAll(filepath.ToSlash(exe), "'", `'\''`) + "'" + tail
+	expected := "GENTLE_AI_MOMENTUM_MANAGED=1 '" + strings.ReplaceAll(filepath.ToSlash(exe), "'", `'\''`) + "'" + tail
 	if !OwnsMomentumHook(agent, "Stop", expected) {
 		t.Fatalf("unrecognized installed command %q", expected)
 	}

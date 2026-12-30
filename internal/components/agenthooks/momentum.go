@@ -33,7 +33,7 @@ func installerCommand(path string) string {
 			return "gentle-ai" + momentumTail
 		}
 	}
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + momentumTail
+	return managedPrefix + "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + momentumTail
 }
 
 // OwnsMomentumHook limits cleanup to the commands and events installed for this host.
@@ -44,13 +44,17 @@ func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
 	if command == "gentle-ai"+momentumTail {
 		return true
 	}
-	command = strings.TrimPrefix(command, migratedPrefix)
+	absolute, marked := strings.CutPrefix(command, managedPrefix)
+	return marked && canonicalMomentumPath(absolute)
+}
+
+func canonicalMomentumPath(command string) bool {
 	quoted, ok := strings.CutSuffix(command, "'"+momentumTail)
 	if !ok || !strings.HasPrefix(quoted, "'") {
 		return false
 	}
 	path := strings.ReplaceAll(quoted[1:], `'\''`, "'")
-	return installerCommand(path) == command
+	return installerCommand(path) == managedPrefix+command
 }
 
 // MomentumGroupMatches distinguishes managed tool coverage from personal filters.
@@ -60,14 +64,13 @@ func MomentumGroupMatches(agent model.AgentID, event string, group map[string]an
 	return ok && ((!set && want == "") || got == want)
 }
 
-// Bash's command builtin distinguishes a migrated legacy handler with
-// extra settings from a user's explicitly pinned executable.
-const migratedPrefix = "command "
+// Only installer-generated absolute paths carry this shell-local assignment.
+const managedPrefix = "GENTLE_AI_MOMENTUM_MANAGED=1 "
 
 // OwnsMomentumEntry keeps legacy bare-command cleanup for unfiltered groups.
 func OwnsMomentumEntry(agent model.AgentID, event string, handler, group map[string]any) bool {
 	cmd, _ := handler["command"].(string)
-	if handler["type"] != "command" || (cmd != "gentle-ai"+momentumTail && len(handler) != 2 && !strings.HasPrefix(cmd, migratedPrefix)) {
+	if handler["type"] != "command" {
 		return false
 	}
 	_, filtered := group["matcher"]
@@ -93,41 +96,56 @@ func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command s
 			return false, fmt.Errorf("unsupported hooks.%s shape: want array", event)
 		}
 		found := false
+		var legacy map[string]any
+		kept := groups[:0]
 		for _, rawGroup := range groups {
 			group, _ := rawGroup.(map[string]any)
-			if !MomentumGroupMatches(agent, event, group) {
-				continue
-			}
+			matches := MomentumGroupMatches(agent, event, group)
 			handlers, _ := group["hooks"].([]any)
+			remaining := handlers[:0]
 			for _, rawHandler := range handlers {
 				handler, _ := rawHandler.(map[string]any)
 				old, _ := handler["command"].(string)
-				if handler["type"] != "command" || !OwnsMomentumHook(agent, event, old) {
-					continue
-				}
-				found = true
-				// A customized absolute pin covers this event but belongs to the user.
-				if !OwnsMomentumEntry(agent, event, handler, group) {
-					continue
-				}
-				target := command
-				if len(handler) != 2 && command != "gentle-ai"+momentumTail {
-					target = migratedPrefix + command
-				}
-				if old != target {
-					handler["command"] = target
+				owned := OwnsMomentumEntry(agent, event, handler, group)
+				if owned && !matches {
+					// Move only the unfiltered legacy command, never its siblings.
+					legacy = handler
 					changed = true
+					continue
+				}
+				remaining = append(remaining, rawHandler)
+				if owned {
+					found = true
+					if old != command {
+						handler["command"] = command
+						changed = true
+					}
+				} else if matches && handler["type"] == "command" && canonicalMomentumPath(strings.TrimPrefix(old, "command ")) {
+					// Unmarked absolute paths cover the event but are personal pins.
+					found = true
 				}
 			}
+			if len(remaining) != len(handlers) {
+				if len(remaining) == 0 {
+					continue
+				}
+				group["hooks"] = remaining
+			}
+			kept = append(kept, rawGroup)
 		}
 		if found {
+			hooks[event] = kept
 			continue
 		}
-		group := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command}}}
+		if legacy == nil {
+			legacy = map[string]any{"type": "command"}
+		}
+		legacy["command"] = command
+		group := map[string]any{"hooks": []any{legacy}}
 		if matcher != "" {
 			group["matcher"] = matcher
 		}
-		hooks[event] = append(groups, group)
+		hooks[event] = append(kept, group)
 		changed = true
 	}
 	return changed, nil
