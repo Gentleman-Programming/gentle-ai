@@ -159,7 +159,10 @@ Momentum uses the absolute path of the `gentle-ai` or `gentle-ai.exe` binary
 that installed the hooks, quoted for Bash (Git Bash on Windows). After moving
 it, run `gentle-ai sync --scope global --agent claude-code` from the new
 installation. Development runs with temporary Go binaries or nonstandard
-binary names use `gentle-ai` on `PATH` instead.
+binary names use `gentle-ai` on `PATH` instead. The same applies if the binary
+or any ancestor is group- or world-writable, ownership is not root or the
+current user, or Unix ownership cannot be checked (including Windows).
+Keep a trusted `gentle-ai` on the hook shell's `PATH` in those cases.
 Sync and uninstall recognize installer-generated absolute paths by the
 `GENTLE_AI_MOMENTUM_MANAGED=1 ` prefix on the command. This is a local
 shell assignment, not a setting to enable Momentum. Unmarked quoted paths,
@@ -171,6 +174,8 @@ the hook in place without installing a duplicate. Correct the path in
 
 Sync migrates legacy bare commands. An unfiltered `PostToolUse` command
 moves to the task filter without changing the coverage of neighboring hooks.
+Omitted, empty and `*` matchers cover all tools. Personal paths with that
+coverage stay in place without a second task hook.
 
 Claude Code runs `gentle-ai momentum hook --agent claude-code` with a single
 event on standard input. This is a host entry point, not a chat command.

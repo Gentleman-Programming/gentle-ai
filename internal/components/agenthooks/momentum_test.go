@@ -64,6 +64,25 @@ func TestMomentumMovesUnfilteredLegacyHandler(t *testing.T) {
 	}
 }
 
+func TestMomentumMatchAllLegacy(t *testing.T) {
+	const agent = model.AgentClaudeCode
+	for _, matcher := range []string{"", "*"} {
+		bare := map[string]any{"type": "command", "command": "gentle-ai" + momentumTail}
+		group := map[string]any{"matcher": matcher, "hooks": []any{bare}}
+		hooks := map[string]any{"PostToolUse": []any{group}}
+		if !OwnsMomentumEntry(agent, "PostToolUse", bare, group) {
+			t.Errorf("legacy cleanup missed matcher %q", matcher)
+		}
+		for _, want := range []bool{true, false} {
+			changed, err := appendMomentumHooks(hooks, agent)
+			groups := hooks["PostToolUse"].([]any)
+			if err != nil || changed != want || len(groups) != 1 || groups[0].(map[string]any)["matcher"] != "^(TaskUpdate|TodoWrite)$" || !OwnsMomentumEntry(agent, "PostToolUse", bare, groups[0].(map[string]any)) {
+				t.Errorf("matcher %q: %v %v", matcher, groups, err)
+			}
+		}
+	}
+}
+
 func TestMomentumCustomHandlers(t *testing.T) {
 	const agent = model.AgentClaudeCode
 	personal := "'" + filepath.ToSlash(filepath.Join(t.TempDir(), "gentle-ai")) + "'" + momentumTail
@@ -94,6 +113,53 @@ func TestMomentumCustomHandlers(t *testing.T) {
 	}
 	if len(hooks["PreToolUse"].([]any)) != 1 || bare["command"] != moved || bare["timeout"] != 8 || !OwnsMomentumEntry(agent, "PreToolUse", bare, pre) || other["command"] != "echo keep" {
 		t.Error("shared hook duplicated or customized settings lost")
+	}
+}
+
+func TestMomentumPersonalTaskCoverage(t *testing.T) {
+	path := filepath.ToSlash(filepath.Join(t.TempDir(), "gentle-ai"))
+	pin := "'" + path + "'" + momentumTail
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	for _, matcher := range []string{"", "*", "absent"} {
+		handler := map[string]any{"type": "command", "command": pin}
+		group := map[string]any{"hooks": []any{handler}}
+		if matcher != "absent" {
+			group["matcher"] = matcher
+		}
+		hooks := map[string]any{"PostToolUse": []any{group}}
+		if _, err := appendMomentumHooks(hooks, model.AgentClaudeCode); err != nil || len(hooks["PostToolUse"].([]any)) != 1 || OwnsMomentumEntry(model.AgentClaudeCode, "PostToolUse", handler, group) {
+			t.Errorf("personal coverage %q: %v %v", matcher, hooks["PostToolUse"], err)
+		}
+	}
+	data := `{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"` + pin + `"}]}]}}`
+	if err := os.WriteFile(settings, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := MissingClaudeMomentumPins(settings); len(got) != 1 || got[0] != path {
+		t.Errorf("missing pin: %v", got)
+	}
+	if err := os.WriteFile(path, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := MissingClaudeMomentumPins(settings); len(got) != 0 {
+		t.Errorf("restored pin: %v", got)
+	}
+}
+
+func TestMomentumRejectsSharedBinding(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "gentle-ai")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, os.ModeSticky|0777); err != nil {
+		t.Fatal(err)
+	}
+	if got := bindingCommand(exe); got != "gentle-ai"+momentumTail {
+		t.Fatalf("shared path persisted: %q", got)
+	}
+	if !OwnsMomentumHook(model.AgentClaudeCode, "Stop", installerCommand(exe)) {
+		t.Fatal("cleanup lost historical ownership")
 	}
 }
 

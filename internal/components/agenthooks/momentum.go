@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -89,7 +90,7 @@ func MissingClaudeMomentumPins(settings string) []string {
 		groups, _ := entries.([]any)
 		for _, raw := range groups {
 			group, _ := raw.(map[string]any)
-			if !MomentumGroupMatches(model.AgentClaudeCode, event, group) {
+			if !coversMomentum(model.AgentClaudeCode, event, group) {
 				continue
 			}
 			handlers, _ := group["hooks"].([]any)
@@ -118,6 +119,16 @@ func MomentumGroupMatches(agent model.AgentID, event string, group map[string]an
 	return ok && ((!set && want == "") || got == want)
 }
 
+func matchAll(group map[string]any) bool {
+	m, set := group["matcher"]
+	return !set || m == "" || m == "*"
+}
+
+func coversMomentum(agent model.AgentID, event string, group map[string]any) bool {
+	return MomentumGroupMatches(agent, event, group) ||
+		(agent == model.AgentClaudeCode && event == "PostToolUse" && matchAll(group))
+}
+
 // Only installer-generated absolute paths carry this shell-local assignment.
 const managedPrefix = "GENTLE_AI_MOMENTUM_MANAGED=1 "
 
@@ -127,9 +138,8 @@ func OwnsMomentumEntry(agent model.AgentID, event string, handler, group map[str
 	if handler["type"] != "command" {
 		return false
 	}
-	_, filtered := group["matcher"]
 	return OwnsMomentumHook(agent, event, cmd) &&
-		(MomentumGroupMatches(agent, event, group) || (!filtered && cmd == "gentle-ai"+momentumTail))
+		(MomentumGroupMatches(agent, event, group) || (matchAll(group) && cmd == "gentle-ai"+momentumTail))
 }
 
 // Append synchronous groups in the host's existing atomic settings update.
@@ -138,7 +148,39 @@ func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error
 	if err != nil {
 		return false, fmt.Errorf("locate Momentum executable: %w", err)
 	}
-	return reconcileMomentumHooks(hooks, agent, installerCommand(exe))
+	return reconcileMomentumHooks(hooks, agent, bindingCommand(exe))
+}
+
+// Check custody only when binding. Cleanup must still recognize a removed
+// executable. Even a sticky shared directory permits reuse after deletion.
+func bindingCommand(exe string) string {
+	const bare = "gentle-ai" + momentumTail
+	if installerCommand(exe) == bare {
+		return bare
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil || os.Geteuid() < 0 {
+		return bare
+	}
+	for path := resolved; ; path = filepath.Dir(path) {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode().Perm()&0022 != 0 || info.Mode()&os.ModeSymlink != 0 {
+			return bare
+		}
+		// FileInfo.Sys is platform-specific. Never infer ownership from
+		// permission bits alone on hosts without Unix uid metadata.
+		stat := reflect.Indirect(reflect.ValueOf(info.Sys()))
+		if stat.Kind() != reflect.Struct {
+			return bare
+		}
+		uid := stat.FieldByName("Uid")
+		if !uid.CanUint() || (uid.Uint() != 0 && uid.Uint() != uint64(os.Geteuid())) {
+			return bare
+		}
+		if filepath.Dir(path) == path {
+			return installerCommand(resolved)
+		}
+	}
 }
 
 func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command string) (bool, error) {
@@ -174,7 +216,7 @@ func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command s
 						handler["command"] = command
 						changed = true
 					}
-				} else if matches && personalMomentumPath(handler) != "" {
+				} else if coversMomentum(agent, event, group) && personalMomentumPath(handler) != "" {
 					// Unmarked absolute paths cover the event but are personal pins.
 					found = true
 				}
