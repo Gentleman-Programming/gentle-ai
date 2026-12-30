@@ -36,16 +36,19 @@ func str(m object, key string) string {
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
-// Run is fail-silent: the only host-visible result is a consumed Stop decision.
-func Run(args []string, in io.Reader, out io.Writer) {
-	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" {
-		return
+// Run reports invocation errors but stays silent on unusable host payloads.
+func Run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || (args[2] != "claude-code" && args[2] != "codex") {
+		return errors.New("usage: gentle-ai momentum hook --agent <claude-code|codex>")
 	}
-	agent, key := args[2], "turn_id"
+	runEvent(args[2], in, out)
+	return nil
+}
+
+func runEvent(agent string, in io.Reader, out io.Writer) {
+	key := "turn_id"
 	if agent == "claude-code" {
 		key = "prompt_id"
-	} else if agent != "codex" {
-		return
 	}
 	const limit = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
@@ -66,7 +69,8 @@ func Run(args []string, in io.Reader, out io.Writer) {
 		request = digest(request)
 	} else {
 		switch e["hook_event_name"] {
-		case "Interrupt", "PermissionDenied", "StopFailure", "PostToolUseFailure":
+		case "Interrupt", "PermissionDenied", "StopFailure", "PostToolUseFailure", "PreToolUse":
+			e["hook_event_name"] = "Interrupt"
 			request = "" // Session-level veto only; never infer positive evidence.
 		default:
 			return
@@ -113,6 +117,11 @@ type record struct {
 	Expected string
 }
 
+var (
+	acquireLease = filecoord.Acquire
+	writeRecord  = filemerge.WriteFileAtomicMode
+)
+
 func handle(agent, session, request string, e object) bool {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) || state.ValidateHomeEnv() != nil {
@@ -140,7 +149,16 @@ func handle(agent, session, request string, e object) bool {
 		return false
 	}
 	defer root.Close()
-	lease, lockErr := filecoord.Acquire(context.Background(), path, dir)
+	// A submission that loses contention after we acquire the lease must
+	// change the generation, not become our starting generation.
+	var initial string
+	if e["hook_event_name"] == "UserPromptSubmit" {
+		var ok bool
+		if initial, ok = vetoGeneration(root, session); !ok {
+			return false
+		}
+	}
+	lease, lockErr := acquireLease(context.Background(), path, dir)
 	if lockErr == nil {
 		defer lease.Release()
 	} else if !errors.Is(lockErr, filecoord.ErrBusy) {
@@ -180,18 +198,22 @@ func handle(agent, session, request string, e object) bool {
 	before := r
 	block := r.advance(agent, request, e)
 	if r.Request != before.Request {
-		generation, ok := vetoGeneration(root, session)
-		if !ok {
-			return false
-		}
-		r.Veto = generation
+		r.Veto = initial
 	}
 	if before == r {
 		return false
 	}
 	data, _ := json.Marshal(r)
-	_, err = filemerge.WriteFileAtomicMode(path, data, 0o600)
-	if err != nil || !block {
+	_, err = writeRecord(path, data, 0o600)
+	if err != nil {
+		// Invalidate the validated record under the lease even if there is
+		// no space to publish its replacement.
+		if before.Request != "" {
+			_ = root.Remove(session)
+		}
+		return false
+	}
+	if !block {
 		return false
 	}
 	generation, ok := vetoGeneration(root, session)
@@ -293,7 +315,7 @@ func safeStop(agent string, e object) bool {
 var (
 	unsafeTool = regexp.MustCompile(`(?i)agent|wait|^ask|question|request_user_input|^task$|taskoutput|sendmessage|exitplanmode|cron|background`)
 	// Text can veto an event, never establish authority or prove progress.
-	boundary   = regexp.MustCompile(`(?i)\b(stop|reject|denied|limit reached|usage limit|rate limit|quota|(cannot|can['’]t|do not|don['’]t) (continue|proceed)|det[eé]n|detuv|parar|par[áéó]|para[.!]|rechaz|deneg|l[ií]mite|cuota|no (puedo |debes )?(contin|sig|segui|avanc))`)
+	boundary   = regexp.MustCompile(`(?i)\b(await|wait|approval|esper|aprobaci[oó]n|stop|reject|denied|limit reached|usage limit|rate limit|quota|(cannot|can['’]t|do not|don['’]t) (continue|proceed)|det[eé]n|detuv|parar|par[áéó]|para[.!]|rechaz|deneg|l[ií]mite|cuota|no (puedo |debes )?(contin|sig|segui|avanc))`)
 	unsafeWork = regexp.MustCompile(`(?i)\?|\b(await|wait|block|deni|ask|question|permission|approval|subagent|background|pause|defer|pending user|need user)\w*`)
 	failure    = regexp.MustCompile(`(?i)\b(error|fail|deni|reject|cancel|interrupt|invalid|not found|unsuccessful)\w*`)
 )

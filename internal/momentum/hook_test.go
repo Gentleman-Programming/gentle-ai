@@ -1,4 +1,4 @@
-package momentum_test
+package momentum
 
 import (
 	"bytes"
@@ -8,10 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/filecoord"
-	"github.com/gentleman-programming/gentle-ai/v5/internal/momentum"
 )
 
 const (
@@ -41,7 +42,7 @@ func hook(t *testing.T, agent string) func(string) string {
 			in = fmt.Sprintf(`{"session_id":"s",%s}`, fields)
 		}
 		var out bytes.Buffer
-		momentum.Run([]string{"hook", "--agent", agent}, strings.NewReader(in), &out)
+		Run([]string{"hook", "--agent", agent}, strings.NewReader(in), &out)
 		return out.String()
 	}
 }
@@ -67,6 +68,8 @@ func TestMomentumOnce(t *testing.T) {
 
 func TestMomentumReject(t *testing.T) {
 	for name, events := range map[string][]string{
+		"anonymous tool":   {pre, post, `:"hook_event_name":"PreToolUse","tool_name":"Bash"`},
+		"anonymous plan":   {pre, post, ":" + pre, post},
 		"no request ID":    {pre, post, `:"hook_event_name":"Interrupt"`},
 		"oversized tool":   {pre, post, `"hook_event_name":"PreToolUse","tool_input":"` + strings.Repeat("x", 1<<20) + `"`},
 		"steering":         {pre, post, prompt},
@@ -123,6 +126,52 @@ func TestMomentumBoundaries(t *testing.T) {
 				t.Errorf("%s %q: unexpected block", at, msg)
 			}
 		}
+	}
+}
+
+func TestMomentumWaitForApproval(t *testing.T) {
+	for _, msg := range []string{"Update the plan, then wait for my approval.", "Actualiza el plan y espera mi aprobación."} {
+		run := hook(t, "codex")
+		got := run(prompt+fmt.Sprintf(`,"prompt":%q`, msg)) + run(pre) + run(post) + run(stop+`,"last_assistant_message":"Plan updated."`)
+		if got != "" {
+			t.Errorf("%q: %q", msg, got)
+		}
+	}
+}
+
+func TestMomentumSteeringDuringSubmission(t *testing.T) {
+	run := hook(t, "codex")
+	got := run("a:" + prompt)
+	original := acquireLease
+	defer func() { acquireLease = original }()
+	acquireLease = func(ctx context.Context, path, dir string) (*filecoord.Lease, error) {
+		lease, err := original(ctx, path, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acquireLease = original
+		// Submit C synchronously after B owns the lease but before B publishes.
+		if output := run("c:" + prompt); output != "" {
+			t.Fatalf("steering: %q", output)
+		}
+		return lease, nil
+	}
+	if got += run(prompt) + run(pre) + run(post) + run(stop); got != "" {
+		t.Fatalf("superseded request: %q", got)
+	}
+}
+
+func TestMomentumInterruptWriteFailure(t *testing.T) {
+	run := hook(t, "codex")
+	got := run(prompt) + run(pre) + run(post)
+	original := writeRecord
+	defer func() { writeRecord = original }()
+	writeRecord = func(string, []byte, os.FileMode) (filemerge.WriteResult, error) {
+		writeRecord = original
+		return filemerge.WriteResult{}, syscall.ENOSPC
+	}
+	if got += run(`"hook_event_name":"Interrupt"`) + run(stop); got != "" {
+		t.Fatalf("stale decision: %q", got)
 	}
 }
 

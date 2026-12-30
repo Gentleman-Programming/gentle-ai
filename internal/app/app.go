@@ -91,8 +91,7 @@ func clearPendingSyncAfterDeferredSync(homeDir string, fallback state.InstallSta
 
 func RunArgs(args []string, stdout io.Writer) error {
 	if len(args) > 0 && args[0] == "momentum" {
-		momentum.Run(args[1:], os.Stdin, stdout)
-		return nil
+		return momentum.Run(args[1:], os.Stdin, stdout)
 	}
 	// Shell installation and ordinary owned launches bypass generic setup,
 	// detection, self-update and gates; each platform backend (Linux supervisor,

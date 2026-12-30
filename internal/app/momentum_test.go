@@ -22,6 +22,15 @@ func TestMomentumBypassesDetection(t *testing.T) {
 		return nil
 	}
 	var out bytes.Buffer
+	for _, args := range [][]string{
+		{"momentum", "hook", "--agent", "unknown"},
+		{"momentum", "hook", "--agent", "codex", "extra"},
+	} {
+		err := RunArgs(args, &out)
+		if err == nil || err.Error() != "usage: gentle-ai momentum hook --agent <claude-code|codex>" || out.Len() != 0 {
+			t.Errorf("%v: %v, %q", args, err, out.String())
+		}
+	}
 	if err := RunArgs([]string{"momentum", "hook", "--agent", "codex"}, &out); err != nil || out.Len() != 0 {
 		t.Fatalf("empty hook: %v, %q", err, out.String())
 	}
