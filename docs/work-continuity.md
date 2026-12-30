@@ -160,6 +160,10 @@ that installed the hooks, quoted for Bash (Git Bash on Windows). After moving
 it, run `gentle-ai sync --scope global --agent claude-code` from the new
 installation. Development runs with temporary Go binaries or nonstandard
 binary names use `gentle-ai` on `PATH` instead.
+Sync updates bare commands in place, including in shared groups. A quoted
+absolute command with custom fields (such as a timeout) is a personal pin:
+sync does not duplicate or redirect it and uninstall leaves it in place.
+If you move that binary, update the personal path yourself.
 
 Claude Code runs `gentle-ai momentum hook --agent claude-code` with a single
 event on standard input. This is a host entry point, not a chat command.

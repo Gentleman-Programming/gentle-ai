@@ -1877,7 +1877,7 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && ((retained && managedRetainedHookCommand(cmd)) || (claude && agenthooks.OwnsMomentumEntry(agent, hookKey, cmd, entryMap))) {
+				if ok && ((retained && managedRetainedHookCommand(cmd)) || (claude && agenthooks.OwnsMomentumEntry(agent, hookKey, hookMap, entryMap))) {
 					changed = true
 					continue
 				}

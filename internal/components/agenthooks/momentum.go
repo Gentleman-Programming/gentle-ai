@@ -60,7 +60,11 @@ func MomentumGroupMatches(agent model.AgentID, event string, group map[string]an
 }
 
 // OwnsMomentumEntry keeps legacy bare-command cleanup for unfiltered groups.
-func OwnsMomentumEntry(agent model.AgentID, event, cmd string, group map[string]any) bool {
+func OwnsMomentumEntry(agent model.AgentID, event string, handler, group map[string]any) bool {
+	cmd, _ := handler["command"].(string)
+	if handler["type"] != "command" || (cmd != "gentle-ai"+momentumTail && len(handler) != 2) {
+		return false
+	}
 	_, filtered := group["matcher"]
 	return OwnsMomentumHook(agent, event, cmd) &&
 		(MomentumGroupMatches(agent, event, group) || (!filtered && cmd == "gentle-ai"+momentumTail))
@@ -68,12 +72,15 @@ func OwnsMomentumEntry(agent model.AgentID, event, cmd string, group map[string]
 
 // Append synchronous groups in the host's existing atomic settings update.
 func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error) {
-	changed := false
 	exe, err := os.Executable()
 	if err != nil {
 		return false, fmt.Errorf("locate Momentum executable: %w", err)
 	}
-	command := installerCommand(exe)
+	return reconcileMomentumHooks(hooks, agent, installerCommand(exe))
+}
+
+func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command string) (bool, error) {
+	changed := false
 	for event, matcher := range momentumMatchers(agent) {
 		raw, exists := hooks[event]
 		groups, ok := raw.([]any)
@@ -87,17 +94,15 @@ func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error
 				continue
 			}
 			handlers, _ := group["hooks"].([]any)
-			if len(handlers) != 1 {
-				continue
-			}
 			for _, rawHandler := range handlers {
 				handler, _ := rawHandler.(map[string]any)
 				old, _ := handler["command"].(string)
-				if len(handler) != 2 || handler["type"] != "command" || !OwnsMomentumHook(agent, event, old) {
+				if handler["type"] != "command" || !OwnsMomentumHook(agent, event, old) {
 					continue
 				}
 				found = true
-				if old != command {
+				// A customized absolute pin covers this event but belongs to the user.
+				if old != command && OwnsMomentumEntry(agent, event, handler, group) {
 					handler["command"] = command
 					changed = true
 				}

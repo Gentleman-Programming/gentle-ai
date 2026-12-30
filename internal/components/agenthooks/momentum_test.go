@@ -27,6 +27,29 @@ func TestMomentumKeepsPersonalMatcher(t *testing.T) {
 	}
 }
 
+func TestMomentumCustomHandlers(t *testing.T) {
+	const agent = model.AgentClaudeCode
+	personal := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	pinned := map[string]any{"command": personal, "type": "command", "timeout": 9}
+	bare := map[string]any{"command": "gentle-ai" + momentumTail, "type": "command", "timeout": 8}
+	other := map[string]any{"command": "echo keep", "type": "command"}
+	stop := map[string]any{"hooks": []any{pinned}}
+	pre := map[string]any{"hooks": []any{other, bare}}
+	hooks := map[string]any{"Stop": []any{stop}, "PreToolUse": []any{pre}}
+	next := installerCommand(filepath.Join(t.TempDir(), "gentle-ai"))
+	for _, changed := range []bool{true, false} {
+		if got, err := reconcileMomentumHooks(hooks, agent, next); err != nil || got != changed {
+			t.Fatalf("sync: %v %v", got, err)
+		}
+	}
+	if len(hooks["Stop"].([]any)) != 1 || pinned["command"] != personal || pinned["timeout"] != 9 || OwnsMomentumEntry(agent, "Stop", pinned, stop) {
+		t.Error("custom pin replaced, duplicated or marked for removal")
+	}
+	if len(hooks["PreToolUse"].([]any)) != 1 || bare["command"] != next || bare["timeout"] != 8 || OwnsMomentumEntry(agent, "PreToolUse", bare, pre) || other["command"] != "echo keep" {
+		t.Error("shared hook duplicated or customized settings lost")
+	}
+}
+
 func TestMomentumRelocatesInstaller(t *testing.T) {
 	const agent = model.AgentClaudeCode
 	const tail = " momentum hook --agent claude-code"
