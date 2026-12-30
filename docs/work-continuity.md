@@ -126,33 +126,23 @@ reason to continue.
 | Host | Runtime boundary |
 | --- | --- |
 | Claude Code | [Stop hooks](https://code.claude.com/docs/en/hooks#stop) can request a reassessment on a prompt with successful task updates. |
-| Codex | [Stop hooks](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/events/stop.rs) can request a reassessment after `update_plan` succeeds. Plan mode rejects that tool. |
+| Codex | Guidance only. Use `/persistent` in a compatible Codex CLI session to toggle native persistence. Gentle Momentum adds no hooks and does not configure `update_plan`. |
 | Pi | Gentle Shell owns this behavior. Gentle AI installs no second hook. |
 | OpenCode | No automatic follow-up. Cancellation can also produce `session.idle`. |
 
-Install or sync the global agent configuration to register the synchronous
-hooks. Claude Code uses the user's global settings across projects. A
-workspace-only Claude installation adds no Momentum hook to the project.
-Codex uses its home-level hook file.
+Global install and sync register synchronous hooks in Claude Code's user
+settings. A workspace-only installation adds no Momentum hook to the project.
+If `env.CLAUDE_CODE_ENABLE_TODO_TOOLS` is missing from global `settings.json`,
+install and sync set it to `"1"`. Explicit choices, including disabled tools,
+take precedence. This preference remains after uninstall.
 
-When a tool preference is missing, install and sync set
-`env.CLAUDE_CODE_ENABLE_TODO_TOOLS` to `"1"` in Claude's global `settings.json`
-and `tools.update_plan.enabled` to `true` in Codex's `config.toml`.
-If `config.toml` is a symbolic link, Momentum installs its hooks without changing
-the linked settings. Enable `tools.update_plan.enabled` there yourself if needed.
-Explicit choices, including disabled tools, take precedence. These host
-preferences remain after uninstall. Codex requires separate hook trust:
-review the five Momentum commands in `/hooks`. Trusting the project alone
-is not enough. Gentle AI never grants that trust.
+Claude Code runs `gentle-ai momentum hook --agent claude-code` with a single
+event on standard input. This is a host entry point, not a chat command.
+Older hosts without the required events or identifiers cannot use it.
 
-`gentle-ai momentum hook --agent claude-code` and `gentle-ai momentum hook --agent codex`
-read a single host event from standard input. These are host entry points,
-not commands to run in the chat. Older hosts that lack the required events
-or identifiers cannot provide this behavior.
-
-The host must report a matching request and a successful plan update with
-work in progress (`TaskUpdate` or `TodoWrite` on Claude, `update_plan` on
-Codex). Starting another tool clears that evidence. Claude also has to report
+Claude must report a matching request and a successful `TaskUpdate` or
+`TodoWrite` with work in progress. Starting another tool clears that
+evidence. Claude must also report
 empty background task and scheduled job lists. An eligible stop can receive
 one `block` decision within ten minutes of submission; this asks the model
 to reassess, not to execute a specific action. A reassessment may cost tokens.

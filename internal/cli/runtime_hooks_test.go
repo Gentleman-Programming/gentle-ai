@@ -44,9 +44,7 @@ func TestMomentumInstallAndSync(t *testing.T) {
 			"UserPromptSubmit": "", "PreToolUse": "", "PostToolUse": "^(TaskUpdate|TodoWrite)$", "Stop": "",
 			"PostToolUseFailure": "", "PermissionDenied": "", "Interrupt": "", "StopFailure": "",
 		}},
-		{model.AgentCodex, ".codex/hooks.json", map[string]string{
-			"UserPromptSubmit": "", "PreToolUse": "", "PostToolUse": "^update_plan$", "Stop": "", "Interrupt": "",
-		}},
+		{model.AgentCodex, ".codex/hooks.json", nil},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			home := t.TempDir()
@@ -55,9 +53,17 @@ func TestMomentumInstallAndSync(t *testing.T) {
 			path := filepath.Join(home, tc.path)
 			const seed = `{"disableAllHooks":true,"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo keep"}]}]}}`
 			mustWriteFile(t, path, []byte(seed))
+			config := filepath.Join(home, ".codex", "config.toml")
+			const settings = "# keep native settings\n"
+			if tc.agent == model.AgentCodex {
+				mustWriteFile(t, config, []byte(settings))
+			}
 			install := func() { runInstallInjectionSteps(t, newTestInstallRuntime(t, home, selection)) }
 			install()
 			first := readTextFile(t, path)
+			if tc.agent == model.AgentCodex && readTextFile(t, config) != settings {
+				t.Error("install changed Codex settings")
+			}
 			var root struct {
 				DisableAllHooks bool
 				Hooks           map[string][]struct {
@@ -97,6 +103,9 @@ func TestMomentumInstallAndSync(t *testing.T) {
 			}
 			mustWriteFile(t, path, []byte(seed))
 			runSyncInjectionSteps(t, home, selection)
+			if tc.agent == model.AgentCodex && readTextFile(t, config) != settings {
+				t.Error("sync changed Codex settings")
+			}
 			if readTextFile(t, path) != first {
 				t.Fatal("sync did not restore installed hooks")
 			}

@@ -38,18 +38,14 @@ func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))
 
 // Run reports invocation errors but stays silent on unusable host payloads.
 func Run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || (args[2] != "claude-code" && args[2] != "codex") {
-		return errors.New("usage: gentle-ai momentum hook --agent <claude-code|codex>")
+	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || args[2] != "claude-code" {
+		return errors.New("usage: gentle-ai momentum hook --agent claude-code")
 	}
-	runEvent(args[2], in, out)
+	runEvent(in, out)
 	return nil
 }
 
-func runEvent(agent string, in io.Reader, out io.Writer) {
-	key := "turn_id"
-	if agent == "claude-code" {
-		key = "prompt_id"
-	}
+func runEvent(in io.Reader, out io.Writer) {
 	const limit = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
 	if err != nil {
@@ -57,11 +53,11 @@ func runEvent(agent string, in io.Reader, out io.Writer) {
 	}
 	var e object
 	if len(raw) > limit {
-		e = oversizedVeto(raw, key)
+		e = oversizedVeto(raw)
 	} else if utf8.Valid(raw) && json.Valid(raw) && filemerge.RejectDuplicateJSONKeys(raw) == nil {
 		e, err = filemerge.DecodeStrictJSONObject(raw)
 	}
-	session, request := str(e, "session_id"), str(e, key)
+	session, request := str(e, "session_id"), str(e, "prompt_id")
 	if err != nil || strings.TrimSpace(session) == "" || e["agent_id"] != nil || e["parent_thread_id"] != nil {
 		return
 	}
@@ -76,14 +72,14 @@ func runEvent(agent string, in io.Reader, out io.Writer) {
 			return
 		}
 	}
-	if handle(agent, digest(agent+":"+session), request, e) {
+	if handle(digest("claude-code:"+session), request, e) {
 		fmt.Fprintln(out, reminder)
 	}
 }
 
 // A truncated tool payload may still have complete routing fields. Never
 // treat a partial document as anything except a veto for that session.
-func oversizedVeto(raw []byte, key string) object {
+func oversizedVeto(raw []byte) object {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := d.Token(); err != nil || token != json.Delim('{') {
 		return nil
@@ -96,7 +92,7 @@ func oversizedVeto(raw []byte, key string) object {
 			break
 		}
 		switch name {
-		case "session_id", key, "agent_id", "parent_thread_id":
+		case "session_id", "prompt_id", "agent_id", "parent_thread_id":
 			var s string
 			if json.Unmarshal(value, &s) == nil {
 				e[name.(string)] = s
@@ -122,7 +118,7 @@ var (
 	writeRecord  = filemerge.WriteFileAtomicMode
 )
 
-func handle(agent, session, request string, e object) bool {
+func handle(session, request string, e object) bool {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) || state.ValidateHomeEnv() != nil {
 		return false
@@ -188,7 +184,7 @@ func handle(agent, session, request string, e object) bool {
 		// separate generation it cannot overwrite. Concurrent valid Stops
 		// compete for the same decision rather than vetoing each other.
 		// A new prompt supersedes the armed request even when its ID differs.
-		if e["hook_event_name"] == "UserPromptSubmit" || (request == r.Request && !safeStop(agent, e)) {
+		if e["hook_event_name"] == "UserPromptSubmit" || (request == r.Request && !safeStop(e)) {
 			if _, ok := vetoGeneration(root, session); ok {
 				_, _ = filemerge.WriteFileAtomicMode(path+".veto", []byte(digest(rand.Text())), 0o600)
 			}
@@ -196,7 +192,7 @@ func handle(agent, session, request string, e object) bool {
 		return false
 	}
 	before := r
-	block := r.advance(agent, request, e)
+	block := r.advance(request, e)
 	if r.Request != before.Request {
 		r.Veto = initial
 	}
@@ -256,7 +252,7 @@ func (r record) valid() bool {
 	return false
 }
 
-func (r *record) advance(agent, request string, e object) bool {
+func (r *record) advance(request string, e object) bool {
 	event := str(e, "hook_event_name")
 	now := time.Now().Unix()
 	if event == "UserPromptSubmit" && request != r.Request && !slices.Contains(r.Previous[:], request) {
@@ -283,30 +279,28 @@ func (r *record) advance(agent, request string, e object) bool {
 			return false
 		}
 		r.Phase = "ready"
-		if id := planKey(agent, e); id != "" {
+		if id := planKey(e); id != "" {
 			r.Phase, r.Expected = "pending", id
 		}
 	case "PostToolUse":
-		if phase == "pending" && expected != "" && expected == planKey(agent, e) && successful(agent, e) {
+		if phase == "pending" && expected != "" && expected == planKey(e) && successful(e) {
 			r.Phase, r.Expected = "armed", "confirmed:"+expected
 		}
 	case "Stop":
-		return phase == "armed" && safeStop(agent, e)
+		return phase == "armed" && safeStop(e)
 	}
 	return false
 }
 
-func safeStop(agent string, e object) bool {
+func safeStop(e object) bool {
 	message, ok := e["last_assistant_message"].(string)
 	if e["hook_event_name"] != "Stop" || e["stop_hook_active"] != false || (!ok && e["last_assistant_message"] != nil) || unsafeWork.MatchString(message) || boundary.MatchString(message) {
 		return false
 	}
-	if agent == "claude-code" {
-		for _, key := range []string{"background_tasks", "session_crons"} {
-			items, ok := e[key].([]any)
-			if !ok || len(items) != 0 {
-				return false
-			}
+	for _, key := range []string{"background_tasks", "session_crons"} {
+		items, ok := e[key].([]any)
+		if !ok || len(items) != 0 {
+			return false
 		}
 	}
 	return true
@@ -320,24 +314,20 @@ var (
 	failure    = regexp.MustCompile(`(?i)\b(error|fail|deni|reject|cancel|interrupt|invalid|not found|unsuccessful)\w*`)
 )
 
-func planKey(agent string, e object) string {
+func planKey(e object) string {
 	name, id := str(e, "tool_name"), str(e, "tool_use_id")
 	input, _ := e["tool_input"].(object)
 	data, _ := json.Marshal(input)
 	if strings.TrimSpace(id) == "" || unsafeWork.Match(data) {
 		return ""
 	}
-	switch {
-	case agent == "claude-code" && name == "TaskUpdate":
+	switch name {
+	case "TaskUpdate":
 		if strings.TrimSpace(str(input, "taskId")) == "" || input["status"] != "in_progress" || input["owner"] != nil || input["addBlockedBy"] != nil {
 			return ""
 		}
-	case agent == "claude-code" && name == "TodoWrite":
-		if !active(input["todos"], "content") {
-			return ""
-		}
-	case agent == "codex" && name == "update_plan":
-		if !active(input["plan"], "step") {
+	case "TodoWrite":
+		if !active(input["todos"]) {
 			return ""
 		}
 	default:
@@ -346,12 +336,12 @@ func planKey(agent string, e object) string {
 	return digest(name + ":" + id + ":" + string(data))
 }
 
-func active(value any, label string) bool {
+func active(value any) bool {
 	items, _ := value.([]any)
 	count := 0
 	for _, item := range items {
 		row, _ := item.(object)
-		if strings.TrimSpace(str(row, label)) == "" {
+		if strings.TrimSpace(str(row, "content")) == "" {
 			return false
 		}
 		switch row["status"] {
@@ -365,14 +355,10 @@ func active(value any, label string) bool {
 	return count == 1
 }
 
-func successful(agent string, e object) bool {
-	result := e["tool_response"]
-	if agent == "codex" {
-		return result == "Plan updated"
-	}
+func successful(e object) bool {
 	// Claude emits PostToolUse on success. Reject contrary evidence rather
 	// than assuming any one response envelope across tool versions.
-	switch v := result.(type) {
+	switch v := e["tool_response"].(type) {
 	case string:
 		return strings.TrimSpace(v) != "" && !strings.EqualFold(strings.TrimSpace(v), "false") && !failure.MatchString(v)
 	case object:

@@ -4928,12 +4928,11 @@ func TestMomentumCodexSettingsBackup(t *testing.T) {
 	for _, scope := range []InstallScope{ScopeGlobal, ScopeWorkspace} {
 		workspace := t.TempDir()
 		install, err := installBackupTargets(home, workspace, scope, selection, resolved, false)
-		if err != nil || !containsPath(install, path) {
-			t.Errorf("%s install: missing Codex config backup: %v", scope, err)
+		if err != nil || containsPath(install, path) {
+			t.Errorf("%s install: unexpected Codex config backup: %v", scope, err)
 		}
-		// Workspace sync skips global Codex routing, unlike workspace install.
 		sync, err := syncBackupTargetsScoped(home, workspace, scope, selection, resolveAdapters(selection.Agents))
-		if err != nil || containsPath(sync, path) != (scope == ScopeGlobal) {
+		if err != nil || containsPath(sync, path) {
 			t.Errorf("%s sync: unexpected Codex config backup coverage: %v", scope, err)
 		}
 	}

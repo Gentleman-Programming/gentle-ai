@@ -7,15 +7,10 @@ import (
 )
 
 func momentumMatchers(agent model.AgentID) map[string]string {
-	switch agent {
-	case model.AgentClaudeCode:
+	if agent == model.AgentClaudeCode {
 		return map[string]string{
 			"UserPromptSubmit": "", "PreToolUse": "", "PostToolUse": "^(TaskUpdate|TodoWrite)$", "Stop": "",
 			"PostToolUseFailure": "", "PermissionDenied": "", "Interrupt": "", "StopFailure": "",
-		}
-	case model.AgentCodex:
-		return map[string]string{
-			"UserPromptSubmit": "", "PreToolUse": "", "PostToolUse": "^update_plan$", "Stop": "", "Interrupt": "",
 		}
 	}
 	return nil

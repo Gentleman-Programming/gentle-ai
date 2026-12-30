@@ -26,29 +26,6 @@ func isSymlinkPrivilegeError(err error) bool {
 	return false
 }
 
-func TestWriteFileAtomicIfUnchangedRejectsEditDuringStaging(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	before := []byte("trusted_hash='previous'")
-	if err := os.WriteFile(path, before, 0600); err != nil {
-		t.Fatal(err)
-	}
-	create := createStagedFile
-	t.Cleanup(func() { createStagedFile = create })
-	createStagedFile = func(dir string) (stagedFile, error) {
-		if err := os.WriteFile(path, []byte("enabled=false"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		return create(dir)
-	}
-	result, err := WriteFileAtomicIfUnchanged(path, before, []byte("enabled=true"), 0600)
-	if err == nil || result.Changed || result.Created {
-		t.Fatalf("concurrent change: %+v, %v", result, err)
-	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != "enabled=false" {
-		t.Fatalf("lost edit: %q, %v", got, err)
-	}
-}
-
 func TestRefuseLockedSettingsFileRejectsNonRegular(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target.json")

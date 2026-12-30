@@ -49,7 +49,7 @@ func TestMomentumHooksFullRemoval(t *testing.T) {
 				if op.typeID != opRewriteFile || op.path != path {
 					continue
 				}
-				for _, wantChanged := range []bool{true, false} {
+				for _, wantChanged := range []bool{agent == model.AgentClaudeCode, false} {
 					changed, removed, err := op.apply(path)
 					if err != nil || changed != wantChanged || removed {
 						t.Fatalf("changed=%t removed=%t err=%v, want changed=%t", changed, removed, err, wantChanged)
@@ -61,6 +61,12 @@ func TestMomentumHooksFullRemoval(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := string(raw)
+			if agent == model.AgentCodex {
+				if got != seed+"}}" {
+					t.Fatalf("uninstall changed Codex hooks: %s", got)
+				}
+				return
+			}
 			if !strings.HasPrefix(got, prefix) || strings.Count(got, cmd+`"`) != 1 ||
 				strings.Count(got, cmd+" extra") != len(events) || strings.Count(got, foreign) != len(events) {
 				t.Fatalf("unexpected retained hooks: %s", got)

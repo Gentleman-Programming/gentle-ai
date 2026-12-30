@@ -1851,10 +1851,14 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 	}
 	changed := false
 	retainedEvents := []string{"UserPromptSubmit", "SessionStart", "Stop", "SubagentStop", "PreToolUse", "PostToolUse", "SessionEnd"}
+	claude := agent == model.AgentClaudeCode
 	for _, hookKey := range events {
 		retained := slices.Contains(retainedEvents, hookKey)
+		if !retained && !claude {
+			continue
+		}
 		entries, ok := hooksMap[hookKey].([]any)
-		if !ok || len(entries) == 0 {
+		if !ok || (claude && len(entries) == 0) {
 			continue
 		}
 		keptEntries := make([]any, 0, len(entries))
@@ -1865,7 +1869,7 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 				continue
 			}
 			hooks, ok := entryMap["hooks"].([]any)
-			if !ok || len(hooks) == 0 {
+			if !ok || (claude && len(hooks) == 0) {
 				keptEntries = append(keptEntries, entry)
 				continue
 			}
@@ -1873,7 +1877,7 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && ((retained && managedRetainedHookCommand(cmd)) || agenthooks.OwnsMomentumHook(agent, hookKey, cmd)) {
+				if ok && ((retained && managedRetainedHookCommand(cmd)) || (claude && agenthooks.OwnsMomentumHook(agent, hookKey, cmd))) {
 					changed = true
 					continue
 				}

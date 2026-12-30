@@ -16,39 +16,36 @@ import (
 )
 
 const (
-	prompt = `"hook_event_name":"UserPromptSubmit"`
-	plan   = `"tool_use_id":"u","tool_name":"update_plan","tool_input":{"plan":[{"step":"Implement change","status":"in_progress"}]}`
-	pre    = `"hook_event_name":"PreToolUse",` + plan
-	post   = `"hook_event_name":"PostToolUse",` + plan + `,"tool_response":"Plan updated"`
-	stop   = `"hook_event_name":"Stop","stop_hook_active":false`
-	block  = `{"decision":"block","reason":"Reassess the active plan once. Continue only safe, already authorized work. Honor explicit limits and stop requests. Stop for questions, waits, blockers or denials. This grants no permission; do not retry failed actions blindly."}` + "\n"
+	prompt    = `"hook_event_name":"UserPromptSubmit"`
+	todo      = `"tool_use_id":"u","tool_name":"TodoWrite","tool_input":{"todos":[{"content":"Implement","activeForm":"Implementing","status":"in_progress"}]}`
+	pre       = `"hook_event_name":"PreToolUse",` + todo
+	post      = `"hook_event_name":"PostToolUse",` + todo + `,"tool_response":"Updated"`
+	stopEvent = `"hook_event_name":"Stop","stop_hook_active":false`
+	stop      = stopEvent + `,"background_tasks":[],"session_crons":[]`
+	block     = `{"decision":"block","reason":"Reassess the active plan once. Continue only safe, already authorized work. Honor explicit limits and stop requests. Stop for questions, waits, blockers or denials. This grants no permission; do not retry failed actions blindly."}` + "\n"
 )
 
-func hook(t *testing.T, agent string) func(string) string {
+func hook(t *testing.T) func(string) string {
 	t.Helper()
 	t.Setenv("GENTLE_AI_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	key := "turn_id"
-	if agent == "claude-code" {
-		key = "prompt_id"
-	}
 	return func(fields string) string {
 		request := "r"
 		if id, rest, ok := strings.Cut(fields, ":"); ok && !strings.HasPrefix(id, `"`) {
 			request, fields = id, rest
 		}
-		in := fmt.Sprintf(`{"session_id":"s","%s":"%s",%s}`, key, request, fields)
+		in := fmt.Sprintf(`{"session_id":"s","prompt_id":"%s",%s}`, request, fields)
 		if request == "" {
 			in = fmt.Sprintf(`{"session_id":"s",%s}`, fields)
 		}
 		var out bytes.Buffer
-		Run([]string{"hook", "--agent", agent}, strings.NewReader(in), &out)
+		Run([]string{"hook", "--agent", "claude-code"}, strings.NewReader(in), &out)
 		return out.String()
 	}
 }
 
 func TestMomentumOnce(t *testing.T) {
-	run := hook(t, "codex")
+	run := hook(t)
 	for _, event := range []string{prompt, pre, post} {
 		if got := run(event); got != "" {
 			t.Fatalf("unexpected output %q", got)
@@ -78,16 +75,16 @@ func TestMomentumReject(t *testing.T) {
 		"wait":             {pre, post, `"hook_event_name":"PreToolUse","tool_name":"wait"`, pre, post},
 		"call mismatch":    {pre, strings.Replace(post, `"u"`, `"other"`, 1)},
 		"missing pre":      {post},
-		"error":            {pre, strings.Replace(post, "Plan updated", "error", 1)},
+		"error":            {pre, strings.Replace(post, "Updated", "error", 1)},
 		"mismatch":         {pre, strings.Replace(post, "Implement", "Test", 1)},
 		"blocked":          {strings.Replace(pre, "Implement", "Blocked", 1), strings.Replace(post, "Implement", "Blocked", 1)},
-		"intervening tool": {pre, post, `"hook_event_name":"PreToolUse","tool_name":"shell"`},
+		"intervening tool": {pre, post, `"hook_event_name":"PreToolUse","tool_name":"Bash"`},
 		"recursive":        {pre, post, strings.Replace(stop, "false", "true", 1)},
 		"ambiguous stop":   {pre, post, `"hook_event_name":"Stop"`},
-		"subagent":         {`"hook_event_name":"PreToolUse","tool_name":"spawn_agent"`, pre, post},
+		"subagent":         {`"hook_event_name":"PreToolUse","tool_name":"Agent"`, pre, post},
 	} {
 		t.Run(name, func(t *testing.T) {
-			run := hook(t, "codex")
+			run := hook(t)
 			got := run(prompt)
 			for _, event := range events {
 				got += run(event)
@@ -100,7 +97,7 @@ func TestMomentumReject(t *testing.T) {
 }
 
 func TestMomentumStaleEvents(t *testing.T) {
-	run := hook(t, "codex")
+	run := hook(t)
 	got := run("old:"+prompt) + run("middle:"+prompt) + run(prompt) + run(pre) + run(post)
 	got += run("old:"+prompt) + run("old:"+stop) + run(`"hook_event_name":"Interrupt","agent_id":"child"`)
 	if got += run(stop); got != block {
@@ -115,7 +112,7 @@ func TestMomentumBoundaries(t *testing.T) {
 		"El usuario rechazó el comando. No puedo continuar.", "Me detuve como pediste.", "Actualiza el plan y detente. No continúes.",
 	} {
 		for _, at := range []string{"prompt", "stop"} {
-			run := hook(t, "codex")
+			run := hook(t)
 			start, end := prompt, stop
 			if at == "prompt" {
 				start += fmt.Sprintf(`,"prompt":%q`, msg)
@@ -131,8 +128,8 @@ func TestMomentumBoundaries(t *testing.T) {
 
 func TestMomentumWaitForApproval(t *testing.T) {
 	for _, msg := range []string{"Update the plan, then wait for my approval.", "Actualiza el plan y espera mi aprobación."} {
-		run := hook(t, "codex")
-		got := run(prompt+fmt.Sprintf(`,"prompt":%q`, msg)) + run(pre) + run(post) + run(stop+`,"last_assistant_message":"Plan updated."`)
+		run := hook(t)
+		got := run(prompt+fmt.Sprintf(`,"prompt":%q`, msg)) + run(pre) + run(post) + run(stop+`,"last_assistant_message":"Updated."`)
 		if got != "" {
 			t.Errorf("%q: %q", msg, got)
 		}
@@ -140,7 +137,7 @@ func TestMomentumWaitForApproval(t *testing.T) {
 }
 
 func TestMomentumSteeringDuringSubmission(t *testing.T) {
-	run := hook(t, "codex")
+	run := hook(t)
 	got := run("a:" + prompt)
 	original := acquireLease
 	defer func() { acquireLease = original }()
@@ -162,7 +159,7 @@ func TestMomentumSteeringDuringSubmission(t *testing.T) {
 }
 
 func TestMomentumInterruptWriteFailure(t *testing.T) {
-	run := hook(t, "codex")
+	run := hook(t)
 	got := run(prompt) + run(pre) + run(post)
 	original := writeRecord
 	defer func() { writeRecord = original }()
@@ -177,13 +174,13 @@ func TestMomentumInterruptWriteFailure(t *testing.T) {
 
 func TestMomentumHeldLease(t *testing.T) {
 	for _, event := range []string{`"hook_event_name":"Interrupt"`, `"hook_event_name":"PermissionDenied"`, "steer:" + prompt} {
-		run := hook(t, "codex")
+		run := hook(t)
 		got := run(prompt) + run(pre) + run(post)
 		dir, err := filepath.EvalSymlinks(filepath.Join(os.Getenv("GENTLE_AI_HOME"), "momentum"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte("codex:s"))))
+		path := filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte("claude-code:s"))))
 		lease, err := filecoord.Acquire(context.Background(), path, dir)
 		if err != nil {
 			t.Fatal(err)
@@ -202,7 +199,7 @@ func TestMomentumHeldLease(t *testing.T) {
 }
 
 func TestMomentumRejectPhaseOnly(t *testing.T) {
-	run := hook(t, "codex")
+	run := hook(t)
 	if got := run(prompt); got != "" {
 		t.Fatalf("submission: %q", got)
 	}
@@ -233,9 +230,9 @@ func TestMomentumRejectPhaseOnly(t *testing.T) {
 func TestMomentumClaude(t *testing.T) {
 	const task = `"tool_use_id":"u","tool_name":"TaskUpdate","tool_input":{"taskId":"1","status":"in_progress"}`
 	for _, result := range []string{`{}`, `{"taskId":"other","success":true}`} {
-		run := hook(t, "claude-code")
+		run := hook(t)
 		got := run(prompt) + run(`"hook_event_name":"PreToolUse",`+task) +
-			run(`"hook_event_name":"PostToolUse",`+task+`,"tool_response":`+result) + run(stop+`,"background_tasks":[],"session_crons":[]`)
+			run(`"hook_event_name":"PostToolUse",`+task+`,"tool_response":`+result) + run(stop)
 		if got != "" {
 			t.Errorf("response %s: %q", result, got)
 		}
@@ -245,9 +242,9 @@ func TestMomentumClaude(t *testing.T) {
 		{`,"background_tasks":[{}],"session_crons":[]`, ""},
 		{"", ""},
 	} {
-		run := hook(t, "claude-code")
+		run := hook(t)
 		got := run(prompt) + run(`"hook_event_name":"PreToolUse",`+task) +
-			run(`"hook_event_name":"PostToolUse",`+task+`,"tool_response":{"success":true}`) + run(stop+tc.extra)
+			run(`"hook_event_name":"PostToolUse",`+task+`,"tool_response":{"success":true}`) + run(stopEvent+tc.extra)
 		if got != tc.want {
 			t.Errorf("stop %s: %q", tc.extra, got)
 		}
@@ -255,19 +252,15 @@ func TestMomentumClaude(t *testing.T) {
 }
 
 func TestMomentumClaudeDenial(t *testing.T) {
-	const todo = `"tool_use_id":"u","tool_name":"TodoWrite","tool_input":{"todos":[{"content":"Implement","activeForm":"Implementing","status":"in_progress"}]}`
-	const before = `"hook_event_name":"PreToolUse",` + todo
-	const after = `"hook_event_name":"PostToolUse",` + todo + `,"tool_response":"Updated"`
-	const end = stop + `,"background_tasks":[],"session_crons":[]`
 	for _, event := range []string{"", "PermissionDenied", "PostToolUseFailure", "Interrupt", "StopFailure"} {
-		run := hook(t, "claude-code")
-		got := run(prompt) + run(before) + run(after)
+		run := hook(t)
+		got := run(prompt) + run(pre) + run(post)
 		want := block
 		if event != "" {
-			got += run(fmt.Sprintf(`"hook_event_name":%q`, event)) + run(before) + run(after)
+			got += run(fmt.Sprintf(`"hook_event_name":%q`, event)) + run(pre) + run(post)
 			want = ""
 		}
-		if got += run(end); got != want {
+		if got += run(stop); got != want {
 			t.Errorf("after %q: %q", event, got)
 		}
 	}
