@@ -11,7 +11,9 @@ import (
 
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
 	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false) })
+	t.Run("numeric token", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 30\n", false) })
 	for _, tt := range []struct{ name, policy, before, after string }{
+		{"pure rename", "", "candidate\n", "candidate\n"},
 		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n"},
 		{"split reflow", "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n"},
 		{"adjacent edit", "", "candidate\nold\n", "candidate  \nnew\n"},
@@ -34,6 +36,9 @@ func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool)
 	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains " + strings.Split(before, "\n")[0]}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
 	captureCLIReviewerResultWithFindings(t, repo, binding, 0, []facadeFinding{finding}, &bytes.Buffer{})
 	writeReviewStartCandidate(t, repo, "tracked.txt", after, 0o644)
+	if before == after {
+		runReviewCLIGit(t, repo, "mv", "tracked.txt", "moved.txt")
+	}
 	runReviewCLIGit(t, repo, "commit", "-am", "fix")
 	mustWriteFile(t, path, []byte("replacement"))
 	status := continuationProbeStatus(t, []string{"status", "--cwd", repo, "--lineage", start.LineageID, "--contract", ReviewIntegrationContractV2, "--next-transition", "--base-ref", base, "--committed-only"})
