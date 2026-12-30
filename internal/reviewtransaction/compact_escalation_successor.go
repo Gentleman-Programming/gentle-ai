@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-var successorOldHunk = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@`)
+var successorOldHunk = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@[^\n]*\n(?:[ ~][^\n]*\n)*[+-]`)
 
 // ChangedEscalationFinding checks old-side coordinates: an insertion before a
 // finding can shift its line number without changing any of its evidence.
@@ -35,7 +35,7 @@ func (builder SnapshotBuilder) ChangedEscalationFinding(ctx context.Context, sta
 		if err != nil || !slices.Contains(old.Paths, loc.Path) {
 			continue
 		}
-		diff, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "diff", "--ignore-all-space", "--unified=0", "--no-renames", "--no-ext-diff", "--no-textconv", old.CandidateTree, live.CandidateTree, "--", literalPathspec(loc.Path))
+		diff, err := runGitIsolated(ctx, builder.Repo, isolation, nil, "diff", "--word-diff=porcelain", "--word-diff-regex=[^[:space:]]", "--unified=0", "--no-renames", "--no-ext-diff", "--no-textconv", old.CandidateTree, live.CandidateTree, "--", literalPathspec(loc.Path))
 		if err != nil {
 			return false, err
 		}

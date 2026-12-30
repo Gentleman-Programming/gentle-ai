@@ -87,7 +87,7 @@ func TestReviewUnknownCausalitySuccessor(t *testing.T) {
 		decodeStrictReviewJSON(t, out.Bytes(), &result)
 		return result
 	}
-	for _, body := range []string{"candidate\n", "candidate\nunrelated\n", "candidate  \n"} {
+	for _, body := range []string{"candidate\n", "candidate\nunrelated\n", "candidate  \n", "candi\ndate\n"} {
 		if next := status(body).NextTransition; next.Kind != "stop" || next.Execute != nil {
 			t.Errorf("%q: want stop, got %s", body, next.ReasonCode)
 		}
