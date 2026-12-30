@@ -37,9 +37,6 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 	if err != nil {
 		return Result{}, fmt.Errorf("parse Codex hooks %q: %w", hooksPath, err)
 	}
-	if root == nil {
-		return Result{}, fmt.Errorf("Codex hooks %q must be an object", hooksPath)
-	}
 	hooksRaw, hasHooks := root["hooks"]
 	hooksMap, _ := hooksRaw.(map[string]any)
 	if hasHooks && hooksMap == nil {

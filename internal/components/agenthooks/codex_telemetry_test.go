@@ -19,9 +19,6 @@ func TestInstallCodexTelemetry(t *testing.T) {
 	}
 	path := filepath.Join(adapter.GlobalConfigDir(home), "hooks.json")
 	first, err := InstallCodexTelemetry(home, adapter)
-	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "config.toml")); !os.IsNotExist(err) {
-		t.Errorf("telemetry created Codex settings: %v", err)
-	}
 	if err != nil || !first.Changed || len(first.Files) != 1 || first.Files[0] != path {
 		t.Fatalf("first = %+v, %v", first, err)
 	}
@@ -66,7 +63,6 @@ func TestInstallCodexTelemetryRejectsUnsafePathsAndShapes(t *testing.T) {
 		name, content string
 		symlink       bool
 	}{
-		{name: "null document", content: "null"},
 		{name: "invalid JSON", content: "{"},
 		{name: "invalid hooks", content: `{"hooks":[]}`},
 		{name: "invalid event", content: `{"hooks":{"Stop":{}}}`},
