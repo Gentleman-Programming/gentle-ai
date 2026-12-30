@@ -132,11 +132,14 @@ func TestInstallClaudeHooksRespectScope(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := map[string]int{}
+			momentum := map[string]int{}
 			personal := 0
 			for event, entries := range settings.Hooks {
 				for _, entry := range entries {
 					for _, hook := range entry.Hooks {
-						if strings.HasPrefix(hook.Command, "gentle-ai ") || strings.Contains(hook.Command, "gentle-ai skill-registry refresh") {
+						if hook.Command == "gentle-ai momentum hook --agent claude-code" {
+							momentum[event]++
+						} else if strings.HasPrefix(hook.Command, "gentle-ai ") || strings.Contains(hook.Command, "gentle-ai skill-registry refresh") {
 							got[event]++
 						}
 						if hook.Command == "echo personal" {
@@ -149,6 +152,15 @@ func TestInstallClaudeHooksRespectScope(t *testing.T) {
 			for event, count := range want {
 				if got[event] != count {
 					t.Errorf("managed %s hooks = %d, want %d", event, got[event], count)
+				}
+			}
+			wantMomentum := 0
+			if scope == ScopeGlobal {
+				wantMomentum = 1
+			}
+			for _, event := range []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "PostToolUseFailure", "PermissionDenied", "Interrupt", "StopFailure"} {
+				if momentum[event] != wantMomentum {
+					t.Errorf("Momentum %s hooks = %d, want %d", event, momentum[event], wantMomentum)
 				}
 			}
 			if !settings.Custom || personal != 1 {

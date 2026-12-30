@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"io"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/momentum"
 )
 
 func printHelp(w io.Writer, version string) {
@@ -18,6 +20,8 @@ COMMANDS
   sync         Sync agent configs and skills to current version
                GGA preserves existing literal providers; initializes only from mapped agents.
                Missing mappings or unsafe shell config leave config unchanged with guidance.
+  %s
+               Read one host hook event from stdin; reassess active work at most once
   codegraph init --cwd <project-root>
                Initialize a project's CodeGraph index; codegraph [init] --help shows local help
   skill-registry refresh [--force] [--quiet] [--no-gitignore] [--cwd <project>]
@@ -74,5 +78,5 @@ FLAGS
 
 Run 'gentle-ai help' for this message.
 Documentation: https://github.com/Gentleman-Programming/gentle-ai
-`, version)
+`, version, momentum.HookUsage)
 }

@@ -2071,7 +2071,11 @@ func (s agentRoutingGuidanceStep) Run() error {
 	if adapter.Agent() == model.AgentClaudeCode {
 		hookRoot = ResolveAgentConfigDir(s.scope, s.homeDir, s.workspaceDir)
 	}
-	retainedHooks, err := agenthooks.InstallRetainedClaudeHooks(hookRoot, adapter)
+	installClaudeHooks := agenthooks.InstallRetainedClaudeHooks
+	if s.scope == ScopeWorkspace {
+		installClaudeHooks = agenthooks.InstallWorkspaceClaudeHooks
+	}
+	retainedHooks, err := installClaudeHooks(hookRoot, adapter)
 	if err != nil {
 		return fmt.Errorf("install retained Claude hooks for %q: %w", s.agent, err)
 	}

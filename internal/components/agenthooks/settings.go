@@ -34,6 +34,10 @@ func encodeHookSettings(data []byte, root, hooks map[string]any) ([]byte, error)
 		}
 		return append(out, '\n'), nil
 	}
+	return encodeJSONCHookSettings(data, hooks)
+}
+
+func encodeJSONCHookSettings(data []byte, hooks map[string]any) ([]byte, error) {
 	overlay, err := json.Marshal(map[string]any{"hooks": map[string]any{"__replace__": hooks}})
 	if err != nil {
 		return nil, err

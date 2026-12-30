@@ -123,6 +123,94 @@ abandoning runnable work or presenting an unverified outcome as final.
   self-fix; if the test still cannot reproduce the failure, return `status: partial`
   with the reproduction blocker and its evidence.
 
+## When a host can ask for one more assessment
+
+Gentle Momentum distinguishes guidance from a runtime intervention. A host
+can ask the agent to check unfinished work before accepting a stop. That
+request grants no permission, does not retry a tool, and does not override a
+user decision. A completed answer or a dirty working tree alone is not a
+reason to continue.
+
+| Host | Runtime boundary |
+| --- | --- |
+| Claude Code | [Stop hooks](https://code.claude.com/docs/en/hooks#stop) can request a reassessment on a prompt with successful task updates. |
+| Codex | Guidance only. Use `/persistent` in a compatible Codex CLI session to toggle native persistence. Gentle Momentum adds no hooks and does not configure `update_plan`. |
+| Pi | Gentle Shell owns this behavior. Gentle AI installs no second hook. |
+| OpenCode | No automatic follow-up. Cancellation can also produce `session.idle`. |
+
+### Retiring experimental Codex hooks
+
+Only if you installed an earlier build of PR #6652: the old command now
+returns a usage error. Sync and uninstall do not delete existing Codex
+Momentum registrations. Before upgrading (or now if already upgraded):
+
+1. Close Codex and back up `$CODEX_HOME/hooks.json` (default: `~/.codex/hooks.json`).
+2. In `hooks`, check `UserPromptSubmit`, `PreToolUse`, `PostToolUse` (matcher
+   `^update_plan$`), `Stop` and `Interrupt`. Remove only the experimental
+   handler objects with type `command` and the exact command
+   `gentle-ai momentum hook --agent codex`. Remove a group only if that
+   leaves it empty. Keep personal commands, telemetry and other handlers.
+3. Save valid JSON. Leave `config.toml` and native trust decisions untouched.
+   Run `gentle-ai sync --scope global --agent codex`, restart Codex and
+   check `/hooks` for the absence of those five commands. If the file fails
+   to load, restore the backup before editing again.
+
+### Claude Code setup
+
+Global install and sync register synchronous hooks in Claude Code's user
+settings. A workspace-only installation adds no Momentum hook to the project.
+If `env.CLAUDE_CODE_ENABLE_TODO_TOOLS` is missing from global `settings.json`,
+install and sync set it to `"1"`. Explicit choices, including disabled tools,
+take precedence. This preference remains after uninstall.
+
+Momentum uses the absolute path of the `gentle-ai` or `gentle-ai.exe` binary
+that installed the hooks, quoted for Bash (Git Bash on Windows). After moving
+it, run `gentle-ai sync --scope global --agent claude-code` from the new
+installation. Development runs with temporary Go binaries or nonstandard
+binary names use `gentle-ai` on `PATH` instead. The same applies if the binary
+or any ancestor is group- or world-writable, ownership is not root or the
+current user, or Unix ownership cannot be checked (including Windows).
+Keep a trusted `gentle-ai` on the hook shell's `PATH` in those cases.
+Sync and uninstall recognize installer-generated absolute paths by the
+`GENTLE_AI_MOMENTUM_MANAGED=1 ` prefix on the command. This is a local
+shell assignment, not a setting to enable Momentum. Unmarked quoted paths,
+including those prefixed with `command `, are personal pins. Update those
+paths yourself if you move the binary, including paths from earlier previews.
+Global Claude Code sync warns once per missing personal executable. It keeps
+the hook in place without installing a duplicate. Correct the path in
+`~/.claude/settings.json` and run sync again to clear the warning.
+
+Sync migrates legacy bare commands. An unfiltered `PostToolUse` command
+moves to the task filter without changing the coverage of neighboring hooks.
+Omitted, empty and `*` matchers cover all tools. Personal paths with that
+coverage stay in place without a second task hook.
+
+Claude Code runs `gentle-ai momentum hook --agent claude-code` with a single
+event on standard input. This is a host entry point, not a chat command.
+Older hosts without the required events or identifiers cannot use it.
+
+Claude must report a matching request and a successful `TaskUpdate` or
+`TodoWrite` with work in progress. Starting another tool clears that
+evidence. Claude must also report
+empty background task and scheduled job lists. An eligible stop can receive
+one `block` decision within ten minutes of submission; this asks the model
+to reassess, not to execute a specific action. A reassessment may cost tokens.
+
+An interrupt or a reported denial cancels the check. The hook also looks
+for common English and Spanish stop or limit phrases. This is a conservative
+filter, not a way to infer permission from text. The hook cannot observe a
+decision that the host does not report.
+
+The hook stores request and tool fingerprints, time, progress state and a
+cancellation marker under `momentum/` in the Gentle AI state directory,
+not prompts or transcripts.
+It does not need telemetry. If the host omits required evidence, the hook
+stays silent.
+
+The scope is limited to hosts that support receipt-driven development. The
+review switch does not turn Momentum on or off. Other agents keep their
+normal guidance. Host permissions and hook trust still apply.
+
 ## Checklist
 
 - [ ] The authorized next step ran instead of being announced.
