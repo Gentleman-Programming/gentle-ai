@@ -110,8 +110,14 @@ func TestOpenCodeKeepsFullTextWhenTheSkillCannotBeInstalled(t *testing.T) {
 		},
 		"file at the skill directory": func(t *testing.T, dir string) { writeModuleTestFile(t, dir, "mine\n", 0o644) },
 		"link at the skill directory": func(t *testing.T, dir string) { symlink(t, t.TempDir(), dir) },
-		"read-only skill directory":   readOnly,
-		"read-only skills directory":  func(t *testing.T, dir string) { readOnly(t, filepath.Dir(dir)) },
+		"skills directory outside home": func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Dir(dir)); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, t.TempDir(), filepath.Dir(dir))
+		},
+		"read-only skill directory":  readOnly,
+		"read-only skills directory": func(t *testing.T, dir string) { readOnly(t, filepath.Dir(dir)) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

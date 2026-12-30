@@ -45,10 +45,26 @@ func buildOpenCodeReviewSkill(source ReviewContractSource) (core, skill string, 
 }
 
 // OpenCodeReviewSkillPath returns where the review skill goes under homeDir,
-// with the error of CheckOpenCodeReviewSkill.
+// with the error of CheckOpenCodeReviewSkill. A link that takes the skills folder
+// out of both home and OpenCode's own folder is an error too: a restore could
+// put the settings back but not the skill.
 func OpenCodeReviewSkillPath(homeDir string) (string, error) {
-	path := filepath.Join(opencode.NewAdapter().SkillsDir(homeDir), openCodeReviewSkill, "SKILL.md")
+	skills := opencode.NewAdapter().SkillsDir(homeDir)
+	path := filepath.Join(skills, openCodeReviewSkill, "SKILL.md")
+	if target, err := filepath.EvalSymlinks(skills); err == nil && !linkedInside(target, homeDir) && !linkedInside(target, filepath.Dir(skills)) {
+		return path, fmt.Errorf("a link puts %s outside %s", filepath.Dir(path), homeDir)
+	}
 	return path, CheckOpenCodeReviewSkill(path)
+}
+
+// linkedInside reports whether target, already resolved, is dir or inside it.
+func linkedInside(target, dir string) bool {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(resolved, target)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // CheckOpenCodeReviewSkill says why Gentle AI must neither replace nor remove

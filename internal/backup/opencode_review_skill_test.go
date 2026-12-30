@@ -17,11 +17,13 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 	for name, tc := range map[string]struct {
 		before, now, want string // "" is no file
 		linked            bool   // now is in a folder of the user's, linked in place of ours
+		outside           bool   // and that folder is not under home
 		parent            string // "" is opencode
 	}{
 		"user file, skill absent in the snapshot": {now: mine, want: mine},
 		"user file, skill in the snapshot":        {before: ours, now: mine, want: mine},
 		"user folder, skill in the snapshot":      {before: ours, now: ours + mine, want: ours + mine, linked: true},
+		"user folder outside the restore roots":   {before: ours, now: mine, want: mine, linked: true, outside: true},
 		"our file, skill absent in the snapshot":  {now: ours},
 		"our file, skill in the snapshot":         {before: ours, now: ours + "newer\n", want: ours},
 		"folder whose name ends like OpenCode's":  {before: "old\n", now: "new\n", want: "old\n", parent: "myopencode"},
@@ -37,11 +39,15 @@ func TestRestoreLeavesTheUsersOpenCodeReviewSkillAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.linked {
-				writeConfigRootsFile(t, filepath.Join(home, "notes", "SKILL.md"), tc.now)
+				notes := filepath.Join(home, "notes")
+				if tc.outside {
+					notes = t.TempDir()
+				}
+				writeConfigRootsFile(t, filepath.Join(notes, "SKILL.md"), tc.now)
 				if err := os.RemoveAll(filepath.Dir(skill)); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(filepath.Join(home, "notes"), filepath.Dir(skill)); err != nil {
+				if err := os.Symlink(notes, filepath.Dir(skill)); err != nil {
 					t.Skipf("needs symlink privileges: %v", err)
 				}
 			} else {

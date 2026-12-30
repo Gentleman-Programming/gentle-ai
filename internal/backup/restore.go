@@ -357,13 +357,13 @@ func (s RestoreService) restoreCompressed(manifest Manifest) error {
 	}
 
 	for _, entry := range manifest.Entries {
+		if leftToUser(entry.OriginalPath) {
+			continue
+		}
 		// All paths must be absolute and under an allowed root — both
 		// Existed and !Existed branches share the same containment check.
 		if !filepath.IsAbs(entry.OriginalPath) || !isPathUnderRoots(entry.OriginalPath, roots) {
 			return invalidOriginalPathErr(entry.OriginalPath, roots)
-		}
-		if leftToUser(entry.OriginalPath) {
-			continue
 		}
 
 		switch {
@@ -470,13 +470,13 @@ func (s RestoreService) restorePlain(manifest Manifest) error {
 	}
 
 	for _, entry := range manifest.Entries {
+		if leftToUser(entry.OriginalPath) {
+			continue
+		}
 		// All paths must be absolute and under an allowed root — both
 		// Existed and !Existed branches share the same containment check.
 		if !filepath.IsAbs(entry.OriginalPath) || !isPathUnderRoots(entry.OriginalPath, roots) {
 			return invalidOriginalPathErr(entry.OriginalPath, roots)
-		}
-		if leftToUser(entry.OriginalPath) {
-			continue
 		}
 
 		switch {

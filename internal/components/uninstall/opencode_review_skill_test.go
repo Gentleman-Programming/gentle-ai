@@ -44,8 +44,12 @@ func TestOpenCodeUninstallRemovesOnlyItsReviewSkill(t *testing.T) {
 			}
 			snapshots := &recordingSnapshotter{}
 			svc.snapshotter = snapshots
-			if _, err := svc.PartialUninstall([]model.AgentID{model.AgentOpenCode}, tc.components); err != nil {
+			result, err := svc.PartialUninstall([]model.AgentID{model.AgentOpenCode}, tc.components)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if noted := strings.Contains(strings.Join(result.ManualActions, "\n"), skill+" was not written by gentle-ai"); noted != (tc.userSkill != "") {
+				t.Errorf("manual actions = %q; want the kept user file named there only", result.ManualActions)
 			}
 			if tc.keeps {
 				if got := readTestFile(t, skill); got != want {
