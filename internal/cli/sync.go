@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/claude"
 	opencodeagent "github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agentguidance"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/agenthooks"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/communitytool"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/engram"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
@@ -2148,6 +2150,11 @@ func runSyncWithSelectionScope(homeDir string, selection model.Selection, scope 
 	result.ManualActions = append(result.ManualActions, rt.skippedActions...)
 	result.SkippedAgents = append(result.SkippedAgents, rt.skippedParts...)
 	result.ManualActions = append(result.ManualActions, rt.piCodeGraphActions...)
+	if scope == ScopeGlobal && containsAgent(agentIDs, model.AgentClaudeCode) {
+		for _, path := range agenthooks.MissingClaudeMomentumPins(claude.NewAdapter().SettingsPath(homeDir)) {
+			result.ManualActions = append(result.ManualActions, fmt.Sprintf("WARNING: Claude Code Momentum executable %q is missing. The personal hook was preserved; update its path in settings.json.", path))
+		}
+	}
 	if scope == ScopeGlobal && containsAgent(agentIDs, model.AgentPi) {
 		warning, inspectErr := inspectPiMCP(homeDir)
 		if inspectErr != nil {

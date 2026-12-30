@@ -165,6 +165,9 @@ Sync and uninstall recognize installer-generated absolute paths by the
 shell assignment, not a setting to enable Momentum. Unmarked quoted paths,
 including those prefixed with `command `, are personal pins. Update those
 paths yourself if you move the binary, including paths from earlier previews.
+Global Claude Code sync warns once per missing personal executable. It keeps
+the hook in place without installing a duplicate. Correct the path in
+`~/.claude/settings.json` and run sync again to clear the warning.
 
 Sync migrates legacy bare commands. An unfiltered `PostToolUse` command
 moves to the task filter without changing the coverage of neighboring hooks.

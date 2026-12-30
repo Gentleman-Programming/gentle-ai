@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
@@ -45,16 +46,69 @@ func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
 		return true
 	}
 	absolute, marked := strings.CutPrefix(command, managedPrefix)
-	return marked && canonicalMomentumPath(absolute)
+	return marked && canonicalMomentumPath(absolute) != ""
 }
 
-func canonicalMomentumPath(command string) bool {
+func canonicalMomentumPath(command string) string {
 	quoted, ok := strings.CutSuffix(command, "'"+momentumTail)
 	if !ok || !strings.HasPrefix(quoted, "'") {
-		return false
+		return ""
 	}
 	path := strings.ReplaceAll(quoted[1:], `'\''`, "'")
-	return installerCommand(path) == managedPrefix+command
+	if installerCommand(path) != managedPrefix+command {
+		return ""
+	}
+	return path
+}
+
+func personalMomentumPath(handler map[string]any) string {
+	if handler["type"] != "command" {
+		return ""
+	}
+	cmd, _ := handler["command"].(string)
+	return canonicalMomentumPath(strings.TrimPrefix(cmd, "command "))
+}
+
+// MissingClaudeMomentumPins reports absent personal executables without running them.
+func MissingClaudeMomentumPins(settings string) []string {
+	info, err := os.Lstat(settings)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		return nil
+	}
+	root, err := decodeHookSettings(data)
+	if err != nil {
+		return nil
+	}
+	hooks, _ := root["hooks"].(map[string]any)
+	paths := make(map[string]bool)
+	for event, entries := range hooks {
+		groups, _ := entries.([]any)
+		for _, raw := range groups {
+			group, _ := raw.(map[string]any)
+			if !MomentumGroupMatches(model.AgentClaudeCode, event, group) {
+				continue
+			}
+			handlers, _ := group["hooks"].([]any)
+			for _, entry := range handlers {
+				handler, _ := entry.(map[string]any)
+				if path := personalMomentumPath(handler); path != "" {
+					paths[path] = true
+				}
+			}
+		}
+	}
+	var missing []string
+	for path := range paths {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			missing = append(missing, path)
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }
 
 // MomentumGroupMatches distinguishes managed tool coverage from personal filters.
@@ -120,7 +174,7 @@ func reconcileMomentumHooks(hooks map[string]any, agent model.AgentID, command s
 						handler["command"] = command
 						changed = true
 					}
-				} else if matches && handler["type"] == "command" && canonicalMomentumPath(strings.TrimPrefix(old, "command ")) {
+				} else if matches && personalMomentumPath(handler) != "" {
 					// Unmarked absolute paths cover the event but are personal pins.
 					found = true
 				}
