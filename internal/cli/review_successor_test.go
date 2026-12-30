@@ -2,8 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,23 +10,27 @@ import (
 )
 
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
-	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false) })
-	t.Run("numeric token", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 30\n", false) })
-	t.Run("decimal", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 3.5\n", false) })
-	t.Run("deletion", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "", false) })
-	for _, tt := range []struct{ name, policy, before, after string }{
-		{"pure rename", "", "candidate\n", "candidate\n"},
-		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n"},
-		{"split reflow", "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n"},
-		{"adjacent edit", "", "candidate\nold\n", "candidate  \nnew\n"},
-		{"reflow and unrelated edit", "", "return sum(first,\n next,\n next, last)\n// unchanged\nlimit = 2\n", "return sum(first, next,\n next,\n last)\n// unchanged\nlimit = 3\n"},
-		{"duplicate", "", "candidate\nkeep\ncandidate\n", "corrected\nkeep\ncandidate\n"},
+	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false, "") })
+	t.Run("numeric token", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 30\n", false, "") })
+	t.Run("decimal", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 3.5\n", false, "") })
+	t.Run("deletion", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "", false, "") })
+	for _, tt := range []struct{ name, policy, before, after, moveTo string }{
+		{"pure rename", "", "candidate\n", "candidate\n", "moved.txt"},
+		{"rename and edit", "", "candidate\nold\n", "candidate\nnew\n", "moved.txt"},
+		{"rename and whitespace", "", "candidate\n", "candidate  \n", "moved.txt"},
+		{"comment after", "", "f(a, b)\ng()\n", "f(a,\nb)\n// comment\ng()\n", ""},
+		{"comment before", "", "f(a, b)\ng()\n", "// comment\nf(a,\nb)\ng()\n", ""},
+		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n", ""},
+		{"split reflow", "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n", ""},
+		{"adjacent edit", "", "candidate\nold\n", "candidate  \nnew\n", ""},
+		{"reflow and unrelated edit", "", "return sum(first,\n next,\n next, last)\n// unchanged\nlimit = 2\n", "return sum(first, next,\n next,\n last)\n// unchanged\nlimit = 3\n", ""},
+		{"duplicate", "", "candidate\nkeep\ncandidate\n", "corrected\nkeep\ncandidate\n", ""},
 	} {
-		t.Run(tt.name, func(t *testing.T) { checkFrozenSuccessor(t, tt.policy, tt.before, tt.after, true) })
+		t.Run(tt.name, func(t *testing.T) { checkFrozenSuccessor(t, tt.policy, tt.before, tt.after, true, tt.moveTo) })
 	}
 }
 
-func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool) {
+func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool, moveTo string) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
@@ -39,15 +41,13 @@ func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool)
 	binding := ReviewFacadeStartResult{LineageID: start.LineageID, TargetIdentity: start.RepositoryContext.TargetIdentity, SelectedLenses: start.SelectedLenses}
 	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains " + strings.Split(before, "\n")[0]}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
 	captureCLIReviewerResultWithFindings(t, repo, binding, 0, []facadeFinding{finding}, &bytes.Buffer{})
-	switch after {
-	case "":
-		if err := os.Rename(filepath.Join(repo, "tracked.txt"), filepath.Join(t.TempDir(), "tracked.txt")); err != nil {
-			t.Fatal(err)
-		}
-	case before:
-		runReviewCLIGit(t, repo, "mv", "tracked.txt", "moved.txt")
-	default:
+	if after == "" {
+		runReviewCLIGit(t, repo, "rm", "--", "tracked.txt")
+	} else {
 		writeReviewStartCandidate(t, repo, "tracked.txt", after, 0o644)
+		if moveTo != "" {
+			runReviewCLIGit(t, repo, "mv", "tracked.txt", moveTo)
+		}
 	}
 	runReviewCLIGit(t, repo, "commit", "-am", "fix")
 	mustWriteFile(t, path, []byte("replacement"))
