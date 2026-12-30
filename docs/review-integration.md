@@ -175,8 +175,8 @@ rerun STATUS with the same lineage and target selector, adding `--untracked-scop
 
 #### Unknown causality: one ordinary successor
 
-After an `unknown_causality` closure, apply a new fix and repeat the **bound v2 STATUS** with the same selectors. A substantive change to an unknown or corroborated finding’s original lines can offer `review.start`, not maintenance. Follow its returned STATUS. The successor name binds the predecessor revision; the original authority remains escalated.
-Unchanged bytes, whitespace alone, unrelated edits and repeat attempts do not qualify. Run the returned START unchanged: it checks the live candidate and predecessor revision, then inherits the frozen request without reopening its file. Do not append `--request-context` or change the consent, escalation, or lens selection. Replay the same tokens to resume. Never turn a stop into a selectorless retry. Explicit recovery remains separate.
+After an `unknown_causality` closure, verify a fix and repeat the **bound v2 STATUS** with the same selectors. A different candidate tree and identity can offer one ordinary `review.start`, not maintenance. The provider checks for change, not correctness: even formatting or an unrelated edit can spend the single attempt. Only the new review judges the fix. An unchanged candidate or a second successor stops.
+The successor name binds the predecessor revision; the original authority remains escalated. Run the returned START unchanged: it checks the live candidate and predecessor revision, then inherits the frozen request without reopening its file. Do not append `--request-context` or change the consent, escalation, or lens selection. Replay the same tokens to resume. Never turn a stop into a selectorless retry. Explicit recovery remains separate.
 
 #### Native recovery for an explicitly selected lineage
 

@@ -41,11 +41,10 @@ func reviewUnknownSuccessor(ctx context.Context, root, lineage, revision string,
 	if err != nil || consumed {
 		return "", nil, err
 	}
-	builder := reviewtransaction.SnapshotBuilder{Repo: root}
-	changed, err := builder.ChangedEscalationFinding(ctx, record.State, live)
-	if err != nil || !changed {
-		return "", nil, err
+	if !record.State.HasChangedSuccessorCandidate(live) {
+		return "", nil, nil
 	}
+	builder := reviewtransaction.SnapshotBuilder{Repo: root}
 	assessment, err := builder.AssessSnapshotRisk(ctx, live)
 	if err != nil {
 		return "", nil, err

@@ -10,52 +10,26 @@ import (
 )
 
 func TestReviewUnknownCausalitySuccessorWithFrozenRequest(t *testing.T) {
-	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "corrected\n", false, "") })
-	t.Run("numeric token", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 30\n", false, "") })
-	t.Run("identifier", func(t *testing.T) { checkFrozenSuccessor(t, "", "return err\n", "return errNotFound\n", false, "") })
-	t.Run("decimal", func(t *testing.T) { checkFrozenSuccessor(t, "", "return 3\n", "return 3.5\n", false, "") })
-	t.Run("deletion", func(t *testing.T) { checkFrozenSuccessor(t, "", "candidate\n", "", false, "") })
-	for _, tt := range []struct{ name, policy, before, after, moveTo string }{
-		{"pure rename", "", "candidate\n", "candidate\n", "moved.txt"},
-		{"rename and edit", "", "candidate\nold\n", "candidate\nnew\n", "moved.txt"},
-		{"rename and whitespace", "", "candidate\n", "candidate  \n", "moved.txt"},
-		{"member reflow", "", "const value = item1.price;\n", "const value = item1\n .price;\n// comment\n", ""},
-		{"moved member", "", "const value = item1.price;\n", "const value = item1 .price;\n", "moved.txt"},
-		{"comment after", "", "f(a, b)\ng()\n", "f(a,\nb)\n// comment\ng()\n", ""},
-		{"comment before", "", "f(a, b)\ng()\n", "// comment\nf(a,\nb)\ng()\n", ""},
-		{"custom policy", writeRequestContextFile(t, "custom policy"), "candidate\n", "corrected\n", ""},
-		{"split reflow", "", "return f(a,\n    b,\n    b, c)\n", "return f(a, b,\n    b,\n    c)\n", ""},
-		{"adjacent edit", "", "candidate\nold\n", "candidate  \nnew\n", ""},
-		{"reflow and unrelated edit", "", "return sum(first,\n next,\n next, last)\n// unchanged\nlimit = 2\n", "return sum(first, next,\n next,\n last)\n// unchanged\nlimit = 3\n", ""},
-		{"duplicate", "", "candidate\nkeep\ncandidate\n", "corrected\nkeep\ncandidate\n", ""},
-	} {
-		t.Run(tt.name, func(t *testing.T) { checkFrozenSuccessor(t, tt.policy, tt.before, tt.after, true, tt.moveTo) })
-	}
+	t.Run("default policy", func(t *testing.T) { checkFrozenSuccessor(t, "") })
+	t.Run("custom policy", func(t *testing.T) { checkFrozenSuccessor(t, writeRequestContextFile(t, "custom policy")) })
 }
 
-func checkFrozenSuccessor(t *testing.T, policy, before, after string, stop bool, moveTo string) {
+func checkFrozenSuccessor(t *testing.T, policy string) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	base := strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD"))
-	writeReviewStartCandidate(t, repo, "tracked.txt", before, 0o644)
+	writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
 	runReviewCLIGit(t, repo, "commit", "-am", "candidate")
 	path := writeRequestContextFile(t, requestContextFixture)
 	start := runNegotiatedReviewStartWith(t, repo, "with-request", "--base-ref", base, "--policy", policy, "--request-context", path, "--lenses", "risk", "--lenses-reason", "scope", "--escalate-item", "2", "--escalate-reason", "authority")
 	binding := ReviewFacadeStartResult{LineageID: start.LineageID, TargetIdentity: start.RepositoryContext.TargetIdentity, SelectedLenses: start.SelectedLenses}
-	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains " + strings.Split(before, "\n")[0]}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
+	finding := facadeFinding{Location: "tracked.txt:1", Severity: "CRITICAL", Claim: "wrong value", ProofRefs: []string{"tracked.txt:1 contains candidate"}, EvidenceClass: reviewtransaction.EvidenceDeterministic, CausalDisposition: reviewtransaction.CausalUnknown}
 	captureCLIReviewerResultWithFindings(t, repo, binding, 0, []facadeFinding{finding}, &bytes.Buffer{})
-	if after == "" {
-		runReviewCLIGit(t, repo, "rm", "--", "tracked.txt")
-	} else {
-		writeReviewStartCandidate(t, repo, "tracked.txt", after, 0o644)
-		if moveTo != "" {
-			runReviewCLIGit(t, repo, "mv", "tracked.txt", moveTo)
-		}
-	}
+	writeReviewStartCandidate(t, repo, "tracked.txt", "corrected\n", 0o644)
 	runReviewCLIGit(t, repo, "commit", "-am", "fix")
 	mustWriteFile(t, path, []byte("replacement"))
 	status := continuationProbeStatus(t, []string{"status", "--cwd", repo, "--lineage", start.LineageID, "--contract", ReviewIntegrationContractV2, "--next-transition", "--base-ref", base, "--committed-only"})
-	if stop {
+	if policy != "" {
 		if status.NextTransition.Kind != "stop" || status.NextTransition.Execute != nil {
 			t.Fatalf("unexpected successor: %+v", status.NextTransition)
 		}
@@ -96,9 +70,12 @@ func TestReviewUnknownCausalitySuccessor(t *testing.T) {
 		args := []string{"status", "--cwd", repo, "--lineage", lineage, "--contract", ReviewIntegrationContractV2, "--next-transition"}
 		return continuationProbeStatus(t, append(args, extra...))
 	}
-	for _, body := range []string{"candidate\n", "candidate\nunrelated\n", "candidate  \n", "candi\ndate\n"} {
-		if next := status(body).NextTransition; next.Kind != "stop" || next.Execute != nil {
-			t.Errorf("%q: want stop, got %s", body, next.ReasonCode)
+	if next := status("candidate\n").NextTransition; next.Kind != "stop" || next.Execute != nil {
+		t.Fatalf("unchanged candidate: %+v", next)
+	}
+	for _, body := range []string{"candidate\nunrelated\n", "candidate  \n", "candi\ndate\n"} {
+		if next := status(body).NextTransition; next.Execute == nil || next.Execute.Operation != "review.start" {
+			t.Errorf("%q: changed candidate must receive an ordinary review, got %s", body, next.ReasonCode)
 		}
 	}
 	stale := status("occupied\n")
@@ -109,7 +86,7 @@ func TestReviewUnknownCausalitySuccessor(t *testing.T) {
 	if next := status("occupied\n").NextTransition; next.Kind != "stop" {
 		t.Errorf("bypassed existing review: %+v", next)
 	}
-	const fixed = "corrected\n"
+	const fixed = "candidate  \n"
 	if next := status(fixed, "--recovery-successor-lineage", "manual").NextTransition; next.Execute == nil || next.Execute.Operation != "review.recover" {
 		t.Fatalf("manual recovery lost: %+v", next)
 	}
