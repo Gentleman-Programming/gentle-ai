@@ -99,10 +99,12 @@ func installCodexTelemetry(homeDir string, adapter agents.Adapter, write func(st
 		if file.data == nil {
 			continue
 		}
+		var wr filemerge.WriteResult
 		if file.path == configPath {
 			// Codex can change trust or plan settings while hooks are being written.
 			// Merge against the latest bytes rather than restoring the old snapshot.
-			current, err := readCodexFile(configPath, "config")
+			var current []byte
+			current, err = readCodexFile(configPath, "config")
 			if err != nil {
 				return result, err
 			}
@@ -115,8 +117,10 @@ func installCodexTelemetry(homeDir string, adapter agents.Adapter, write func(st
 					continue
 				}
 			}
+			wr, err = filemerge.WriteFileAtomicIfUnchanged(file.path, current, file.data, file.mode)
+		} else {
+			wr, err = write(file.path, file.data, file.mode)
 		}
-		wr, err := write(file.path, file.data, file.mode)
 		if wr.Changed {
 			result.Changed = true
 			result.Files = append(result.Files, file.path)

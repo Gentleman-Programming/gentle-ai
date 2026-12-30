@@ -90,7 +90,14 @@ type WriteResult struct {
 // rollback and journalling decisions come from the writer rather than from a
 // guess at each call site (#1676).
 func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult, error) {
-	return writeFileAtomic(path, content, perm, false)
+	return writeFileAtomic(path, content, perm, false, nil)
+}
+
+// WriteFileAtomicIfUnchanged checks the expected input immediately before rename.
+// A nil input means the file must still be absent. This detects edits during
+// preparation and staging, not writers racing the final rename itself.
+func WriteFileAtomicIfUnchanged(path string, expected, content []byte, perm fs.FileMode) (WriteResult, error) {
+	return writeFileAtomic(path, content, perm, false, &expected)
 }
 
 // WriteFileAtomicMode replaces path with content and always applies perm,
@@ -100,10 +107,10 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 // file's permission bits; same bytes and same mode report Changed=false.
 // Use WriteFileAtomic instead unless the caller owns the target mode outright.
 func WriteFileAtomicMode(path string, content []byte, perm fs.FileMode) (WriteResult, error) {
-	return writeFileAtomic(path, content, perm, true)
+	return writeFileAtomic(path, content, perm, true, nil)
 }
 
-func writeFileAtomic(path string, content []byte, perm fs.FileMode, forceMode bool) (WriteResult, error) {
+func writeFileAtomic(path string, content []byte, perm fs.FileMode, forceMode bool, expected *[]byte) (WriteResult, error) {
 	if perm == 0 {
 		// A forced zero mode comes from a recorded mode (restore paths); never
 		// widen it past owner-only. An omitted mode for a new file keeps 0644.
@@ -133,7 +140,7 @@ func writeFileAtomic(path string, content []byte, perm fs.FileMode, forceMode bo
 		perm = ExistingFileMode(path, perm)
 	}
 
-	landed, _, err := replaceDurably(path, bytes.NewReader(content), perm)
+	landed, _, err := replaceDurably(path, bytes.NewReader(content), perm, expected)
 	result := WriteResult{Changed: landed, Created: created && landed}
 	if err != nil {
 		return result, err
@@ -234,7 +241,7 @@ type StreamResult struct {
 // caller owns any size policy: check StreamResult.Bytes and remove path if the
 // result is unacceptable.
 func WriteStreamAtomic(path string, src io.Reader, perm fs.FileMode) (StreamResult, error) {
-	_, result, err := replaceDurably(path, src, perm)
+	_, result, err := replaceDurably(path, src, perm, nil)
 	return result, err
 }
 
@@ -250,7 +257,7 @@ func WriteStreamAtomic(path string, src io.Reader, perm fs.FileMode) (StreamResu
 // err is non-nil: publication happens before the last failure point, so a caller
 // that reads "error" as "nothing happened" is wrong in exactly that window
 // (#1676).
-func replaceDurably(path string, src io.Reader, perm fs.FileMode) (landed bool, result StreamResult, err error) {
+func replaceDurably(path string, src io.Reader, perm fs.FileMode, expected *[]byte) (landed bool, result StreamResult, err error) {
 	if perm == 0 {
 		perm = 0o644
 	}
@@ -299,6 +306,15 @@ func replaceDurably(path string, src io.Reader, perm fs.FileMode) (landed bool, 
 		return false, StreamResult{}, fmt.Errorf("close temp file for %q: %w", path, err)
 	}
 
+	if expected != nil {
+		current, err := readComparableFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			return false, StreamResult{}, err
+		}
+		if os.IsNotExist(err) != (*expected == nil) || !bytes.Equal(current, *expected) {
+			return false, StreamResult{}, fmt.Errorf("refuse to overwrite concurrent edit to %q", path)
+		}
+	}
 	if err := renameFn(tmpPath, path); err != nil {
 		return false, StreamResult{}, fmt.Errorf("replace %q atomically: %w", path, err)
 	}
