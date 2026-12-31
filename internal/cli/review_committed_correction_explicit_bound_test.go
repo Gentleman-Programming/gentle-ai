@@ -134,6 +134,87 @@ func TestExplicitCommittedRangeStatusPreservesFrozenUntrackedExclusion(t *testin
 	}
 }
 
+// TestCommittedCorrectionRecoveryPreservesFrozenUntrackedExclusion covers the
+// #6058 report made after the correction commit. A commit that adds a path the
+// correction cannot admit routes the bound STATUS to recovery. That recovery
+// must be reachable without a second untracked declaration, because
+// that recovery rebuilds from HEAD and never carries untracked files.
+func TestCommittedCorrectionRecoveryPreservesFrozenUntrackedExclusion(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	const lineage = "committed-range-correction-recovery-6058"
+	writeUndeclaredWorkspaceFile(t, repo, "unrelated-scratch.txt", "local-only notes\n", 0o644)
+	digest, _ := intendedUntrackedSelection(t, intendedUntrackedStatus(t, repo))
+	closure := closeCommittedBaseDiffLineageIntoCorrectionRequired(t, repo, lineage,
+		"--untracked-scope=exclude", "--expected-untracked-inventory="+digest)
+	if closure == nil || closure.StatusContinuation == nil {
+		t.Fatalf("final capture closure = %#v, want the bound review.status continuation", closure)
+	}
+	continuation := []string{strings.TrimPrefix(closure.StatusContinuation.Operation, "review.")}
+	for _, argument := range closure.StatusContinuation.Arguments {
+		continuation = append(continuation, argument.Token)
+	}
+	boundStatus := func(args []string) ReviewTargetStatusResult {
+		t.Helper()
+		var output bytes.Buffer
+		if err := RunReview(args, &output); err != nil {
+			t.Fatalf("bound STATUS: %v\n%s", err, output.String())
+		}
+		var status ReviewTargetStatusResult
+		decodeStrictReviewJSON(t, output.Bytes(), &status)
+		return status
+	}
+
+	plan := boundStatus(continuation).NextTransition
+	if plan == nil || plan.ReasonCode != "correction_plan_required" || plan.Collect == nil {
+		t.Fatalf("pre-plan transition = %#v, want correction_plan_required", plan)
+	}
+	if err := RunReviewCaptureCorrectionPlan(append(reviewTransitionInputTokens(t, repo, plan.Collect.Inputs[0]), "--correction-lines=2"), &bytes.Buffer{}); err != nil {
+		t.Fatalf("capture the correction plan: %v", err)
+	}
+	if waiting := boundStatus(continuation).NextTransition; waiting == nil || waiting.ReasonCode != "corrected_candidate_unavailable" {
+		t.Fatalf("pre-commit transition = %#v, want corrected_candidate_unavailable", waiting)
+	}
+
+	writeReviewStartCandidate(t, repo, "candidate.go", "package candidate\n\nfunc value() int { return 2 }\n", 0o644)
+	writeUndeclaredWorkspaceFile(t, repo, "checks-regression.txt", "value is 2\n", 0o644)
+	runReviewCLIGit(t, repo, "add", "candidate.go", "checks-regression.txt")
+	runReviewCLIGit(t, repo, "commit", "-qm", "correct the candidate")
+	before := loadCompactReviewRecordForTest(t, repo, lineage)
+
+	status := boundStatus(continuation)
+	if status.Authority == nil || status.Authority.LineageID != lineage || status.Authority.Revision != before.Revision ||
+		status.Action != reviewtransaction.TargetStatusActionRecover || status.ActionDisposition != reviewtransaction.RecoveryScopeChanged ||
+		status.NextTransition == nil || status.NextTransition.Execute == nil || status.NextTransition.Execute.Operation != "review.recover" {
+		t.Fatalf("post-commit bound STATUS = action %q/%q authority %#v transition %#v, want review.recover for the same lineage",
+			status.Action, status.ActionDisposition, status.Authority, status.NextTransition)
+	}
+	selectorless := negotiatedReviewStatusForLineage(t, repo, lineage)
+	if selectorless.TargetIdentity != status.TargetIdentity || selectorless.NextTransition == nil ||
+		selectorless.NextTransition.ReasonCode != status.NextTransition.ReasonCode {
+		t.Fatalf("selectorless = %q %#v, explicit = %q %#v, want identical routing",
+			selectorless.TargetIdentity, selectorless.NextTransition, status.TargetIdentity, status.NextTransition)
+	}
+
+	// The offered recovery must run as issued, with the scratch file present.
+	executeSelectorTransition(t, repo, status)
+}
+
+// A workspace recovery can carry untracked files, so it must keep asking.
+func TestWorkspaceCorrectionRecoveryStillAsksForUntrackedSelection(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	lineage := closeReviewLineageIntoCorrectionRequired(t, repo, "workspace-recovery-6058")
+	writeUndeclaredWorkspaceFile(t, repo, "unrelated.md", "tracked extra\n", 0o644)
+	runReviewCLIGit(t, repo, "add", "unrelated.md")
+	writeUndeclaredWorkspaceFile(t, repo, "scratch.txt", "local-only notes\n", 0o644)
+	status := negotiatedReviewStatusForLineage(t, repo, lineage)
+	if status.Action != reviewtransaction.TargetStatusActionRecover || status.NextTransition == nil ||
+		status.NextTransition.ReasonCode != "intended_untracked_selection_required" {
+		t.Fatalf("workspace recovery = %q %#v, want an untracked selection", status.Action, status.NextTransition)
+	}
+}
+
 // replaceReviewStatusBaseRef rewrites the committed selector of one STATUS
 // invocation, so a test can replay the same bound continuation under a
 // different spelling of the base range.

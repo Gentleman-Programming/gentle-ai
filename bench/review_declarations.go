@@ -7,6 +7,7 @@ var coreJourneyReviewModes = map[string]ReviewPrecondition{
 	"j3565-skill-registry-dot-cwd":                                              reviewUntouched,
 	"j4772-committed-correction-dirty-commit":                                   reviewOptedIn,
 	"j4773-committed-correction-dirty-amend":                                    reviewOptedIn,
+	"j6058-committed-correction-new-path-recovers":                              reviewOptedIn,
 	"j01-docs-happy-path":                                                       reviewOptedIn,
 	"j03-kill-switch":                                                           reviewUntouched,
 	"j04-size-does-not-escalate":                                                reviewOptedIn,

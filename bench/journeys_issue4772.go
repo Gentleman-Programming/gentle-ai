@@ -31,7 +31,50 @@ func issue4772Journeys() []Journey {
 			},
 		})
 	}
-	return journeys
+	// #6058 after the correction commit: a commit that adds a path the correction
+	// cannot admit routes to recovery, which must not ask again about untracked
+	// files that the committed range already excluded.
+	return append(journeys, Journey{
+		ID:     "j6058-committed-correction-new-path-recovers",
+		Review: reviewOptedIn,
+		Title:  "Committed correction that adds a path recovers beside an unrelated untracked file",
+		Source: "#6058 frozen untracked exclusion after the correction commit",
+		Steps: []Step{
+			{Name: "fixture: public Codex committed candidate", Fixture: issue4772Fixture},
+			{Name: "execute exact negotiated committed START", Requires: statusCapability, Composite: issue3748StartCodexReview},
+			{Name: "capture public provider blocker", Requires: issue3748CodexCaptureCapability, Composite: issue3748CaptureCodexBlocker},
+			{Name: "capture the plan beside an unrelated untracked file", Requires: captureCorrectionPlanCapability, Composite: issue4772Plan},
+			{Name: "fixture: correction commit adds a path outside the reviewed scope", Fixture: issue6058Commit},
+			{Name: "bound STATUS offers recovery for the same lineage and it runs", Requires: statusCapability, Composite: issue6058Recover},
+		},
+	})
+}
+
+func issue6058Commit(s *Sandbox) error {
+	if err := s.write(filepath.Join(s.Repo, "candidate.go"), "package candidate\n\nfunc value() int {\n\treturn 2\n}\n"); err != nil {
+		return err
+	}
+	if err := s.write(filepath.Join(s.Repo, "checks-regression.txt"), "value is 2\n"); err != nil {
+		return err
+	}
+	if err := s.git(s.Repo, "add", "candidate.go", "checks-regression.txt"); err != nil {
+		return err
+	}
+	return s.git(s.Repo, "commit", "-qm", "correct candidate and add a check")
+}
+
+func issue6058Recover(r *journeyRun) error {
+	status, err := issue3748Status(r)
+	if err != nil {
+		return err
+	}
+	if status.Authority.LineageID != issue3748CodexLineage || status.Authority.State != "correction_required" ||
+		status.NextTransition.Kind != "execute" || status.NextTransition.Execute.Operation != "review.recover" {
+		return fmt.Errorf("post-commit bound STATUS = authority=%+v transition=%+v, want review.recover for the same lineage (#6058)",
+			status.Authority, status.NextTransition)
+	}
+	_, err = runPrintedTransition(r, status)
+	return err
 }
 
 func issue4772Fixture(s *Sandbox) error {
