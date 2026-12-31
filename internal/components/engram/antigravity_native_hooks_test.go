@@ -123,6 +123,7 @@ func TestRemoveManagedAntigravityPluginAssetRecognizesNativeHooks(t *testing.T) 
 		{"windows path", nativeAntigravityHooksForTest(t, `C:\Users\a & b\engram.exe`), true},
 		{"other timeout", bytes.Replace(posix, []byte("10"), []byte("20"), 1), false},
 		{"events with different binaries", bytes.Replace(posix, []byte("/opt"), []byte("/usr"), 1), false},
+		{"quoted wrapper", bytes.ReplaceAll(posix, []byte(`\"/opt`), []byte(`\"/usr/bin/env\" ENGRAM_PORT=7438 \"/opt`)), false},
 		{"appended command", []byte(strings.Replace(string(posix), "session-start", "session-start; date", 1)), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -322,7 +322,8 @@ func isAntigravityEngramNativeHooksJSON(content []byte) bool {
 		return false
 	}
 	path := strings.TrimPrefix(strings.TrimSuffix(start[0].Command, antigravitySessionStartCommand), `"`)
-	return bytes.Equal(content, antigravityEngramNativeHooksJSON(path))
+	// Install never writes a path with quotes: they mean an edited command.
+	return !strings.Contains(path, `"`) && bytes.Equal(content, antigravityEngramNativeHooksJSON(path))
 }
 
 // antigravityEngramHooksFor selects the hooks for engramCommand: the native
