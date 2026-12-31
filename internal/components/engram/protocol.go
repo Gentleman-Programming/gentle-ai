@@ -21,6 +21,10 @@ const engramProtocolAssetPath = "engram/protocol.md"
 // channel that makes slimming the Claude Code CLAUDE.md section safe.
 const engramProtocolVersionFloor = "1.4.0"
 
+// antigravityHooksVersionFloor is the first engram version with the
+// `engram hook antigravity-*` commands.
+const antigravityHooksVersionFloor = "3.10.0"
+
 // engramVersionPattern anchors the entire (trimmed) version string to the
 // exact `engram version` output shape: an optional "engram " prefix, an
 // optional "v" prefix, then bare "X.Y.Z" — nothing more. This intentionally
@@ -85,13 +89,13 @@ func IsVerifiedSlimAdapter(agent model.AgentID, version string) bool {
 	if agent != model.AgentClaudeCode {
 		return false
 	}
-	return engramVersionMeetsFloor(version)
+	return engramVersionMeetsFloor(version, engramProtocolVersionFloor)
 }
 
-// engramVersionMeetsFloor reports whether version is >= engramProtocolVersionFloor.
+// engramVersionMeetsFloor reports whether version is >= floor.
 // It tolerates raw VerifyVersion() output such as "engram 1.18.0" and returns
-// false for empty, unknown, or unparseable input (safe default: full).
-func engramVersionMeetsFloor(version string) bool {
+// false for empty, unknown, or unparseable input (the callers' safe default).
+func engramVersionMeetsFloor(version, floor string) bool {
 	match := engramVersionPattern.FindStringSubmatch(strings.TrimSpace(version))
 	if match == nil {
 		return false
@@ -101,7 +105,7 @@ func engramVersionMeetsFloor(version string) bool {
 	minor, _ := strconv.Atoi(match[2])
 	patch, _ := strconv.Atoi(match[3])
 
-	floorMatch := engramVersionPattern.FindStringSubmatch(engramProtocolVersionFloor)
+	floorMatch := engramVersionPattern.FindStringSubmatch(floor)
 	floorMajor, _ := strconv.Atoi(floorMatch[1])
 	floorMinor, _ := strconv.Atoi(floorMatch[2])
 	floorPatch, _ := strconv.Atoi(floorMatch[3])

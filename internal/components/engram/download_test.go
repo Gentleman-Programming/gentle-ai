@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(os.Getenv("GO_ENV_RECORD"), []byte(data), 0o600)
 		os.Exit(0)
 	}
+	// Injection asks the configured Engram for its version: never run a real one.
+	runVersionCommand = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("engram version not available in tests")
+	}
 	os.Exit(m.Run())
 }
 

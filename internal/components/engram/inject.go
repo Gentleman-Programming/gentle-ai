@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -241,12 +242,12 @@ const antigravityEngramPluginJSON = `{
 const antigravityEngramToolsMessage = "CRITICAL FIRST ACTION — Ensure these Engram MCP tools are available before responding: mem_save, mem_search, mem_context, mem_session_summary, mem_session_start, mem_session_end, mem_get_observation, mem_suggest_topic_key, mem_capture_passive, mem_save_prompt, mem_update, mem_current_project, mem_judge. When available, also load/select optional mem_review for memory lifecycle review; if mem_review is unavailable, continue with the required tools above. If Antigravity defers MCP tools, load/select these tools from the engram MCP server first. Loading tools never resolves the project: before any initial mem_context, follow the Engram startup protocol (call mem_current_project and apply its workspace, ambiguous, and no-project checks), then pass only the resolved project to mem_context when the user asks about prior work or the session needs project memory."
 
 // antigravityEngramHookTimeout is the explicit handler timeout in agy's hook
-// shape {type, command, timeout}; the hook only prints a static message.
+// shape {type, command, timeout}.
 const antigravityEngramHookTimeout = 10
 
 // antigravityEngramHooksJSON registers the Engram guidance as a SessionStart
 // hook, so agy injects it once per session instead of before every model call
-// (#5895).
+// (#5895). It serves an Engram older than antigravityHooksVersionFloor.
 func antigravityEngramHooksJSON() []byte {
 	return antigravityEngramHooksJSONFor("SessionStart", antigravityEngramHookTimeout)
 }
@@ -283,6 +284,70 @@ func antigravityEngramHooksJSONFor(event string, timeout int) []byte {
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return append(b, '\n')
+}
+
+// antigravityEngramNativeHooksJSON hands both agy events to the Engram binary
+// at path, which registers the session, injects its ID and the memory protocol,
+// and keeps the prompts.
+func antigravityEngramNativeHooksJSON(path string) []byte {
+	handler := func(command string) []any {
+		return []any{map[string]any{
+			"type":    "command",
+			"command": `"` + path + command,
+			"timeout": antigravityEngramHookTimeout,
+		}}
+	}
+	b, _ := json.MarshalIndent(map[string]any{
+		"gentle-ai-engram-tools": map[string]any{
+			"SessionStart":  handler(antigravitySessionStartCommand),
+			"PreInvocation": handler(`" hook antigravity-pre-invocation`),
+		},
+	}, "", "  ")
+	return append(b, '\n')
+}
+
+// antigravitySessionStartCommand follows the quoted binary path.
+const antigravitySessionStartCommand = `" hook antigravity-session-start`
+
+// antigravityHookPathPattern matches the binary paths install writes in the
+// native hooks: absolute, in POSIX or Windows syntax, and without characters
+// that sh or cmd.exe expand inside double quotes. Any other is a user's edit.
+var antigravityHookPathPattern = regexp.MustCompile("^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)[^\"$`%]*$")
+
+// isAntigravityEngramNativeHooksJSON reports whether content is exactly the
+// native hooks for whatever binary path it carries.
+func isAntigravityEngramNativeHooksJSON(content []byte) bool {
+	var root map[string]map[string][]struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal(content, &root); err != nil {
+		return false
+	}
+	start := root["gentle-ai-engram-tools"]["SessionStart"]
+	if len(start) != 1 {
+		return false
+	}
+	path := strings.TrimPrefix(strings.TrimSuffix(start[0].Command, antigravitySessionStartCommand), `"`)
+	return antigravityHookPathPattern.MatchString(path) && bytes.Equal(content, antigravityEngramNativeHooksJSON(path))
+}
+
+// antigravityEngramHooksFor selects the hooks for engramCommand: the native
+// ones when that binary has them, the static message otherwise. It asks the
+// binary itself, because a preserved command can name another one than the
+// Engram the caller installed or detected.
+func antigravityEngramHooksFor(engramCommand string) []byte {
+	path := engramCommand
+	if filepath.Base(path) == path {
+		path, _ = EngramLookPath(path)
+	}
+	if !filepath.IsAbs(path) || !antigravityHookPathPattern.MatchString(path) || (runtime.GOOS != "windows" && strings.Contains(path, `\`)) {
+		return antigravityEngramHooksJSON()
+	}
+	version, _ := VerifyVersionCommand(path)
+	if !engramVersionMeetsFloor(version, antigravityHooksVersionFloor) {
+		return antigravityEngramHooksJSON()
+	}
+	return antigravityEngramNativeHooksJSON(path)
 }
 
 func mustJSONString(v any) string {
@@ -525,7 +590,7 @@ func installAntigravityEngramPlugin(homeDir, engramCommand string) (bool, []stri
 	assets := []pluginAsset{
 		{path: filepath.Join(pluginDir, "plugin.json"), content: []byte(antigravityEngramPluginJSON)},
 		{path: filepath.Join(pluginDir, "mcp_config.json"), content: engramOverlayJSON(model.AgentAntigravity, engramCommand)},
-		{path: filepath.Join(pluginDir, "hooks.json"), content: antigravityEngramHooksJSON()},
+		{path: filepath.Join(pluginDir, "hooks.json"), content: antigravityEngramHooksFor(engramCommand)},
 	}
 
 	// #1635 UNIT2: capture the exact before-image of every plugin asset —

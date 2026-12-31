@@ -37,7 +37,7 @@ func TestEngramVersionMeetsFloor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := engramVersionMeetsFloor(tt.version); got != tt.want {
+			if got := engramVersionMeetsFloor(tt.version, engramProtocolVersionFloor); got != tt.want {
 				t.Fatalf("engramVersionMeetsFloor(%q) = %v, want %v", tt.version, got, tt.want)
 			}
 		})
