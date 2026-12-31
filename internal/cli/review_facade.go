@@ -1273,10 +1273,14 @@ func runReviewStatus(ctx context.Context, args []string, stdout io.Writer) error
 			// rejected candidate, but only the initial snapshot names the range.
 			frozenEmptyTarget = &frozenCommittedEscalation.State.InitialSnapshot
 		}
-		// guard:population committed-correction-frozen-exclusion too-loose: only a current, stop-routed target of the bound lineage with the same kind, base, projection, and empty selection can reuse the exclusion. Validator rejection still requires the exact committed candidate above; recovery does not inherit the exclusion.
+		committedCorrectionRecovery := native.State == reviewtransaction.StateCorrectionRequired &&
+			native.Action == reviewtransaction.TargetStatusActionRecover && native.ActionDisposition == reviewtransaction.RecoveryScopeChanged &&
+			native.Projection.Kind == reviewtransaction.TargetBaseDiff
+		// guard:population committed-correction-frozen-exclusion too-loose: only a current target of the bound lineage with the same kind, base, projection, and empty selection can reuse the exclusion, and only when routed to stop or, for a committed-range correction, to scope-changed recovery, which rebuilds from HEAD and never carries untracked files. Validator rejection still requires the exact committed candidate above and a stop; workspace recovery does not inherit the exclusion.
 		if frozenEmptyTarget != nil && !intendedScope.Declared &&
 			native.Applicability == reviewtransaction.TargetApplicabilityCurrent &&
-			native.LineageID == requestedLineage && native.Action == reviewtransaction.TargetStatusActionStop &&
+			native.LineageID == requestedLineage &&
+			(native.Action == reviewtransaction.TargetStatusActionStop || committedCorrectionRecovery) &&
 			native.Projection.Kind == frozenEmptyTarget.Kind &&
 			native.Projection.BaseTree == frozenEmptyTarget.BaseTree &&
 			native.Projection.Projection == frozenEmptyTarget.Projection &&
