@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
@@ -70,6 +71,38 @@ func TestRunSyncAntigravityReportsOnlyWrittenPluginFiles(t *testing.T) {
 	}
 	if !containsPath(third.ChangedFiles, plugin[2]) || containsPath(third.ChangedFiles, plugin[0]) {
 		t.Fatalf("third sync ChangedFiles = %v, want only the rewritten %q among plugin assets", third.ChangedFiles, plugin[2])
+	}
+}
+
+// TestRunSyncAntigravityHooksFollowEngramUpdate syncs after Engram is updated
+// and after it is downgraded: only then do the plugin's hooks change.
+func TestRunSyncAntigravityHooksFollowEngramUpdate(t *testing.T) {
+	home := setupAntigravitySyncHome(t)
+	restoreVersion := verifyEngramVersion
+	t.Cleanup(func() { verifyEngramVersion = restoreVersion })
+	hooks := engram.AntigravityPluginAssetPaths(home)[2]
+
+	for _, step := range []struct {
+		version         string
+		native, changed bool
+	}{
+		{"engram 3.9.0", false, true},
+		{"engram 3.10.0", true, true},
+		{"engram 3.10.0", true, false},
+		{"engram 3.9.0", false, true},
+	} {
+		verifyEngramVersion = func() (string, error) { return step.version, nil }
+		result, err := RunSync([]string{"--agents", "antigravity"})
+		if err != nil {
+			t.Fatalf("RunSync(%s) error = %v", step.version, err)
+		}
+		got := readTextFile(t, hooks)
+		if strings.Contains(got, `engram\" hook antigravity-session-start`) != step.native || strings.Contains(got, "printf") == step.native {
+			t.Fatalf("%s: native hooks want %v; got:\n%s", step.version, step.native, got)
+		}
+		if containsPath(result.ChangedFiles, hooks) != step.changed {
+			t.Fatalf("%s: ChangedFiles = %v, want hooks.json listed = %v", step.version, result.ChangedFiles, step.changed)
+		}
 	}
 }
 

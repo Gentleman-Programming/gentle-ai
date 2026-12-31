@@ -71,8 +71,9 @@ func removeLegacyAntigravityPlugin(homeDir string) ([]string, error) {
 
 // RemoveManagedAntigravityPluginAsset removes path only when it is a regular
 // file byte-identical to the asset install writes there (#779). The MCP
-// config embeds the resolved engram command, so it is managed when re-rendering
-// the overlay with the file's own command reproduces it exactly. Anything
+// config and the native hooks embed the resolved engram command, so they are
+// managed when re-rendering them with the file's own command reproduces them
+// exactly. Anything
 // else -- an edited asset, a symlink, an unknown file -- is left untouched.
 func RemoveManagedAntigravityPluginAsset(path string) (bool, error) {
 	info, err := os.Lstat(path)
@@ -106,7 +107,7 @@ func isManagedAntigravityPluginAsset(name string, content []byte) bool {
 	case "plugin.json":
 		return bytes.Equal(content, []byte(antigravityEngramPluginJSON))
 	case "hooks.json":
-		if bytes.Equal(content, antigravityEngramHooksJSON()) {
+		if bytes.Equal(content, antigravityEngramHooksJSON()) || isAntigravityEngramNativeHooksJSON(content) {
 			return true
 		}
 		for _, legacy := range legacyAntigravityEngramHooksJSON() {
