@@ -78,8 +78,7 @@ func TestRunSyncAntigravityReportsOnlyWrittenPluginFiles(t *testing.T) {
 // and after it is downgraded: only then do the plugin's hooks change.
 func TestRunSyncAntigravityHooksFollowEngramUpdate(t *testing.T) {
 	home := setupAntigravitySyncHome(t)
-	restoreVersion := verifyEngramVersion
-	t.Cleanup(func() { verifyEngramVersion = restoreVersion })
+	engram.SetLookPathForTest(t, filepath.Join(t.TempDir(), "engram"), "")
 	hooks := engram.AntigravityPluginAssetPaths(home)[2]
 
 	for _, step := range []struct {
@@ -91,7 +90,7 @@ func TestRunSyncAntigravityHooksFollowEngramUpdate(t *testing.T) {
 		{"engram 3.10.0", true, false},
 		{"engram 3.9.0", false, true},
 	} {
-		verifyEngramVersion = func() (string, error) { return step.version, nil }
+		engram.SetVersionForTest(t, step.version)
 		result, err := RunSync([]string{"--agents", "antigravity"})
 		if err != nil {
 			t.Fatalf("RunSync(%s) error = %v", step.version, err)

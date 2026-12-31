@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -308,6 +309,11 @@ func antigravityEngramNativeHooksJSON(path string) []byte {
 // antigravitySessionStartCommand follows the quoted binary path.
 const antigravitySessionStartCommand = `" hook antigravity-session-start`
 
+// antigravityHookPathPattern matches the binary paths install writes in the
+// native hooks: absolute, in POSIX or Windows syntax, and without characters
+// that sh or cmd.exe expand inside double quotes. Any other is a user's edit.
+var antigravityHookPathPattern = regexp.MustCompile("^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)[^\"$`%]*$")
+
 // isAntigravityEngramNativeHooksJSON reports whether content is exactly the
 // native hooks for whatever binary path it carries.
 func isAntigravityEngramNativeHooksJSON(content []byte) bool {
@@ -322,30 +328,22 @@ func isAntigravityEngramNativeHooksJSON(content []byte) bool {
 		return false
 	}
 	path := strings.TrimPrefix(strings.TrimSuffix(start[0].Command, antigravitySessionStartCommand), `"`)
-	// Install never writes a path with quotes: they mean an edited command.
-	return !strings.Contains(path, `"`) && bytes.Equal(content, antigravityEngramNativeHooksJSON(path))
+	return antigravityHookPathPattern.MatchString(path) && bytes.Equal(content, antigravityEngramNativeHooksJSON(path))
 }
 
 // antigravityEngramHooksFor selects the hooks for engramCommand: the native
-// ones when that binary has them, the static message otherwise. version is the
-// one the caller read from the detected Engram; a preserved command can name
-// another binary, whose own version decides.
-func antigravityEngramHooksFor(engramCommand, version string) []byte {
-	detected, ok := CallerBinary()
-	if !ok {
-		detected, _ = EngramLookPath("engram")
-	}
+// ones when that binary has them, the static message otherwise. It asks the
+// binary itself, because a preserved command can name another one than the
+// Engram the caller installed or detected.
+func antigravityEngramHooksFor(engramCommand string) []byte {
 	path := engramCommand
 	if filepath.Base(path) == path {
 		path, _ = EngramLookPath(path)
 	}
-	// Both sh and cmd.exe expand some characters inside double quotes.
-	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\"$`%") || (runtime.GOOS != "windows" && strings.Contains(path, `\`)) {
+	if !filepath.IsAbs(path) || !antigravityHookPathPattern.MatchString(path) || (runtime.GOOS != "windows" && strings.Contains(path, `\`)) {
 		return antigravityEngramHooksJSON()
 	}
-	if path != detected {
-		version, _ = VerifyVersionCommand(path)
-	}
+	version, _ := VerifyVersionCommand(path)
 	if !engramVersionMeetsFloor(version, antigravityHooksVersionFloor) {
 		return antigravityEngramHooksJSON()
 	}
@@ -583,7 +581,7 @@ func validateAntigravityGlobalMCPConfig(path string) error {
 	return nil
 }
 
-func installAntigravityEngramPlugin(homeDir, engramCommand, engramVersion string) (bool, []string, antigravityPluginTransfer, error) {
+func installAntigravityEngramPlugin(homeDir, engramCommand string) (bool, []string, antigravityPluginTransfer, error) {
 	pluginDir := AntigravityPluginDir(homeDir)
 	type pluginAsset struct {
 		path    string
@@ -592,7 +590,7 @@ func installAntigravityEngramPlugin(homeDir, engramCommand, engramVersion string
 	assets := []pluginAsset{
 		{path: filepath.Join(pluginDir, "plugin.json"), content: []byte(antigravityEngramPluginJSON)},
 		{path: filepath.Join(pluginDir, "mcp_config.json"), content: engramOverlayJSON(model.AgentAntigravity, engramCommand)},
-		{path: filepath.Join(pluginDir, "hooks.json"), content: antigravityEngramHooksFor(engramCommand, engramVersion)},
+		{path: filepath.Join(pluginDir, "hooks.json"), content: antigravityEngramHooksFor(engramCommand)},
 	}
 
 	// #1635 UNIT2: capture the exact before-image of every plugin asset —
@@ -728,7 +726,7 @@ func classifyAntigravityOwnershipTransferFailure(mcpPath string, transfer antigr
 	return fmt.Errorf("%w; the managed global registration is absent on readback and every installed plugin asset was verified on disk to still provide the Engram registration", removalErr)
 }
 
-func injectAntigravityMutationsUnderLock(configHomeDir, settingsPath, mcpPath, engramVersion string) (bool, []string, error) {
+func injectAntigravityMutationsUnderLock(configHomeDir, settingsPath, mcpPath string) (bool, []string, error) {
 	// Revalidate under the lock: the shared global config must still be
 	// classifiable before any mutation, so concurrent rewrites between the
 	// pre-lock read and this read are classified, not raced.
@@ -756,7 +754,7 @@ func injectAntigravityMutationsUnderLock(configHomeDir, settingsPath, mcpPath, e
 	// #1635 UNIT3: only after the plugin is fully installed is the
 	// managed global registration removed, so ownership transfers in
 	// one direction; a settings or plugin failure preserves the global.
-	pluginChanged, pluginFiles, transfer, pluginErr := installAntigravityEngramPlugin(configHomeDir, engramCommand, engramVersion)
+	pluginChanged, pluginFiles, transfer, pluginErr := installAntigravityEngramPlugin(configHomeDir, engramCommand)
 	// The plugin install reports every file it already landed even
 	// when a later write fails; keep them in the cumulative result.
 	changed = changed || pluginChanged
@@ -797,7 +795,7 @@ func injectAntigravityMutationsUnderLock(configHomeDir, settingsPath, mcpPath, e
 // path exists, the shared global config is reread under the lock, and the
 // lease release error is joined into the operation's error. The lock is
 // acquired once per injection pass — never nested or reacquired.
-func injectAntigravityOwnership(configHomeDir, settingsPath, mcpPath, engramVersion string) (bool, []string, error) {
+func injectAntigravityOwnership(configHomeDir, settingsPath, mcpPath string) (bool, []string, error) {
 	if err := validateAntigravityGlobalMCPConfig(mcpPath); err != nil {
 		return false, nil, err
 	}
@@ -805,7 +803,7 @@ func injectAntigravityOwnership(configHomeDir, settingsPath, mcpPath, engramVers
 	if err != nil {
 		return false, nil, err
 	}
-	changed, files, mutErr := injectAntigravityMutationsUnderLock(configHomeDir, settingsPath, mcpPath, engramVersion)
+	changed, files, mutErr := injectAntigravityMutationsUnderLock(configHomeDir, settingsPath, mcpPath)
 	if releaseErr := lease.Release(); releaseErr != nil {
 		return changed, files, errors.Join(mutErr, fmt.Errorf("release Antigravity coordination lock: %w", releaseErr))
 	}
@@ -905,7 +903,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			// #1635 B: the mutation sequence runs under the cooperative
 			// coordination lock (prevalidate → acquire → revalidate → mutate);
 			// the shared protocol prompt below is deliberately outside it.
-			owned, ownedFiles, ownedErr := injectAntigravityOwnership(configHomeDir, adapter.SettingsPath(configHomeDir), mcpPath, opts.Version)
+			owned, ownedFiles, ownedErr := injectAntigravityOwnership(configHomeDir, adapter.SettingsPath(configHomeDir), mcpPath)
 			changed = changed || owned
 			files = append(files, ownedFiles...)
 			if ownedErr != nil {
