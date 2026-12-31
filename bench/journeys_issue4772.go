@@ -73,8 +73,14 @@ func issue6058Recover(r *journeyRun) error {
 		return fmt.Errorf("post-commit bound STATUS = authority=%+v transition=%+v, want review.recover for the same lineage (#6058)",
 			status.Authority, status.NextTransition)
 	}
-	_, err = runPrintedTransition(r, status)
-	return err
+	recovered, err := runPrintedTransition(r, status)
+	if err != nil {
+		return err
+	}
+	if recovered.ExitCode != 0 {
+		return fmt.Errorf("offered review.recover exit %d: %s", recovered.ExitCode, recovered.Stderr)
+	}
+	return nil
 }
 
 func issue4772Fixture(s *Sandbox) error {

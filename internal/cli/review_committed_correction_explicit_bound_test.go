@@ -201,6 +201,18 @@ func TestCommittedCorrectionRecoveryPreservesFrozenUntrackedExclusion(t *testing
 
 	// The offered recovery must run as issued, with the scratch file present.
 	executeSelectorTransition(t, repo, status)
+	successor := ""
+	for _, argument := range status.NextTransition.Execute.Arguments {
+		if argument.Name == "successor-lineage" {
+			successor = argument.Value
+		}
+	}
+	recovered := loadCompactReviewRecordForTest(t, repo, successor).State.InitialSnapshot
+	if recovered.CandidateTree != strings.TrimSpace(runReviewCLIGit(t, repo, "rev-parse", "HEAD^{tree}")) ||
+		strings.Join(recovered.Paths, ",") != "candidate.go,checks-regression.txt" || len(recovered.IntendedUntracked) != 0 {
+		t.Fatalf("recovered candidate = tree %q paths %v untracked %v, want exactly the committed correction",
+			recovered.CandidateTree, recovered.Paths, recovered.IntendedUntracked)
+	}
 }
 
 // A workspace recovery can carry untracked files, so it must keep asking.
