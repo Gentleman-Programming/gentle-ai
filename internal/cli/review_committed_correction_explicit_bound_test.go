@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -212,6 +215,86 @@ func TestWorkspaceCorrectionRecoveryStillAsksForUntrackedSelection(t *testing.T)
 	if status.Action != reviewtransaction.TargetStatusActionRecover || status.NextTransition == nil ||
 		status.NextTransition.ReasonCode != "intended_untracked_selection_required" {
 		t.Fatalf("workspace recovery = %q %#v, want an untracked selection", status.Action, status.NextTransition)
+	}
+}
+
+// A historical record whose validator failed recovers as escalated, not as a
+// scope change, so it must not inherit the frozen exclusion.
+func TestHistoricalFailedValidatorRecoveryStillAsksForUntrackedSelection(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	const lineage = "historical-failed-validator-6058"
+	closeCommittedBaseDiffLineageIntoCorrectionRequired(t, repo, lineage)
+	state := loadCompactReviewRecordForTest(t, repo, lineage).State
+	base := state.InitialSnapshot.BaseTree
+	commitCandidate := func(value string) {
+		t.Helper()
+		writeReviewStartCandidate(t, repo, "candidate.go", "package candidate\n\nfunc value() int { return "+value+" }\n", 0o644)
+		runReviewCLIGit(t, repo, "commit", "-qam", "return "+value)
+	}
+	commitCandidate("2")
+
+	builder := reviewtransaction.SnapshotBuilder{Repo: repo}
+	build := func(target reviewtransaction.Target) reviewtransaction.Snapshot {
+		t.Helper()
+		snapshot, err := builder.Build(context.Background(), target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	fix := build(reviewtransaction.Target{
+		Kind: reviewtransaction.TargetFixDiff, BaseRef: state.CurrentSnapshot.CandidateTree,
+		IntendedUntracked: []string{}, LedgerIDs: state.FixFindingIDs,
+	})
+	lines, err := builder.ChangedLines(context.Background(), fix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Current builds no longer write this shape, so the record is seeded.
+	fixHash := reviewtransaction.FixDeltaHashForSnapshot(fix)
+	state.CorrectionAttempts = []reviewtransaction.CompactCorrectionAttempt{{
+		Snapshot: fix, ProposedLines: lines, ActualLines: lines, FixDeltaHash: fixHash,
+		OriginalCriteria:     reviewtransaction.ValidationCheck{EvidenceHash: facadePayloadHash([]byte("criteria")), FixDeltaHash: fixHash, Passed: true},
+		CorrectionRegression: reviewtransaction.ValidationCheck{EvidenceHash: facadePayloadHash([]byte("regression")), FixDeltaHash: fixHash},
+	}}
+	state.CumulativeCorrectionLines = lines
+	state.ProposedCorrectionLines, state.ActualCorrectionLines = nil, nil
+	state.FixDeltaHash, state.OriginalCriteria, state.CorrectionRegression = reviewtransaction.EmptyFixDeltaHash, nil, nil
+	state.CurrentSnapshot = build(reviewtransaction.Target{Kind: reviewtransaction.TargetBaseDiff, BaseRef: base, IntendedUntracked: []string{}})
+	if err := state.Validate(); err != nil {
+		t.Fatalf("seeded historical state: %v", err)
+	}
+	revision, err := reviewtransaction.CompactRevisionForState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.MarshalIndent(reviewtransaction.CompactRecord{Schema: "gentle-ai.review-state-record/v2", Revision: revision, State: state}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, lineage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.StatePath(), append(payload, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitCandidate("3")
+	writeUndeclaredWorkspaceFile(t, repo, "scratch.txt", "local-only notes\n", 0o644)
+
+	var output bytes.Buffer
+	if err := RunReview([]string{
+		"status", "--cwd", repo, "--contract", ReviewIntegrationContractV2, "--next-transition",
+		"--lineage", lineage, "--base-ref", base, "--committed-only",
+	}, &output); err != nil {
+		t.Fatalf("historical STATUS: %v\n%s", err, output.String())
+	}
+	var status ReviewTargetStatusResult
+	decodeStrictReviewJSON(t, output.Bytes(), &status)
+	if status.ActionDisposition != reviewtransaction.RecoveryEscalated || status.NextTransition == nil ||
+		status.NextTransition.ReasonCode != "intended_untracked_selection_required" {
+		t.Fatalf("historical recovery = %q/%q %#v, want an untracked selection", status.Action, status.ActionDisposition, status.NextTransition)
 	}
 }
 
