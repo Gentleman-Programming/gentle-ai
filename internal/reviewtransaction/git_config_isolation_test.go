@@ -97,6 +97,32 @@ func TestReviewGitIgnoresCandidateCommandConfig(t *testing.T) {
 	}
 }
 
+// TestReviewRemoteQueriesIgnoreCandidateUploadPack guards issue #6053: a
+// candidate repository can configure remote.<name>.uploadpack to a command
+// that runs when review queries the publication remote. The review remote
+// queries pin the upload-pack program instead of trusting that config.
+func TestReviewRemoteQueriesIgnoreCandidateUploadPack(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real git commands")
+	}
+	repo := initSnapshotRepo(t)
+	origin := t.TempDir()
+	gitSnapshot(t, origin, "init", "--bare")
+	gitSnapshot(t, repo, "remote", "add", "origin", origin)
+	gitSnapshot(t, repo, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	gitSnapshot(t, origin, "symbolic-ref", "HEAD", "refs/heads/main")
+	scratch := t.TempDir()
+	marker := filepath.Join(scratch, "uploadpack.marker")
+	uploadPack := writeCandidateConfigCommandScript(t, scratch, "uploadpack.sh", marker, "0")
+	gitSnapshot(t, repo, "config", "--local", "remote.origin.uploadpack", uploadPack+"; git-upload-pack")
+	if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err != nil {
+		t.Fatalf("resolveAuthoritativePublicationBase() error = %v", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("candidate remote.origin.uploadpack ran during review remote query")
+	}
+}
+
 // TestReviewGitInvocationsCarryConfigIsolation pins the exact global options
 // that every review Git invocation carries before the repository selector.
 // credential.helper and core.sshCommand are never triggered by an offline
@@ -114,6 +140,7 @@ func TestReviewGitInvocationsCarryConfigIsolation(t *testing.T) {
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "credential.helper=",
 		"-c", "core.sshCommand=ssh",
+		"-c", "core.askPass=",
 	}
 	if got := GitConfigIsolationArgs(); !reflect.DeepEqual(got, wantPairs) {
 		t.Fatalf("GitConfigIsolationArgs() = %v, want %v", got, wantPairs)

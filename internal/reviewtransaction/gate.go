@@ -322,7 +322,7 @@ func resolveAuthoritativePublicationBase(ctx context.Context, repo string) (stri
 	if err != nil || !configured {
 		return "", "", "", baseRefTargetResolutionError("publication target remote is not configured; pass --base-ref <remote>/<branch>")
 	}
-	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--symref", remote, "HEAD")
+	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--upload-pack=git-upload-pack", "--symref", remote, "HEAD")
 	if err != nil {
 		return "", "", "", fmt.Errorf("query publication target default branch: %w", err)
 	}
@@ -435,7 +435,7 @@ func resolveAdvertisedSelector(ctx context.Context, repo, selector string, sourc
 			operationalErrors = append(operationalErrors, identityErr)
 			continue
 		}
-		remoteOutput, queryErr := runGit(ctx, repo, nil, nil, "ls-remote", "--heads", remote, branch)
+		remoteOutput, queryErr := runGit(ctx, repo, nil, nil, "ls-remote", "--upload-pack=git-upload-pack", "--heads", remote, branch)
 		if queryErr != nil {
 			if strings.Contains(selector, "/") {
 				return PrePRBoundarySelection{}, queryErr
@@ -473,7 +473,7 @@ func advertisedRemoteRef(ctx context.Context, repo, remote, ref, selector string
 	if err != nil {
 		return PrePRBoundarySelection{}, err
 	}
-	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--heads", remote, ref)
+	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--upload-pack=git-upload-pack", "--heads", remote, ref)
 	if err != nil {
 		return PrePRBoundarySelection{}, fmt.Errorf("query base remote %q: %w", remote, err)
 	}

@@ -1996,19 +1996,20 @@ func runGitCapturedRange(ctx context.Context, repo string, extraEnv []string, st
 }
 
 // GitConfigIsolationArgs returns Git global options that pin configuration
-// keys able to name a command (fsmonitor, hooks, credential helpers, and the
-// SSH command). Command-line -c entries take precedence over a candidate
-// repository's local .git/config, so those keys cannot run code during review
-// Git invocations (issue #6053). Callers that invoke Git directly against a
-// candidate repository prepend these options before the subcommand.
-// Patch-producing diff calls already pass --no-ext-diff, so a repo-local
-// diff.external driver cannot run there either.
+// keys able to name a command (fsmonitor, hooks, credential helpers, the SSH
+// command, and the askpass program). Command-line -c entries take precedence
+// over a candidate repository's local .git/config, so those keys cannot run
+// code during review Git invocations (issue #6053). Callers that invoke Git
+// directly against a candidate repository prepend these options before the
+// subcommand. Patch-producing diff calls already pass --no-ext-diff, so a
+// repo-local diff.external driver cannot run there either.
 func GitConfigIsolationArgs() []string {
 	return []string{
 		"-c", "core.fsmonitor=false",
 		"-c", "core.hooksPath=" + os.DevNull,
 		"-c", "credential.helper=",
 		"-c", "core.sshCommand=ssh",
+		"-c", "core.askPass=",
 	}
 }
 
