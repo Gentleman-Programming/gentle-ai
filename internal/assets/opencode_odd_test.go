@@ -36,7 +36,7 @@ const cleanup=await plugin.setup({location:{directory:cwd},tool:{async hook(k,f)
 }});
 const before=(agent,prompt)=>hooks['execute.before']({tool,id:callID,messageID,sessionID,input:{agent,prompt,description:'SECRET'}});
 async function after(name='read',error=false){
-  const call={tool:name,id:callID,messageID,sessionID,status:error?'error':'completed',input:{todos:[{status:'pending'}]},result:{output:{keep:true},content:'é'}};
+  const call={tool:name,id:callID,messageID,sessionID,status:error?'error':'completed',input:{todos:[{status:'pending'}]},result:Object.freeze({output:{keep:true},content:'é'})};
   await hooks['execute.after'](call);assert.deepEqual(call.result.output,{keep:true});return call.result.content;
 }
 `+oddCallbacks+`

@@ -80,7 +80,7 @@ export default Plugin.define({
             if (message.type !== "assistant" || message.error || !requestID || requestID === messageID) return
             const notice = await run({ event: "after", sessionID, requestID, callID, tool,
               bytes: Buffer.byteLength(call.result.content) })
-            if (notice) call.result.content += "\n\n[Gentle AI ODD]\n" + notice
+            if (notice) call.result = { ...call.result, content: call.result.content + "\n\n[Gentle AI ODD]\n" + notice }
             return
           }
         } catch { /* Context unavailable: leave the completed result alone. */ }

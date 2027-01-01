@@ -23,7 +23,7 @@ var releasedPluginDigests = map[string][]string{
 	},
 	"odd-runtime.ts": {
 		"394cc1515ae79a255e8a115cf13f62c2cfb039d6f85ad45c4cc0f0146958b6d5", // plugins/ unreleased
-		"a2fb6bc45827c029f5d504789eae4eb795f6a01553c438dbde3786b156d10c0a", // plugins-v2/ unreleased
+		"61185df8212c891c59b21b9b155a356bf4cfce4d0c807b2840fe7f5cce123841", // plugins-v2/ unreleased
 	},
 	"opencode-review-transport.ts": {
 		"fa4c1674d8897371341088548e1c4be9098be03f737e97878d008327f6b38e66", // plugins/ v2.4.0-rc.8
