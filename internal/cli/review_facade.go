@@ -1960,10 +1960,17 @@ func RunReviewRecover(args []string, stdout io.Writer) error {
 	flags.Var(&untrackedScope, "untracked-scope", "explicit untracked scope for a current-changes successor: exclude or select (default: inherit the predecessor's frozen declaration)")
 	flags.Var(&intendedUntracked, "intended-untracked", "repo-relative untracked path to include; repeat for each path")
 	flags.Var(&expectedUntrackedInventory, "expected-untracked-inventory", "sha256 inventory digest from review status")
+	// Pinned recovery requires parser-requested help; unpinned calls retain legacy help detection.
+	usage, showedUsage := flags.Usage, false
+	flags.Usage = func() {
+		showedUsage = true
+		usage()
+	}
 	if err := parseReviewFlags(flags, args); err != nil {
 		return err
 	}
-	if reviewHelpRequested(args) {
+	targetPinned := reviewFlagWasProvided(flags, "expected-target-identity")
+	if (targetPinned && showedUsage) || (!targetPinned && reviewHelpRequested(args)) {
 		return nil
 	}
 	if flags.NArg() != 0 {
@@ -2086,8 +2093,9 @@ func RunReviewRecover(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Compare verbatim with the canonical snapshot before deriving any binding.
-	if reviewFlagWasProvided(flags, "expected-target-identity") && *expectedTarget != snapshot.Identity {
+	// See TestReviewRecoverPinsCheckedTarget and TestReviewRecoverSelfDerivesBindingForInvalidatedPredecessor.
+	// guard:population recovery-target-identity fail-closed: allow an omitted pin or an exact match to the rebuilt snapshot identity; reject every supplied mismatch before deriving a binding.
+	if targetPinned && *expectedTarget != snapshot.Identity {
 		return errors.New("--expected-target-identity does not match the recovery target; rerun gentle-ai review status with the same selectors and check the new target before retrying")
 	}
 	if !*releaseScope && (baseDiff || overlay && base == "" || stagedScopeOverlay) &&

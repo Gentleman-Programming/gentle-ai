@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -84,7 +85,8 @@ func issue6058Recover(r *journeyRun) error {
 			return fmt.Errorf("recovery STATUS missing target_identity")
 		}
 		const pin = "--expected-target-identity="
-		stale := r.run(append(args, pin+"sha256:"+strings.Repeat("0", 64)), false)
+		// The report retains this slice; appending the current pin below must not overwrite it.
+		stale := r.run(append(slices.Clip(args), pin+"sha256:"+strings.Repeat("0", 64)), false)
 		const refusal = "Error: --expected-target-identity does not match the recovery target; rerun gentle-ai review status with the same selectors and check the new target before retrying\n"
 		if stale.ExitCode != 1 || stale.Stdout != "" || stale.Stderr != refusal {
 			return fmt.Errorf("expected stale recovery pin refusal, got exit %d: %s %s", stale.ExitCode, stale.Stdout, stale.Stderr)

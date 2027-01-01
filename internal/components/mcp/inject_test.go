@@ -47,7 +47,7 @@ func TestContext7SelectedSettingsRefuseNestedCommentsAndLockedMode(t *testing.T)
 			if err := os.Chmod(path, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := injectOpenCodeMergeIntoSettings(path, model.AgentOpenCode)
+			_, err := injectOpenCodeMergeIntoSettings(path, path, model.AgentOpenCode)
 			if err == nil || !strings.Contains(err.Error(), "refuse") {
 				t.Fatalf("want actionable refusal, got %v", err)
 			}
@@ -77,7 +77,7 @@ func TestContext7SelectedSettingsPreservePrivateMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\"mcp\":{}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := injectOpenCodeMergeIntoSettings(path, model.AgentOpenCode); err != nil {
+	if _, err := injectOpenCodeMergeIntoSettings(path, path, model.AgentOpenCode); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -1680,7 +1680,7 @@ func TestMergeJSONFilePreservesExistingModeOnRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := mergeJSONFile(path, DefaultContext7OverlayJSON()); err != nil {
+	if _, err := mergeJSONFile(path, path, DefaultContext7OverlayJSON()); err != nil {
 		t.Fatalf("mergeJSONFile() error = %v", err)
 	}
 
@@ -1693,7 +1693,7 @@ func TestMergeJSONFilePreservesExistingModeOnRewrite(t *testing.T) {
 	}
 }
 
-func TestKilocodeSymlinkedContext7SettingsKeepBaseWriterBehavior(t *testing.T) {
+func TestKilocodeSymlinkedContext7SettingsRefuseLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := kilocodeAdapter()
 	settings := adapter.SettingsPath(home)
@@ -1712,14 +1712,13 @@ func TestKilocodeSymlinkedContext7SettingsKeepBaseWriterBehavior(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	_, err := Inject(home, home, adapter)
-	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
-		t.Fatalf("Inject(kilocode) error = %v; want base writer symlink error, not the OpenCode refusal", err)
+	if result, err := Inject(home, home, adapter); err == nil || !strings.Contains(err.Error(), "symlink") || result.Changed {
+		t.Fatalf("Inject(kilocode) = %+v, %v; want refusal", result, err)
 	}
 	if link, err := os.Readlink(settings); err != nil || link != target {
 		t.Fatalf("settings symlink changed: %q, %v", link, err)
 	}
-	if got, err := os.ReadFile(target); err != nil || string(got) != string(original) {
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, original) {
 		t.Fatalf("settings target changed: %q, %v", got, err)
 	}
 }

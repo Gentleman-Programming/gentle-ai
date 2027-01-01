@@ -127,6 +127,11 @@ var (
 type operation struct {
 	typeID opType
 	path   string
+	// linkRoot bounds where a symlink at path may lead; empty means the home.
+	linkRoot string
+	// keepLinks leaves a symlink at path to apply, which skips it: the backup
+	// plan excluded its target.
+	keepLinks bool
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -527,6 +532,13 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 			adapter, _ := s.registry.Get(agentID)
 			var path string
 			switch agentID {
+			case model.AgentAntigravity:
+				for _, asset := range agenthooks.AntigravityODDPaths(s.homeDir) {
+					backupTargets[asset] = struct{}{}
+					op := removeManagedAntigravityPluginAsset(asset, agenthooks.RemoveAntigravityODDAsset)
+					op.agents = []model.AgentID{agentID}
+					operationsByKey[operationKey(op)] = op
+				}
 			case model.AgentClaudeCode:
 				path = adapter.SettingsPath(s.homeDir)
 			case model.AgentCodex:
@@ -781,7 +793,7 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	}
 
 	for _, op := range p.operations {
-		changed, removed, err := op.apply(op.path)
+		changed, removed, err := s.applyOperation(op)
 		if op.report != nil {
 			op.report(&result)
 		}
@@ -1248,10 +1260,10 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 		if adapter.Agent() == model.AgentClaudeCode && strings.TrimSpace(s.workspaceDir) != "" && s.workspaceDir != s.homeDir {
 			workspaceMCPPath := filepath.Join(s.workspaceDir, ".mcp.json")
 			targets = append(targets, workspaceMCPPath)
-			ops = append(ops, guardManagedContext7Entry(rewriteJSONFile(workspaceMCPPath, jsonPath{"mcpServers", "context7"})))
+			ops = append(ops, inWorkspace(s.workspaceDir, guardManagedContext7Entry(rewriteJSONFile(workspaceMCPPath, jsonPath{"mcpServers", "context7"}))))
 			if p := adapter.SettingsPath(s.workspaceDir); p != "" {
 				targets = append(targets, p)
-				ops = append(ops, guardManagedContext7Entry(rewriteJSONFile(p, jsonPath{"mcpServers", "context7"})))
+				ops = append(ops, inWorkspace(s.workspaceDir, guardManagedContext7Entry(rewriteJSONFile(p, jsonPath{"mcpServers", "context7"}))))
 			}
 		}
 	case model.ComponentEngram:
@@ -1442,6 +1454,7 @@ func guardAntigravityLegacyOperations(root string, ops []operation, targets []st
 	guarded := make([]operation, 0, len(ops))
 	for _, op := range ops {
 		apply := op.apply
+		op.keepLinks = true
 		op.apply = func(path string) (bool, bool, error) {
 			real, err := isRealPathBelow(root, path)
 			if !real || err != nil {
@@ -1587,11 +1600,11 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 			// moved to the shared config root; a legacy copy that was never
 			// migrated is retired the same way.
 			for _, asset := range engram.AntigravityPluginAssetPaths(homeDir) {
-				ops = append(ops, removeManagedAntigravityPluginAsset(asset))
+				ops = append(ops, removeManagedAntigravityPluginAsset(asset, engram.RemoveManagedAntigravityPluginAsset))
 			}
 			ops = append(ops, removeDirIfEmpty(engram.AntigravityPluginDir(homeDir)))
 			for _, asset := range engram.AntigravityLegacyPluginAssetPaths(homeDir) {
-				ops = append(ops, removeManagedAntigravityPluginAsset(asset))
+				ops = append(ops, removeManagedAntigravityPluginAsset(asset, engram.RemoveManagedAntigravityPluginAsset))
 			}
 			ops = append(ops, removeDirIfEmpty(engram.AntigravityLegacyPluginDir(homeDir)))
 		}
@@ -1616,9 +1629,61 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 	}
 }
 
+// applyOperation runs op. A rewrite of a symlinked config file (a stow or
+// dotfiles layout, issue #306) edits the regular file the link names and keeps
+// the link, provided that file is inside the home or workspace being cleaned.
+func (s *Service) applyOperation(op operation) (changed, removed bool, err error) {
+	if op.typeID != opRewriteFile || op.keepLinks {
+		return op.apply(op.path)
+	}
+	root := op.linkRoot
+	if root == "" {
+		root = s.homeDir
+	}
+	target, resolveErr := filemerge.ResolveManagedPath(root, op.path)
+	if resolveErr != nil {
+		// Nothing is written through a refused link. Operations that must read
+		// the file fail, and report why the link was refused.
+		if changed, removed, err = op.apply(op.path); err != nil {
+			err = resolveErr
+		}
+		return changed, removed, err
+	}
+	return op.apply(target)
+}
+
+// removeEmptied handles a config file that held only managed content. The file
+// is removed, unless target was reached through a symlink at configured:
+// deleting it would leave the user's link dangling, so it becomes an empty
+// document of the configured format in one atomic write.
+func removeEmptied(configured, target string) (changed, removed bool, err error) {
+	if target == configured {
+		if err := removeFileIfExists(target); err != nil {
+			return false, false, err
+		}
+		return true, true, nil
+	}
+	empty := ""
+	if ext := filepath.Ext(configured); ext == ".json" || ext == ".jsonc" {
+		empty = "{}\n"
+	}
+	if _, err := filemerge.WriteFileAtomic(target, []byte(empty), 0o644); err != nil {
+		return false, false, err
+	}
+	return true, false, nil
+}
+
+// inWorkspace marks op as editing a project file, so a link committed to the
+// project cannot reach the user's home files.
+func inWorkspace(workspaceDir string, op operation) operation {
+	op.linkRoot = workspaceDir
+	return op
+}
+
 // rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
 // text, whose line endings may be mixed, so mutate must not normalize them.
 func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1632,10 +1697,7 @@ func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)
 				return false, false, nil
 			}
 			if strings.TrimSpace(updated) == "" {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			_, err = filemerge.WriteFileAtomic(path, []byte(updated), 0o644)
 			if err != nil {
@@ -1705,6 +1767,7 @@ func cutLeadingEOL(s string) (string, bool) {
 }
 
 func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1724,10 +1787,7 @@ func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
 				return false, false, nil
 			}
 			if jsonIsEmptyObject(updated) {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			// Preserve the file's existing mode: an uninstall rewrite must
 			// not widen permissions on a file the user or agent restricted.
@@ -1781,6 +1841,7 @@ func rewriteClaudeUserConfig(homeDir string, jsonPaths ...jsonPath) operation {
 }
 
 func rewriteSkillRegistryHook(path string, agent model.AgentID) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1801,10 +1862,7 @@ func rewriteSkillRegistryHook(path string, agent model.AgentID) operation {
 			}
 			// An emptied object that still holds JSONC comments is user text.
 			if jsonIsEmptyObject(updated) && json.Valid(updated) {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			_, err = filemerge.WriteFileAtomic(path, updated, 0o644)
 			if err != nil {
@@ -1877,7 +1935,9 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && ((retained && managedRetainedHookCommand(cmd)) || (claude && agenthooks.OwnsMomentumEntry(agent, hookKey, hookMap, entryMap))) {
+				ownedClaude := claude && (agenthooks.OwnsMomentumEntry(agent, hookKey, hookMap, entryMap) ||
+					agenthooks.OwnsClaudeODDEntry(hookKey, hookMap, entryMap))
+				if ok && ((retained && managedRetainedHookCommand(cmd)) || ownedClaude) {
 					changed = true
 					continue
 				}
@@ -1931,6 +1991,7 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 }
 
 func rewriteTOMLFile(path string, mutate func(content string) (string, bool)) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1946,10 +2007,7 @@ func rewriteTOMLFile(path string, mutate func(content string) (string, bool)) op
 			}
 			updated = restoreEOL(updated, eol)
 			if strings.TrimSpace(updated) == "" {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			_, err = filemerge.WriteFileAtomic(path, []byte(updated), 0o644)
 			if err != nil {
@@ -2133,12 +2191,12 @@ func guardManagedContext7Entry(op operation) operation {
 	return op
 }
 
-func removeManagedAntigravityPluginAsset(path string) operation {
+func removeManagedAntigravityPluginAsset(path string, remove func(string) (bool, error)) operation {
 	return operation{
 		typeID: opRemoveFile,
 		path:   path,
 		apply: func(path string) (bool, bool, error) {
-			removed, err := engram.RemoveManagedAntigravityPluginAsset(path)
+			removed, err := remove(path)
 			return removed, removed, err
 		},
 	}
@@ -2345,9 +2403,11 @@ func operationKey(op operation) string {
 // rewriteMarkdownFile and rewriteJSONFile always read fresh from disk.
 func mergeRewriteOps(a, b operation) operation {
 	return operation{
-		typeID: opRewriteFile,
-		path:   a.path,
-		agents: appendUniqueAgents(slices.Clone(a.agents), b.agents...),
+		typeID:    opRewriteFile,
+		path:      a.path,
+		linkRoot:  a.linkRoot,
+		keepLinks: a.keepLinks || b.keepLinks,
+		agents:    appendUniqueAgents(slices.Clone(a.agents), b.agents...),
 		apply: func(path string) (bool, bool, error) {
 			changed1, removed1, err1 := a.apply(path)
 			if err1 != nil {

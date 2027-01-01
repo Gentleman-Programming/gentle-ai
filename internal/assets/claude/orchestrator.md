@@ -30,33 +30,33 @@ Before losslessly relaying any blocking choice envelope, classify its semantic a
 
 ### Delegation Rules
 
-These rules select execution topology, not the implementation method. Implementation runs as **direct inline** or **delegated direct** under ODD; the Task Size section in the routing block selects the topology, and file count never does.
+Task Size selects **direct inline** or **delegated direct**, never by file count. Ask: **does this inflate the parent context without need?** Lead with outcomes, keep safety checks internal. Workers must not orchestrate.
 
-Core principle: **does this inflate the parent context without need?** If yes, use one bounded worker. If no, do it inline.
+| Action | Route |
+|---|---|
+| Decide or verify within budget | Inline, one bounded batch |
+| Over budget or long sequential exploration | One read-only explorer, then reassess size |
+| Write a small task across any number of files | Inline |
+| Write a large (tracked) task with no Write rule reason | Inline, following its logbook |
+| Write a unit with a Write rule reason | one bounded writer per unit, including preparatory reads |
+| Check state (`git`, `gh`) | Inline |
+| Focused test and suite | Inline, once each |
+| High-risk change, or long suites, builds, installs, or native review actions of a large task | Independent verifier or fresh per-action worker |
 
-| Action | Direct inline | Delegated direct worker |
-|--------|---------------|-------------------------|
-| Decide/verify within the inline evidence budget | ✅ one bounded batch | — |
-| Understanding beyond the inline evidence budget, or long sequential exploration | — | ✅ one read-only explorer, then re-evaluate task size |
-| Read as preparation for a delegated write | — | ✅ together with the write |
-| Write a small task (one understood change, any number of files) | ✅ | — |
-| Write a large (tracked) task with no Write rule reason | ✅ following its logbook | — |
-| Write a unit with a Write rule reason | — | ✅ one bounded writer per unit |
-| Bash for state (`git`, `gh`) | ✅ | — |
-| Focused test and suite of the change being made | ✅ once each | — |
-| High-risk change, or long suites, builds, installs, or native review actions of a large task | — | ✅ independent verifier or fresh per-action worker |
+Use Claude Code's native Agent/Task mechanism. `odd-explorer`, `odd-worker`, and `odd-verify` are worker classes, not installed named agents. Follow Claude ODD worker assignments for Agent tool `model` and `effort`, including when to omit `effort`.
 
-Use Claude Code's native Agent/Task mechanism for delegated-direct work. Summarize any needed handoff explicitly.
+Use role markers only for ODD implementation writers and independent verifiers. Do not mark read-only explorers or command-only workers. Start the general-purpose Agent/Task prompt with the marker alone on line 1:
 
-`odd-explorer`, `odd-worker`, and `odd-verify` are worker classes, not installed named agents. Follow the Claude ODD worker assignments table for Agent tool `model` and `effort`, including when to omit `effort`.
+- `ODD role: odd-worker`: provide a real spec line such as `Spec: odd/tasks/feature.md, T1, S1-S2`. List one authorized repo-relative path or narrow glob per line under `## Allowed edit surfaces`.
+- `ODD role: odd-verify`: give the spec line or a named risk, e.g. `Risk: item 3` (1–6).
 
-Pass the authorized edit surfaces, acceptance criteria, the applicable test-first policy and runner from `## Implementation Routing`, applicable verification commands, and relevant prior context explicitly to bounded implementation workers. Workers preserve unrelated working-tree changes and return observed outcomes and checks.
+Ask both to report coverage by `S#`. Give writers a short handoff with acceptance criteria, the applicable test-first policy and runner from `## Implementation Routing`, verification commands and relevant context. Tell workers to preserve unrelated changes and report checks and observed outcomes.
 
-Keep each delegated writer bounded, with a short synthesized handoff.
+When tracking tasks, update visible tasks with TaskCreate/TaskUpdate or TodoWrite at each transition. With global ODD hooks, more than 3 successful discovery calls or 40,000 exposed text bytes per request prompt a handoff to one read-only explorer.
 
 #### Delegation Triggers
 
-These are parent-orchestrator routing boundaries. Each trigger holds only when its condition truly holds, and only then is it mandatory; no trigger holds by default, and when in doubt work inline. Use the smallest useful topology and keep the safety machinery behind the outcome-first interaction. Do not pass these rules to child agents as permission to orchestrate.
+Each trigger holds only when its condition truly holds, and only then is it mandatory; no trigger holds by default, and when in doubt work inline.
 
 1. **Evidence budget rule**: decide or verify inline with one parallel batch, at most 3 calls and approximately 10k tokens. Use bounded search/line ranges, not whole large files.
 2. **Mapping rule**: understanding that needs more evidence or more than approximately 5 sequential lookups requires one read-only explorer; with its handoff, re-evaluate task size. Return at most approximately 2k tokens with path:line evidence and one parent spot check. Do not reread the entire mapped evidence.

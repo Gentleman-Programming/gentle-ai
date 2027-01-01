@@ -27,7 +27,7 @@ func TestNativeEngramOverlayPreservesUserSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mergeJSONFile(path, overlay); err != nil {
+	if _, err := mergeJSONFile(path, path, overlay); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)

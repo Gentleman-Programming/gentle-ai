@@ -25,6 +25,7 @@ func runReviewMaintenance(ctx context.Context, args []string, stdout io.Writer) 
 		}
 		return reviewPreflightError(err)
 	}
+	// guard:population maintenance-selectors fail-closed: require one nonempty lineage, at most one nonempty value each for cwd and binding, and no positional arguments.
 	if flags.NArg() != 0 || len(lineage) != 1 || lineage[0] == "" || len(cwd) > 1 || len(binding) > 1 || slices.Contains(cwd, "") || slices.Contains(binding, "") {
 		usage := "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID"
 		if len(binding) > 0 {

@@ -2082,6 +2082,15 @@ func (s agentRoutingGuidanceStep) Run() error {
 	if s.changedFiles != nil && retainedHooks.Changed {
 		*s.changedFiles = append(*s.changedFiles, retainedHooks.Files...)
 	}
+	if s.agent == model.AgentAntigravity && s.scope == ScopeGlobal {
+		odd, err := agenthooks.InstallAntigravityODD(s.homeDir)
+		if err != nil {
+			return fmt.Errorf("install Antigravity ODD hooks: %w", err)
+		}
+		if s.changedFiles != nil && odd.Changed {
+			*s.changedFiles = append(*s.changedFiles, odd.Files...)
+		}
+	}
 	telemetryHooks, err := agenthooks.InstallCodexTelemetry(s.homeDir, adapter)
 	if err != nil {
 		return fmt.Errorf("install Codex telemetry hooks for %q: %w", s.agent, err)
@@ -2606,16 +2615,17 @@ func stripLegacyTriggerRules(targetDir string, adapter agents.Adapter, settingsP
 	case adapter.SystemPromptStrategy() == model.StrategyJinjaModules:
 		return removeLegacyTriggerRulesModule(filepath.Join(adapter.GlobalConfigDir(targetDir), legacyTriggerRulesSection+".md"))
 	default:
-		return stripLegacyTriggerRulesFromPrompt(adapter.SystemPromptFile(targetDir))
+		return stripLegacyTriggerRulesFromPrompt(targetDir, adapter.SystemPromptFile(targetDir))
 	}
 }
 
-func stripLegacyTriggerRulesFromPrompt(promptPath string) (agentguidance.Result, error) {
+func stripLegacyTriggerRulesFromPrompt(root, promptPath string) (agentguidance.Result, error) {
 	if strings.TrimSpace(promptPath) == "" {
 		return agentguidance.Result{}, nil
 	}
 
-	existing, err := os.ReadFile(promptPath)
+	target := filemerge.ManagedTarget(root, promptPath)
+	existing, err := os.ReadFile(target)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return agentguidance.Result{}, nil
@@ -2628,7 +2638,7 @@ func stripLegacyTriggerRulesFromPrompt(promptPath string) (agentguidance.Result,
 		return agentguidance.Result{}, nil
 	}
 
-	writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+	writeResult, err := filemerge.WriteFileAtomic(target, []byte(updated), 0o644)
 	if err != nil {
 		return agentguidance.Result{}, err
 	}
@@ -4392,6 +4402,9 @@ func routingGuidancePathsWithClaudeModules(homeDir, workspaceDir string, scope I
 			continue
 		}
 		paths = append(paths, routing...)
+		if adapter.Agent() == model.AgentAntigravity && scope == ScopeGlobal {
+			paths = append(paths, agenthooks.AntigravityODDPaths(homeDir)...)
+		}
 		if adapter.Agent() == model.AgentOpenCode && options.SettingsPath != "" {
 			paths = append(paths, opencodedefault.OwnershipPath(options.SettingsPath))
 		}

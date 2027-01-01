@@ -128,3 +128,12 @@ func TestOrchestratorCoreTransactionKeepsModulesWhenCoreRestoreConflicts(t *test
 	assertModuleFile(t, f.ledgerPath, f.ledger, 0o644)
 	assertModuleFile(t, f.unusedPath, "old unused\n", 0o644)
 }
+
+// commitObservedOrchestratorCoreAt calls published right after the core write
+// and before finalize; an error from it is handled like a core write that
+// failed after publication, so tests can drive the rollback.
+func commitObservedOrchestratorCoreAt(configDir, corePath string, merge guidanceMerge, modules []orchestratorModule, published func() error) (Result, error) {
+	return commitPreparedOrchestratorCoreAt(configDir, corePath, corePath, merge, func() (*orchestratorModuleInstall, error) {
+		return prepareOrchestratorModuleInstall(configDir, modules)
+	}, published)
+}

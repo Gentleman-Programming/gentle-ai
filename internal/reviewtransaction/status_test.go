@@ -183,6 +183,32 @@ func TestInventoryAuthorityDistinguishesReleasedBusyAndMalformedLockTruth(t *tes
 	}
 }
 
+func TestCompactMaintenanceRejectsChangedLock(t *testing.T) {
+	store := compactAtomicStartStore(t, initSnapshotRepo(t), "interrupted")
+	inspectNoError(t, os.MkdirAll(store.Dir, 0o755))
+	for _, path := range []string{store.lockPath, store.maintenanceLockPath} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			writeReclaimFixtureFile(t, path, "")
+			previous := probeExistingStoreLock
+			t.Cleanup(func() { probeExistingStoreLock = previous })
+			probeExistingStoreLock = func(file *os.File) (bool, error) {
+				if file.Name() == path {
+					inspectNoError(t, os.Rename(path, filepath.Join(store.repo, "old-"+filepath.Base(path))))
+					writeReclaimFixtureFile(t, path, "\n")
+				}
+				return previous(file)
+			}
+			got, err := CompactMaintenance(context.Background(), store.repo, "interrupted", "", func(context.Context, string) error { return nil })
+			if err != nil || got.Operation != "none" || got.Binding != "" {
+				t.Fatalf("result=%+v err=%v", got, err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "\n" {
+				t.Fatalf("replacement lock = %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func TestInventoryLockProbeFailureIsAmbiguousAndNonMutating(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "LOCK")
 	payload := []byte(`{"schema":"gentle-ai.review-store-lock/v1","owner_id":"old","pid":42,"host":"old-host","acquired_at":"2026-07-14T00:00:00Z"}` + "\n")

@@ -352,9 +352,9 @@ func TestInjectAtPathRefusesSymlinkWithoutChangingLinkOrTarget(t *testing.T) {
 	}
 }
 
-// The selected-settings refusal is OpenCode-only; other agents keep the base
-// writer behavior for a dotfiles-managed (symlinked) settings file.
-func TestInjectNonOpenCodeSymlinkedSettingsKeepBaseWriterBehavior(t *testing.T) {
+// The selected-settings refusal is OpenCode-only; other agents follow a
+// dotfiles-managed (symlinked) settings file inside home (#306).
+func TestInjectNonOpenCodeSymlinkedSettingsFollowLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := claudeAdapter()
 	settings := adapter.SettingsPath(home)
@@ -374,14 +374,14 @@ func TestInjectNonOpenCodeSymlinkedSettingsKeepBaseWriterBehavior(t *testing.T) 
 	}
 
 	result, err := Inject(home, adapter)
-	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
-		t.Fatalf("Inject() = %#v, %v; want base writer symlink error, not the OpenCode refusal", result, err)
+	if err != nil || !result.Changed || len(result.Files) != 1 || result.Files[0] != settings {
+		t.Fatalf("Inject() = %#v, %v; want %q changed", result, err, settings)
 	}
 	if link, err := os.Readlink(settings); err != nil || link != target {
 		t.Fatalf("settings symlink changed: %q, %v", link, err)
 	}
-	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, before) {
-		t.Fatalf("target bytes = %q, %v; want %q", got, err, before)
+	if got, err := os.ReadFile(target); err != nil || bytes.Equal(got, before) {
+		t.Fatalf("target not updated: %q, %v", got, err)
 	}
 }
 
@@ -596,5 +596,29 @@ func TestInjectAtPathPreservesBOMSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A visual theme is written whole, so a link to other settings must be refused.
+func TestInjectVisualThemesRefusesSymlink(t *testing.T) {
+	home := t.TempDir()
+	adapter := claudeAdapter()
+	link := VisualThemePaths(home, adapter)[0]
+	target := filepath.Join(home, "settings.json")
+	const content = `{"mine":true}`
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := InjectVisualThemes(home, adapter); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("InjectVisualThemes() error = %v; want refusal", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != content {
+		t.Fatalf("target = %q, %v; want it unchanged", got, err)
 	}
 }

@@ -66,7 +66,13 @@ func checkInterruptedMarker(t *testing.T, boundary, change string) {
 		}
 		return err
 	}
+	probe := probeExistingStoreLock
+	probeExistingStoreLock = func(file *os.File) (bool, error) {
+		t.Errorf("unexpected probe of owned lock %s", file.Name())
+		return false, ErrConcurrentUpdate
+	}
 	got, err := CompactMaintenance(ctx, repo, "interrupted", offer.Binding, authorize)
+	probeExistingStoreLock = probe
 	final := filepath.Join(marker, "logical-committed.json")
 	if change == "collision" || boundary == "published" {
 		if err == nil || !strings.Contains(err.Error(), "publication uncertain") || got.Record != nil {

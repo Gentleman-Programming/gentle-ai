@@ -293,7 +293,7 @@ func runSDKFullApplyIntegration(t *testing.T, home, config, log string, realSDK 
 	if got := string(read(filepath.Join(config, "node_modules", "@opencode", "plugin", "package.json"))); !realSDK && got != "{\"version\":\"2.0.4\"}\n" {
 		t.Fatalf("unexpected fake SDK manifest: %s", got)
 	}
-	for _, name := range []string{"model-variants.ts", "skill-registry.ts", "opencode-review-transport.ts", "telemetry-runtime.ts"} {
+	for _, name := range []string{"model-variants.ts", "odd-runtime.ts", "skill-registry.ts", "opencode-review-transport.ts", "telemetry-runtime.ts"} {
 		if got := string(read(filepath.Join(config, "plugins", name))); got != assets.MustRead("opencode/plugins-v2/"+name) {
 			t.Errorf("managed asset %s differs from embedded V2 bytes", name)
 		}
