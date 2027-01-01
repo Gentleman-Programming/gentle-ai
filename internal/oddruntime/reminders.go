@@ -26,7 +26,8 @@ type progress struct {
 	Session, Prompt string
 	Invocation      int64
 	Seen            map[string]bool
-	Lookups, Bytes  int
+	Lookups         int
+	Bytes           int64
 	Notified        bool
 	Used, Updated   bool
 	Tasks           map[string]bool
@@ -77,22 +78,13 @@ func reminders(e object, claude bool) object {
 			if prompt != "" && p.Prompt != "" && prompt != p.Prompt {
 				return ""
 			}
-			key := digest(id)
-			if p.Seen[key] || len(p.Seen) >= 256 {
+			if !p.accept(id) {
 				return ""
 			}
-			p.Seen[key], p.Used = true, true
 			if claude {
 				p.trackTasks(name, e, response)
 			}
-			if !p.Notified && discovery(name, claude) {
-				p.Lookups++
-				if claude {
-					p.Bytes += textBytes(e["tool_response"])
-					return p.budget()
-				}
-			}
-			return ""
+			return p.lookup(name, claude, e["tool_response"], 0)
 		}
 		return p.boundary(prompt, invocation, claude, str(e, "artifactDirectoryPath"))
 	})
@@ -131,6 +123,27 @@ func (p *progress) boundary(prompt string, invocation int64, claude bool, dir st
 	}
 	p.Used, p.Updated = false, false
 	return strings.Join(notices, "\n")
+}
+
+func (p *progress) accept(id string) bool {
+	key := digest(id)
+	if p.Seen[key] || len(p.Seen) >= 256 {
+		return false
+	}
+	p.Seen[key], p.Used = true, true
+	return true
+}
+
+func (p *progress) lookup(name string, immediate bool, response any, size int64) string {
+	if p.Notified || !discovery(name, immediate) {
+		return ""
+	}
+	p.Lookups++
+	if !immediate {
+		return ""
+	}
+	p.Bytes += size + int64(textBytes(response))
+	return p.budget()
 }
 
 func (p *progress) budget() string {

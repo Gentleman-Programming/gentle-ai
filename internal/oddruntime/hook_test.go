@@ -92,6 +92,21 @@ func TestAdmission(t *testing.T) {
 			check(t, "antigravity", event, tt.want)
 		})
 	}
+	for _, tt := range []struct{ name, tool, agent, prompt, want string }{
+		{"V1 scoped", "task", "gentle-ai-worker", worker + spec + scoped, neutral},
+		{"V1 unscoped", "task", "gentle-ai-worker", worker + spec, `{"decision":"deny","reason":"List narrow repository-relative paths or globs under ## Allowed edit surfaces, one per line."}`},
+		{"V2 no batch exception", "subagent", "odd-worker", scoped, `{"decision":"deny","reason":"Work inline or name an existing task: Spec: odd/tasks/feature.md, T1."}`},
+		{"command only", "task", "gentle-ai-worker", "run tests", neutral},
+		{"unrelated", "subagent", "review-risk", "inspect\n" + worker, neutral},
+		{"V2 verify", "subagent", "gentle-ai-verify", "Risk: item 1", neutral},
+		{"V1 verify", "task", "gentle-ai-verify", "inspect", `{"decision":"deny","reason":"Verify inline unless the task names an existing Spec or declares Risk: item 1-6."}`},
+		{"other tool", "bash", "gentle-ai-worker", worker, neutral},
+	} {
+		t.Run("OpenCode/"+tt.name, func(t *testing.T) {
+			event := fmt.Sprintf(`{"event":"before","cwd":%q,"tool":%q,"agent":%q,"prompt":%q}`, root, tt.tool, tt.agent, tt.prompt)
+			check(t, "opencode", event, tt.want)
+		})
+	}
 	if b, err := os.ReadFile(filepath.Join(tasks, "feature.md")); err != nil || string(b) != "original" {
 		t.Fatal("spec changed")
 	}

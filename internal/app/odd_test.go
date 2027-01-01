@@ -9,7 +9,7 @@ import (
 func TestOddHook(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GENTLE_AI_HOME", t.TempDir())
-	const usage = "odd hook --agent claude-code|antigravity"
+	const usage = "odd hook --agent claude-code|antigravity|opencode"
 	var out strings.Builder
 	if err := RunArgs([]string{"--help"}, &out); err != nil || !strings.Contains(out.String(), "\n  "+usage+"\n") {
 		t.Errorf("ODD help missing: %v", err)

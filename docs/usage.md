@@ -111,6 +111,20 @@ Identify the class by exact name (Claude `subagent_type`, Antigravity `TypeName`
 - **Worker:** Name an existing regular file and task on one line, e.g. `Spec: odd/tasks/search.md, T2, S1-S3`. Under `## Allowed edit surfaces`, list one repository-relative path or narrow glob per line, e.g. `src/**/*.go`. Antigravity workers in one call must have disjoint literal path prefixes, even with specs. Only a batch consisting entirely of two or more such workers can omit the spec.
 - **Verifier:** Supply the same spec line or a declaration such as `Risk: item 3` (items 1–6). The hook checks explicit `Baseline:` and `Candidate:` commit IDs with local Git. It never runs probe commands.
 
+### Check an OpenCode adapter event
+
+Use `gentle-ai odd hook --agent opencode` with one normalized JSON event, not a raw plugin callback. This local example returns a denial because the worker has no edit scope:
+
+```sh
+printf '%s\n' '{"event":"before","cwd":"/","tool":"task","agent":"gentle-ai-worker","prompt":"ODD role: odd-worker\nImplement search"}' | gentle-ai odd hook --agent opencode
+```
+
+Send one V1 `task` or V2 `subagent` per `before` event with the absolute project `cwd`. The same role markers and admission rules apply, without a parallel exception. The name `gentle-ai-verify` identifies a verifier. For `gentle-ai-worker`, use the first-line worker marker for edits; the name alone also covers command-only work.
+
+For `after`, send only successful root calls with a trustworthy user message ID, for example `{"event":"after","sessionID":"s","requestID":"user-1","callID":"c","tool":"read","bytes":123}`. Send the UTF-8 byte count (integer, 0–2,147,483,647), not the output. IDs, tool and agent names must be nonblank and at most 512 bytes each. Only V1 `todowrite` can include a status snapshot such as `"todos":[{"status":"pending"}]`.
+
+The adapter receives `{}` (no decision), `{"decision":"deny","reason":"…"}` or `{"additionalContext":"…"}`, never permission. Malformed events and inputs over 1 MiB return `{}`.
+
 ### Native exploration and todo reminders
 
 The hook adds context, never starts a worker or blocks Stop. For example, the fourth successful lookup in one request prompts the assistant to use one configured explorer. A plan with pending or active work gets one reminder after four **tool-active turns** without an update. Five calls in one turn still count as one. Updating the plan resets the reminder; finishing it silences it.
@@ -119,8 +133,9 @@ The hook adds context, never starts a worker or blocks Stop. For example, the fo
 |---|---|---|
 | Claude Code | Parent `UserPromptSubmit` starts a request and reports any stale plan from the preceding turn. Without a confirmed model-turn ID, each prompt interval counts at most once. `PostToolUse` can return exploration context immediately. | `Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, CodeGraph query/explore and Engram search/get_observation/context. Tracks `TodoWrite` and visible `TaskCreate` IDs and `TaskUpdate` statuses. |
 | Antigravity CLI 1.6.7 | `PreInvocation` number 0 starts a request. Increasing numbers delimit model turns. `PostToolUse` only records calls; the next `PreInvocation` injects context. A new request drops any undelivered exploration notice. | `view_file`, `view_file_outline`, `view_code_item`, `list_directory`, `grep_search`, `find`, `code_search`, `search_web`. Checks only a regular, non-symlink `task.md` up to 64 KiB in the host artifact directory. Changes reset the counter; `- [ ]` and `- [/]` are open, `- [x]` is done. |
+| OpenCode adapter | The first successful root call with a new user message ID starts a request and checks the previous turn. Further calls in that request do not advance the turn. | `read`, `grep`, `glob`, `webfetch`, `websearch`. V1 can report `todowrite` statuses; V2 has no todo signal here. |
 
-Discovery counts distinct successful call IDs once per request. Claude also triggers above 40,000 cumulative UTF-8 bytes of exposed text (strings, text blocks, file content or result text). Antigravity exposes no result bytes. Neither hook inspects transcripts or infers shell commands.
+Discovery counts distinct successful call IDs once per request. Claude Code and OpenCode also trigger above 40,000 cumulative UTF-8 bytes of exposed text. Claude Code counts strings, text blocks, file content or result text. OpenCode supplies the count. Antigravity exposes no result bytes. The runtime does not inspect transcripts or infer shell commands.
 
 Tracking is best effort. The private `odd-runtime` folder under Gentle AI state stores counters, flags and hashes, not prompts, raw IDs, paths or tool content. It tracks up to 256 calls per request and 128 open task IDs per session. Missing events, lock contention or eviction from the 4,096 session slots can lose reminders.
 

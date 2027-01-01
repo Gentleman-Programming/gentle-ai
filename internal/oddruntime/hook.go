@@ -14,17 +14,24 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
-const HookUsage = "odd hook --agent " + string(model.AgentClaudeCode) + "|" + string(model.AgentAntigravity)
+const HookUsage = "odd hook --agent " + string(model.AgentClaudeCode) + "|" + string(model.AgentAntigravity) + "|" + string(model.AgentOpenCode)
 
 type object = map[string]any
 
 // Run emits native denials or reminders, never permission to run.
 func Run(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || (args[2] != string(model.AgentClaudeCode) && args[2] != string(model.AgentAntigravity)) {
-		return errors.New("usage: gentle-ai " + HookUsage)
+	if len(args) == 3 && args[0] == "hook" && args[1] == "--agent" {
+		switch model.AgentID(args[2]) {
+		case model.AgentOpenCode:
+			return json.NewEncoder(out).Encode(openCode(decode(in)))
+		case model.AgentClaudeCode, model.AgentAntigravity:
+			return nativeHook(args[2] == string(model.AgentClaudeCode), decode(in), out)
+		}
 	}
-	claude := args[2] == string(model.AgentClaudeCode)
-	e := decode(in)
+	return errors.New("usage: gentle-ai " + HookUsage)
+}
+
+func nativeHook(claude bool, e object, out io.Writer) error {
 	result := reminders(e, claude)
 	if reason := evaluate(e, claude); reason != "" {
 		if claude {
