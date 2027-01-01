@@ -168,6 +168,11 @@ func (s Snapshotter) buildEntry(sourcePath string) (ManifestEntry, ArchiveEntry,
 				if err != nil {
 					return ManifestEntry{}, ArchiveEntry{}, fmt.Errorf("resolve symlink %q: %w", cleanSource, err)
 				}
+				// The link text, the destination and the content must describe
+				// the same link, or a restore could not put it back.
+				if current, err := os.Readlink(cleanSource); err != nil || current != target {
+					return ManifestEntry{}, ArchiveEntry{}, fmt.Errorf("symlink %q changed while it was being backed up; run the command again", cleanSource)
+				}
 				entry.LinkTarget = target
 			}
 		} else {

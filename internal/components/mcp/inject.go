@@ -196,9 +196,8 @@ func injectMergeIntoSettings(homeDir string, adapter agents.Adapter, selectedSet
 	return result, nil
 }
 
-// injectOpenCodeMergeIntoSettings serves OpenCode and its Kilocode fork. Only
-// OpenCode settings refuse symlinked, non-regular or locked files; Kilocode
-// arrives with its link already resolved.
+// injectOpenCodeMergeIntoSettings serves OpenCode and its Kilocode fork. Both
+// refuse symlinked settings; only OpenCode's are also checked for locks here.
 func injectOpenCodeMergeIntoSettings(settingsPath, target string, agent model.AgentID) (InjectionResult, error) {
 	if agent == model.AgentOpenCode {
 		if err := filemerge.RefuseLockedSettingsFile(settingsPath); err != nil {

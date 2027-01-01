@@ -24,7 +24,20 @@ import (
 //
 // Do not use this for writers that replace a shared prompt as a whole: through
 // a link they would discard what other tools keep in that file.
+//
+// OpenCode and Kilocode settings must be regular files for every command, so a
+// link at opencode.json or opencode.jsonc is always refused.
 func ResolveManagedPath(root, path string) (string, error) {
+	target, err := ResolveLinkWithin(root, path)
+	if name := filepath.Base(path); err == nil && target != path && (name == "opencode.json" || name == "opencode.jsonc") {
+		return "", fmt.Errorf("refusing to follow symlink %q: OpenCode and Kilocode settings must be a regular file", path)
+	}
+	return target, err
+}
+
+// ResolveLinkWithin is ResolveManagedPath without its per-file policy. Restore
+// uses it, because a backup may hold a linked file that no command edits.
+func ResolveLinkWithin(root, path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		// The writer reports any stat failure with its own context.

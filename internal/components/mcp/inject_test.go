@@ -1693,7 +1693,7 @@ func TestMergeJSONFilePreservesExistingModeOnRewrite(t *testing.T) {
 	}
 }
 
-func TestKilocodeSymlinkedContext7SettingsFollowLink(t *testing.T) {
+func TestKilocodeSymlinkedContext7SettingsRefuseLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := kilocodeAdapter()
 	settings := adapter.SettingsPath(home)
@@ -1712,14 +1712,13 @@ func TestKilocodeSymlinkedContext7SettingsFollowLink(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	result, err := Inject(home, home, adapter)
-	if err != nil || !result.Changed || len(result.Files) != 1 || result.Files[0] != settings {
-		t.Fatalf("Inject(kilocode) = %+v, %v; want %q changed", result, err, settings)
+	if result, err := Inject(home, home, adapter); err == nil || !strings.Contains(err.Error(), "symlink") || result.Changed {
+		t.Fatalf("Inject(kilocode) = %+v, %v; want refusal", result, err)
 	}
 	if link, err := os.Readlink(settings); err != nil || link != target {
 		t.Fatalf("settings symlink changed: %q, %v", link, err)
 	}
-	if got, err := os.ReadFile(target); err != nil || !strings.Contains(string(got), "context7") {
-		t.Fatalf("settings target not updated: %q, %v", got, err)
+	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("settings target changed: %q, %v", got, err)
 	}
 }

@@ -81,3 +81,31 @@ func TestResolveManagedPathRefusesUnsafeTargets(t *testing.T) {
 		})
 	}
 }
+
+// OpenCode-family settings refuse links in every writer; restore may still
+// write a linked one back.
+func TestResolveManagedPathRefusesOpenCodeSettingsLinks(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "settings")
+	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"opencode.json", "opencode.jsonc"} {
+		link := filepath.Join(root, name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if got, err := ResolveManagedPath(root, link); err == nil {
+			t.Fatalf("ResolveManagedPath(%s) = %q; want refusal", name, got)
+		}
+		if got := ManagedTarget(root, link); got != link {
+			t.Fatalf("ManagedTarget(%s) = %q; want the link, which the writer refuses", name, got)
+		}
+		if got, err := ResolveLinkWithin(root, link); err != nil || got != target {
+			t.Fatalf("ResolveLinkWithin(%s) = %q, %v; want %q", name, got, err, target)
+		}
+	}
+}

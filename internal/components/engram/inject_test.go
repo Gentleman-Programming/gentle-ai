@@ -1221,16 +1221,21 @@ func TestInjectReadsCommandAndSettingsFromOneLinkTarget(t *testing.T) {
 		}
 		return data, err
 	}
-	// The prompt is not under test; only the settings merge is.
-	_, _ = Inject(home, adapter)
+	before, err := read(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Inject(home, adapter); err != nil {
+		t.Fatal(err)
+	}
 	if !retargeted {
 		t.Fatal("settings were never read")
 	}
-	for _, path := range []string{first, second} {
-		got, err := os.ReadFile(path)
-		if err != nil || !strings.Contains(string(got), "/opt/"+filepath.Base(path)+"/engram") {
-			t.Fatalf("%s = %s, %v; want its own command", path, got, err)
-		}
+	if got, err := os.ReadFile(first); err != nil || !strings.Contains(string(got), "/opt/first.json/engram") || !strings.Contains(string(got), `"args"`) {
+		t.Fatalf("first = %s, %v; want the managed entry with its own command", got, err)
+	}
+	if got, err := os.ReadFile(second); err != nil || !bytes.Equal(got, before) {
+		t.Fatalf("second = %s, %v; want it unchanged", got, err)
 	}
 }
 

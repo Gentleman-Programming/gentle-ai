@@ -638,7 +638,7 @@ func canonicalRoots(roots []string) []string {
 func resolveRestoreTarget(path string, roots []string) (string, error) {
 	var resolveErr error
 	for _, root := range roots {
-		target, err := filemerge.ResolveManagedPath(root, path)
+		target, err := filemerge.ResolveLinkWithin(root, path)
 		if err == nil {
 			return target, nil
 		}
