@@ -14,7 +14,7 @@ func TestReviewMaintenanceHelpValues(t *testing.T) {
 	reviewEnabledHome(t)
 	repo := initReviewCLIRepo(t)
 	incompleteCompactResidueDir(t, repo, "interrupted")
-	const usage = "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID [--binding EXACT]"
+	const usage = "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID"
 	const invalid = "lineage_id must be a canonical lowercase kebab-case identifier of at most 128 bytes"
 	for _, tt := range []struct {
 		name string
@@ -129,7 +129,11 @@ func TestReviewMaintenance(t *testing.T) {
 				}
 				before := snapshotShippedReviewStore(t, repo)
 				var out bytes.Buffer
-				if err := RunReview(args, &out); err == nil || err.Error() != "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID [--binding EXACT]" || out.Len() != 0 {
+				want := "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID"
+				if scenario == "--binding" || scenario == "empty binding" {
+					want += " [--binding EXACT]"
+				}
+				if err := RunReview(args, &out); err == nil || err.Error() != want || out.Len() != 0 {
 					t.Fatalf("invalid %s: %v, %s", scenario, err, out.String())
 				}
 				assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))

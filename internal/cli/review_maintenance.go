@@ -26,7 +26,11 @@ func runReviewMaintenance(ctx context.Context, args []string, stdout io.Writer) 
 		return reviewPreflightError(err)
 	}
 	if flags.NArg() != 0 || len(lineage) != 1 || lineage[0] == "" || len(cwd) > 1 || len(binding) > 1 || slices.Contains(cwd, "") || slices.Contains(binding, "") {
-		return errors.New("supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID [--binding EXACT]")
+		usage := "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID"
+		if len(binding) > 0 {
+			usage += " [--binding EXACT]"
+		}
+		return errors.New(usage)
 	}
 	result, err := reviewtransaction.CompactMaintenance(ctx, cmp.Or(cwd.String(), "."), lineage[0], binding.String(), authorizeReviewAuthorityMutation)
 	if err != nil && result.Record == nil {
