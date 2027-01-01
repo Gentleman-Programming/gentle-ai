@@ -281,6 +281,7 @@ Install, sync, and uninstall support prompts and settings that are symlinks, as 
 - Agents whose persona replaces the whole prompt file (for example Gemini CLI, Cursor, Qwen Code, and GitHub Copilot) still refuse a symlinked prompt, because writing through it could discard content other tools keep there.
 - Links to skill directories and to files Gentle AI owns entirely, such as output styles, visual themes, the Codex Engram instruction files and the GGA configuration, are not covered.
 - Use one prompt file per agent. If two agents link to the same file, each one rewrites the other's managed sections; sync prints a warning when it updates such a file.
+- If a configuration file's own link changes after uninstall takes its backup, uninstall refuses to edit that file and reports it, because the backup does not hold it. This does not cover a link on one of its parent directories, and install and sync do not make this check.
 - When uninstall removes everything from a linked file, it leaves the file empty (`{}` for JSON) instead of breaking the link.
 
 > **Important:** `gentle-ai sync` updates the agents recorded as installed by Gentle AI™, not every AI agent config directory on your machine.

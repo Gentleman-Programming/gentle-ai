@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -155,5 +156,77 @@ func TestUninstallRefusesLinkedOpenCodeSettings(t *testing.T) {
 		if got, err := os.ReadFile(target); err != nil || string(got) != content {
 			t.Fatalf("%s: target changed: %q, %v", name, got, err)
 		}
+	}
+}
+
+// changingSnapshotter runs change right after the backup is taken.
+type changingSnapshotter struct {
+	Snapshotter
+	change func()
+}
+
+func (s changingSnapshotter) Create(dir string, paths []string) (backup.Manifest, error) {
+	manifest, err := s.Snapshotter.Create(dir, paths)
+	s.change()
+	return manifest, err
+}
+
+// Uninstall edits only files its backup holds, so a path that leads to another
+// file after the backup is refused.
+func TestUninstallRefusesPathChangedAfterBackup(t *testing.T) {
+	const content = "# mine\n\n<!-- gentle-ai:persona -->\nmanaged\n<!-- /gentle-ai:persona -->\n"
+	for _, tc := range []struct {
+		name            string
+		wasLink, isLink bool
+	}{
+		{"link retargeted", true, true},
+		{"link replaced by a file", true, false},
+		{"file replaced by a link", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			prompt := filepath.Join(home, ".claude", "CLAUDE.md")
+			other := filepath.Join(home, "other.md")
+			linkedFile(t, filepath.Join(home, "dotfiles", "CLAUDE.md"), prompt, content)
+			write := func(path string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			remove := func() {
+				t.Helper()
+				if err := os.Remove(prompt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(other)
+			if !tc.wasLink {
+				remove()
+				write(prompt)
+			}
+			svc, err := NewService(home, t.TempDir(), "dev")
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.snapshotter = changingSnapshotter{svc.snapshotter, func() {
+				remove()
+				if !tc.isLink {
+					write(prompt)
+				} else if err := os.Symlink(other, prompt); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			plan, err := svc.buildPlan([]model.AgentID{model.AgentClaudeCode}, allManagedComponents)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.executePlan(plan, nil); err == nil || !strings.Contains(err.Error(), "changed after the backup") {
+				t.Fatalf("error = %v; want refusal", err)
+			}
+			if got, err := os.ReadFile(prompt); err != nil || string(got) != content {
+				t.Fatalf("unrecorded file changed: %q, %v", got, err)
+			}
+		})
 	}
 }

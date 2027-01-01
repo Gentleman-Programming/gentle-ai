@@ -132,6 +132,8 @@ type operation struct {
 	// keepLinks leaves a symlink at path to apply, which skips it: the backup
 	// plan excluded its target.
 	keepLinks bool
+	// recorded is the backup entry for path, set once the backup is taken.
+	recorded *backup.ManifestEntry
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -792,7 +794,12 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 		geminiFiles = migrated.Files
 	}
 
+	recorded := make(map[string]*backup.ManifestEntry, len(manifest.Entries))
+	for i := range manifest.Entries {
+		recorded[manifest.Entries[i].OriginalPath] = &manifest.Entries[i]
+	}
 	for _, op := range p.operations {
+		op.recorded = recorded[filepath.Clean(op.path)]
 		changed, removed, err := s.applyOperation(op)
 		if op.report != nil {
 			op.report(&result)
@@ -1649,7 +1656,30 @@ func (s *Service) applyOperation(op operation) (changed, removed bool, err error
 		}
 		return changed, removed, err
 	}
+	if err := op.checkRecorded(target); err != nil {
+		return false, false, err
+	}
 	return op.apply(target)
+}
+
+// checkRecorded refuses a target the backup does not hold: the path led to
+// another file when the backup was taken, so an edit could not be undone. A
+// path that no longer exists has nothing to edit.
+func (op operation) checkRecorded(target string) error {
+	if op.recorded == nil {
+		return nil
+	}
+	if _, err := os.Lstat(target); os.IsNotExist(err) {
+		return nil
+	}
+	want := op.path
+	if op.recorded.ResolvedPath != "" {
+		want = op.recorded.ResolvedPath
+	}
+	if target != want {
+		return fmt.Errorf("refusing to edit %q: %q changed after the backup, which recorded %q; run uninstall again", target, op.path, want)
+	}
+	return nil
 }
 
 // removeEmptied handles a config file that held only managed content. The file
