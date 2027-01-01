@@ -24,6 +24,7 @@ const stale = "The todo plan has not been reviewed during several tool-use turns
 
 type progress struct {
 	Session, Prompt string
+	ClosedRequests  []string `json:",omitempty"`
 	Invocation      int64
 	Seen            map[string]bool
 	Lookups         int

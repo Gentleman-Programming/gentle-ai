@@ -36,6 +36,27 @@ func TestOpenCodeHookBudget(t *testing.T) {
 	check(t, "antigravity", `{"conversationId":"private-session","hookEventName":"PreInvocation","invocationNum":1}`, `{"injectSteps":[{"systemMessage":{"systemMessage":"`+budgetMsg+`"}}]}`)
 }
 
+func TestOpenCodeDelayedDiscovery(t *testing.T) {
+	isolated(t)
+	first := fmt.Sprintf(openPost, 1, 1, "read", "40001")
+	check(t, "opencode", first, openNotice)
+	for i := 1; i <= 3; i++ {
+		check(t, "opencode", fmt.Sprintf(openPost, 2, i, "read", "0"), `{}`)
+	}
+	check(t, "opencode", first, `{}`)
+	check(t, "opencode", fmt.Sprintf(openPost, 1, 2, "read", "40001"), `{}`)
+	check(t, "opencode", fmt.Sprintf(openPost, 2, 4, "read", "0"), openNotice)
+}
+
+func TestOpenCodeDelayedTodoTurns(t *testing.T) {
+	isolated(t)
+	check(t, "opencode", fmt.Sprintf(openPost, 0, 0, "todowrite", `0,"todos":[{"status":"pending"}]`), `{}`)
+	for call, request := range []int{1, 2, 1, 2, 1, 3, 4} {
+		check(t, "opencode", fmt.Sprintf(openPost, request, call, "bash", "0"), `{}`)
+	}
+	check(t, "opencode", fmt.Sprintf(openPost, 5, 7, "bash", "0"), `{"additionalContext":"`+todoMsg+`"}`)
+}
+
 func TestOpenCodeHookMalformed(t *testing.T) {
 	isolated(t)
 	read := fmt.Sprintf(openPost, 1, 1, "read", "40001")

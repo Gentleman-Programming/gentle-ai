@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -72,8 +73,19 @@ func openCodePost(e object, tool string) string {
 		return ""
 	}
 	return withProgress(digest("opencode:"+session), true, func(p *progress) string {
-		// The first successful root call doubles as the request boundary.
-		msg := p.boundary(digest(request), 0, true, "")
+		// A delayed call from a closed request must not reopen that turn.
+		prompt := digest(request)
+		if p.Prompt != "" && p.Prompt != prompt {
+			if slices.Contains(p.ClosedRequests, prompt) {
+				return ""
+			}
+			const history = 128
+			p.ClosedRequests = append(p.ClosedRequests, p.Prompt)
+			if len(p.ClosedRequests) > history {
+				p.ClosedRequests = p.ClosedRequests[1:]
+			}
+		}
+		msg := p.boundary(prompt, 0, true, "")
 		if !p.accept(id) {
 			return msg
 		}
