@@ -377,12 +377,13 @@ They never allow, approve, block, commit, push, or open a pull request. Delivery
 
 Terminal review state is informational and never authorizes a commit. Commit, push, PR, release, and archive follow ordinary repository policy and require their own explicit authorization. For a selected repository B, any authorized delivery action runs in B only.
 
-## Inspect an empty incomplete directory
+## Mark an empty incomplete directory without moving it
 
 Inspect with `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only a sole empty incomplete compact directory without aliases or lock contention qualifies.
-In `gentle-ai.review-maintenance/v1`, `operation: review.reclaim` reports eligibility only. The opaque `binding` identifies this directory in this worktree; it does not authorize or execute maintenance.
-Inspection leaves the directory visible and occupied. It grants no reuse or approval.
-Any file disqualifies the directory. On `none` or failure, stop without retry or fallback.
+For `operation: review.reclaim` in `gentle-ai.review-maintenance/v1`, repeat once in the same worktree with `--binding EXACT`. Any file disqualifies the directory.
+Only exit zero with a committed record matching `logical-committed.json` under `quarantine/` confirms marking. The source remains visible and occupied. No reuse or approval is authorized.
+
+Before final creation, a refusal can leave prepared evidence. Once creation is attempted, failure means publication is uncertain: even a complete file alone proves nothing. On `none`, missing evidence or failure, stop without retry or fallback.
 
 ## Quarantine a stale, untouched review
 

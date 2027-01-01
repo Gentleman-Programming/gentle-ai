@@ -1,23 +1,27 @@
 package reviewtransaction
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 type CompactMaintenanceResult struct {
-	Schema    string `json:"schema"`
-	Operation string `json:"operation"`
-	LineageID string `json:"lineage_id"`
-	Binding   string `json:"binding"`
+	Schema    string                `json:"schema"`
+	Operation string                `json:"operation"`
+	LineageID string                `json:"lineage_id"`
+	Binding   string                `json:"binding"`
+	Record    *CompactReclaimRecord `json:"record,omitempty"`
 }
 
-func CompactMaintenance(ctx context.Context, repo, lineage string, authorize func(context.Context, string) error) (CompactMaintenanceResult, error) {
+func CompactMaintenance(ctx context.Context, repo, lineage, binding string, authorize func(context.Context, string) error) (CompactMaintenanceResult, error) {
 	result := CompactMaintenanceResult{Schema: "gentle-ai.review-maintenance/v1", Operation: "none", LineageID: lineage}
 	if err := validateLineageID(lineage); err != nil {
 		return result, err
@@ -31,18 +35,25 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 	dir := filepath.Join(base, "v2", lineage)
 	store, maintenance := filepath.Join(base, "v2", "LOCK"), compactMaintenanceLockPath(base)
 	quarantine := filepath.Join(base, "quarantine")
+	locks := map[string]*os.File{store: nil, maintenance: nil}
 	current := func() string {
 		if ctx.Err() != nil || ensureCanonicalReviewQuarantineRoot(base, quarantine) != nil {
 			return ""
 		}
-		for _, path := range []string{store, maintenance} {
-			if _, err := os.Lstat(path); os.IsNotExist(err) {
+		for path, held := range locks {
+			if _, err := os.Lstat(path); os.IsNotExist(err) && held == nil {
 				continue
 			}
-			if maintenanceObject(path, false, false) == "" {
+			key := maintenanceObject(path, false, false)
+			if key == "" {
 				return ""
 			}
-			if l, exists := inventoryLock(AuthorityVersionCompact, "", path); exists && l.Status != AuthorityLockReleased {
+			if held != nil {
+				info, err := held.Stat()
+				if err != nil || key != maintenanceIdentity(held, info) {
+					return ""
+				}
+			} else if l, exists := inventoryLock(AuthorityVersionCompact, "", path); exists && l.Status != AuthorityLockReleased {
 				return ""
 			}
 		}
@@ -59,7 +70,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 		if entry.Version != AuthorityVersionCompact || entry.Path != dir || entry.Status != AuthorityStatusIncomplete {
 			return ""
 		}
-		if len(report.Locks) > 0 && report.Locks[0].Status != AuthorityLockReleased {
+		if held := locks[store] != nil; held && (len(report.Locks) != 1 || report.Locks[0].Status != AuthorityLockOwned) || !held && len(report.Locks) > 0 && report.Locks[0].Status != AuthorityLockReleased {
 			return ""
 		}
 		worktree := maintenanceObject(id.RepositoryRoot, true, false)
@@ -76,10 +87,125 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 	}
 	exact := current()
 	marker := filepath.Join(quarantine, lineage+"-logical-"+exact)
-	if _, err := os.Lstat(marker); !os.IsNotExist(err) || exact == "" || ctx.Err() != nil {
+	if _, err := os.Lstat(marker); !os.IsNotExist(err) || exact == "" || ctx.Err() != nil || binding != "" && binding != exact {
 		return result, ctx.Err()
 	}
-	result.Operation, result.Binding = "review.reclaim", exact
+	if binding == "" {
+		result.Operation, result.Binding = "review.reclaim", exact
+		return result, nil
+	}
+	lock, err := acquireStoreLock(store)
+	if err != nil {
+		return result, err
+	}
+	defer lock.release()
+	locks[store], locks[maintenance] = lock.file, lock.maintenance.lock.file
+	check := func() error {
+		if err := authorize(ctx, id.RepositoryRoot); err != nil {
+			return err
+		}
+		if current() != binding && ctx.Err() == nil {
+			return ErrConcurrentUpdate
+		}
+		return ctx.Err()
+	}
+	if err := check(); err != nil {
+		return result, err
+	}
+	if err := mkdirAllSync(quarantine, 0755); err != nil {
+		return result, err
+	}
+	parent, err := os.OpenRoot(quarantine)
+	if err != nil {
+		return result, err
+	}
+	defer parent.Close()
+	opened, err := parent.Stat(".")
+	live, statErr := os.Lstat(quarantine)
+	if err != nil || statErr != nil || rarPathUnsafe(quarantine, live) || !os.SameFile(opened, live) {
+		return result, ErrConcurrentUpdate
+	}
+	if err := errors.Join(parent.Mkdir(filepath.Base(marker), 0700), SyncReviewDirectory(quarantine)); err != nil {
+		return result, err
+	}
+	// Anchor both exclusive writes to the same marker, never a redirected path.
+	root, err := parent.OpenRoot(filepath.Base(marker))
+	if err != nil {
+		return result, err
+	}
+	defer root.Close()
+	pinned, pinErr := root.Stat(".")
+	validate := func() error {
+		checkErr := check()
+		live, err := os.Lstat(marker)
+		if pinErr != nil || err != nil || rarPathUnsafe(marker, live) || !os.SameFile(pinned, live) {
+			return ErrConcurrentUpdate
+		}
+		return errors.Join(checkErr, ctx.Err())
+	}
+	if err := validate(); err != nil {
+		return result, err
+	}
+	record := CompactReclaimRecord{QuarantinePath: marker,
+		Schema: CompactReclaimRecordSchema, Status: CompactReclaimPrepared, LineageID: lineage,
+		Actor: "gentle-ai", Reason: "incomplete compact store maintenance", ReclaimedAt: time.Now().UTC(), SourcePath: dir, Residue: []string{},
+	}
+	evidence := make(map[*os.File][]byte)
+	write := func() error {
+		file, err := root.OpenFile("logical-"+record.Status+".json", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			return err
+		}
+		var encoded bytes.Buffer
+		writeErr := json.NewEncoder(io.MultiWriter(file, &encoded)).Encode(record)
+		evidence[file] = encoded.Bytes()
+		return errors.Join(writeErr, file.Sync(), SyncReviewDirectory(marker))
+	}
+	closeEvidence := func(err error) error {
+		for file := range evidence {
+			err = errors.Join(err, file.Close())
+		}
+		return err
+	}
+	verify := func(phase string) error {
+		if err := compactReclaimPhaseHook(ctx, phase, record); err != nil {
+			return err
+		}
+		if err := validate(); err != nil {
+			return err
+		}
+		for held, expected := range evidence {
+			actual := make([]byte, len(expected)+1)
+			n, readErr := held.ReadAt(actual, 0)
+			info, statErr := held.Stat()
+			entry, err := root.Lstat(filepath.Base(held.Name()))
+			if readErr != io.EOF || !bytes.Equal(actual[:n], expected) || statErr != nil || err != nil || !entry.Mode().IsRegular() || !os.SameFile(info, entry) {
+				return ErrConcurrentUpdate
+			}
+		}
+		return ctx.Err()
+	}
+	if err := write(); err != nil {
+		return result, closeEvidence(err)
+	}
+	prepared := record
+	result.Operation, result.Binding, result.Record = "review.reclaim", binding, &prepared
+	if err := compactReclaimPhaseHook(ctx, compactReclaimPhasePrepared, record); err != nil {
+		return result, closeEvidence(err)
+	}
+	record.Status = CompactReclaimCommitted
+	if err := verify(compactReclaimPhaseCommitted); err != nil {
+		return result, closeEvidence(err)
+	}
+	// Exclusive creation can leave a partial file. Never claim prepared-only after this point.
+	result.Record = nil
+	if err = write(); err == nil {
+		err = verify("published")
+	}
+	if err := closeEvidence(err); err != nil {
+		return result, fmt.Errorf("maintenance publication uncertain: %w", err)
+	}
+	result.Record = &record
 	return result, nil
 }
 
