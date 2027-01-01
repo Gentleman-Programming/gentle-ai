@@ -11,6 +11,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/opencode"
 )
 
 const strictTDDContent = "Strict TDD Mode: enabled"
@@ -69,7 +70,12 @@ func InjectStrictTDDWithOptions(targetDir string, agent model.AgentID, enabled b
 		if updated == prompt {
 			return Result{}, nil
 		}
-		overlay, err := json.Marshal(map[string]any{"agent": map[string]any{opencodedefault.ManagedAgent: map[string]any{"prompt": updated}}})
+		var overlay []byte
+		if opencode.NativeConfig(settings) {
+			overlay, err = json.Marshal(map[string]any{"agents": map[string]any{opencodedefault.ManagedAgent: map[string]any{"system": updated}}})
+		} else {
+			overlay, err = json.Marshal(map[string]any{"agent": map[string]any{opencodedefault.ManagedAgent: map[string]any{"prompt": updated}}})
+		}
 		if err != nil {
 			return Result{}, err
 		}

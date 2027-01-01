@@ -181,15 +181,21 @@ func permissionAction(t *testing.T, raw []byte, tool, input string) string {
 	if err := json.Unmarshal(root["permission"], &permission); err != nil {
 		t.Fatal(err)
 	}
+	// The global "*" rule applies to every tool and is the host's default
+	// when no tool-scoped pattern matches.
+	action := "allow"
+	var rootAction string
+	if rawRoot, ok := permission["*"]; ok && json.Unmarshal(rawRoot, &rootAction) == nil {
+		action = rootAction
+	}
+	if permission[tool] == nil {
+		return action
+	}
 	if json.Unmarshal(permission[tool], &scalar) == nil {
 		return scalar
 	}
-	if permission[tool] == nil {
-		return "allow"
-	}
 	decoder := json.NewDecoder(strings.NewReader(string(permission[tool])))
 	_, _ = decoder.Token()
-	action := "ask"
 	for decoder.More() {
 		key, _ := decoder.Token()
 		var value string
@@ -688,6 +694,42 @@ func TestInjectOpenCodeIsIdempotent(t *testing.T) {
 	}
 	if !strings.Contains(text, `"read"`) {
 		t.Fatal("opencode.json permission missing read section")
+	}
+}
+
+func TestInjectClaudeCodePreservesAskWithoutDeny(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	seed := `{"permissions":{"allow":["Read(public.txt)"],"ask":["Bash(git push *)"]},"unrelated":"keep"}`
+	if err := os.WriteFile(settingsPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Inject(home, claudeAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(content, &got); err != nil {
+		t.Fatal(err)
+	}
+	ask := got["permissions"].(map[string]any)["ask"].([]any)
+	want := []any{"Bash(git push *)"}
+	if !reflect.DeepEqual(ask, want) {
+		t.Errorf("ask = %#v; want %#v", ask, want)
+	}
+	second, err := InjectAtPath(settingsPath, claudeAdapter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(settingsPath)
+	if err != nil || second.Changed || string(after) != string(content) {
+		t.Errorf("reinjection changed settings: changed=%v bytes=%q err=%v", second.Changed, after, err)
 	}
 }
 
@@ -1442,7 +1484,7 @@ func TestInjectKeepsUserDenyByDefault(t *testing.T) {
 				t.Fatalf("repeat injection = %+v, %v", result, err)
 			}
 			if got := remoteAction(t, raw, "rm -rf /"); got != "deny" {
-				t.Errorf("overlay deny lost: got %s", got)
+				t.Errorf("rm -rf / = %s, want deny (the user's global deny governs; recursive rm is an ask, filtered out)", got)
 			}
 			// Overlay rules follow the root deny, so any ask or allow the
 			// overlay added would loosen it; only the user's allow may remain.
