@@ -1642,7 +1642,8 @@ func (s *Service) applyOperation(op operation) (changed, removed bool, err error
 	}
 	target, resolveErr := filemerge.ResolveManagedPath(root, op.path)
 	if resolveErr != nil {
-		// Operations with nothing to remove stay no-ops on a refused link.
+		// Nothing is written through a refused link. Operations that must read
+		// the file fail, and report why the link was refused.
 		if changed, removed, err = op.apply(op.path); err != nil {
 			err = resolveErr
 		}

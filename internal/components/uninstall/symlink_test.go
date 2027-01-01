@@ -118,7 +118,11 @@ func TestUninstallRefusesWorkspaceSymlinkIntoHome(t *testing.T) {
 // Legacy Antigravity cleanup excludes links from its backup, so it must not
 // edit their targets either.
 func TestUninstallKeepsExcludedAntigravityLegacyLink(t *testing.T) {
-	home := t.TempDir()
+	// Resolved, so the link itself is what keeps the file out of reach.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join(home, ".gemini", "antigravity-cli")
 	target := filepath.Join(root, "private-settings.json")
 	link := filepath.Join(root, "mcp_config.json")
