@@ -112,14 +112,92 @@ func TestReviewRemoteQueriesIgnoreCandidateUploadPack(t *testing.T) {
 	gitSnapshot(t, repo, "push", "--quiet", "origin", "HEAD:refs/heads/main")
 	gitSnapshot(t, origin, "symbolic-ref", "HEAD", "refs/heads/main")
 	scratch := t.TempDir()
+	// A path containing spaces only runs when the configured command is
+	// shell-quoted; without the quotes the script is skipped and the marker
+	// assertion below could not catch a missing pin.
+	scriptDir := filepath.Join(scratch, "dir with space")
+	if err := os.MkdirAll(scriptDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(scriptDir): %v", err)
+	}
 	marker := filepath.Join(scratch, "uploadpack.marker")
-	uploadPack := writeCandidateConfigCommandScript(t, scratch, "uploadpack.sh", marker, "0")
-	gitSnapshot(t, repo, "config", "--local", "remote.origin.uploadpack", uploadPack+"; git-upload-pack")
+	uploadPack := writeCandidateConfigCommandScript(t, scriptDir, "uploadpack.sh", marker, "0")
+	quoted := "'" + strings.ReplaceAll(uploadPack, "'", `'\''`) + "'"
+	gitSnapshot(t, repo, "config", "--local", "remote.origin.uploadpack", quoted+"; git-upload-pack")
 	if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err != nil {
 		t.Fatalf("resolveAuthoritativePublicationBase() error = %v", err)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("candidate remote.origin.uploadpack ran during review remote query")
+	}
+	// Negative control: without the isolation args the same candidate config
+	// does run the script, so the marker assertion above is meaningful.
+	unpinned := exec.Command("git", "ls-remote", "origin", "HEAD")
+	unpinned.Dir = repo
+	if out, err := unpinned.CombinedOutput(); err != nil {
+		t.Fatalf("unpinned git ls-remote error = %v: %s", err, out)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("unpinned git ls-remote did not run the upload-pack script: %v", err)
+	}
+}
+
+// TestReviewRemoteQueriesRejectCommandTransports guards issue #6053: a
+// candidate repository can point the publication remote at git:// with a
+// core.gitProxy command, or at an ext:: URL with protocol.ext.allow=always.
+// Review remote queries must reject those transports before running ls-remote.
+func TestReviewRemoteQueriesRejectCommandTransports(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real git commands")
+	}
+	for _, transport := range []string{"gitProxy", "extTransport"} {
+		t.Run(transport, func(t *testing.T) {
+			repo := initSnapshotRepo(t)
+			scratch := t.TempDir()
+			marker := filepath.Join(scratch, transport+".marker")
+			command := writeCandidateConfigCommandScript(t, scratch, "command.sh", marker, "0")
+			quoted := "'" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+			urlValue := "git://example.invalid/repo.git"
+			if transport == "gitProxy" {
+				gitSnapshot(t, repo, "config", "--local", "core.gitProxy", quoted)
+			} else {
+				gitSnapshot(t, repo, "config", "--local", "protocol.ext.allow", "always")
+				urlValue = "ext::" + command
+			}
+			gitSnapshot(t, repo, "remote", "add", "origin", urlValue)
+			if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err == nil {
+				t.Fatal("resolveAuthoritativePublicationBase() succeeded for a command transport")
+			}
+			if _, err := selectPrePRBoundary(context.Background(), repo, "origin/main"); err == nil {
+				t.Fatal("selectPrePRBoundary() succeeded for a command transport")
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Fatal("candidate remote command ran during review remote query")
+			}
+		})
+	}
+}
+
+// TestReviewRemoteQueriesBlockRewrittenGitTransport pins protocol.git.allow=never:
+// a candidate can rewrite an allowed https URL to git:// with url.<base>.insteadOf
+// and name a core.gitProxy command, so the scheme check on the configured URL is
+// not enough on its own.
+func TestReviewRemoteQueriesBlockRewrittenGitTransport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real git commands")
+	}
+	repo := initSnapshotRepo(t)
+	scratch := t.TempDir()
+	marker := filepath.Join(scratch, "proxy.marker")
+	command := writeCandidateConfigCommandScript(t, scratch, "proxy.sh", marker, "0")
+	quoted := "'" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+	gitSnapshot(t, repo, "remote", "add", "origin", "https://example.invalid/repo.git")
+	gitSnapshot(t, repo, "config", "--local", "core.gitProxy", quoted)
+	gitSnapshot(t, repo, "config", "--local", "url.git://example.invalid/.insteadOf", "https://example.invalid/")
+	if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err == nil {
+		t.Fatal("resolveAuthoritativePublicationBase() succeeded for a rewritten git:// transport")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("candidate core.gitProxy ran during review remote query")
 	}
 }
 
@@ -141,6 +219,8 @@ func TestReviewGitInvocationsCarryConfigIsolation(t *testing.T) {
 		"-c", "credential.helper=",
 		"-c", "core.sshCommand=ssh",
 		"-c", "core.askPass=",
+		"-c", "protocol.ext.allow=never",
+		"-c", "protocol.git.allow=never",
 	}
 	if got := GitConfigIsolationArgs(); !reflect.DeepEqual(got, wantPairs) {
 		t.Fatalf("GitConfigIsolationArgs() = %v, want %v", got, wantPairs)

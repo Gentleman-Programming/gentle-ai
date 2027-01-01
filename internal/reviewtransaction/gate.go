@@ -497,15 +497,47 @@ func advertisedRemoteRef(ctx context.Context, repo, remote, ref, selector string
 	return PrePRBoundarySelection{Source: source, Selector: selector, Commit: fields[0], Remote: remote, RemoteRef: ref, RemoteIdentity: identity}, nil
 }
 
+// reviewRemoteURLAllowed reports whether a remote URL uses a transport that
+// cannot start a candidate-configured command during review remote queries.
+// The git:// transport runs core.gitProxy, and ext:: (or any helper::) form
+// runs an external program, so neither is allowed. Plain paths, file://,
+// http(s)://, ssh:// and the scp-like [user@]host:path form stay allowed; the
+// SSH command is pinned by GitConfigIsolationArgs.
+func reviewRemoteURLAllowed(raw string) bool {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return false
+	}
+	if strings.Contains(value, "::") {
+		return false
+	}
+	if strings.Contains(value, "://") {
+		parsed, err := url.Parse(value)
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(parsed.Scheme) {
+		case "http", "https", "ssh", "file":
+			return true
+		}
+		return false
+	}
+	return true
+}
+
 func remoteRepositoryIdentity(ctx context.Context, repo, remote string) (string, error) {
 	output, err := runGit(ctx, repo, nil, nil, "config", "--get", "remote."+remote+".url")
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(string(output)) == "" {
+	value := strings.TrimSpace(string(output))
+	if value == "" {
 		return "", errors.New("publication remote URL is not configured")
 	}
-	return repositoryLocationIdentity(ctx, repo, strings.TrimSpace(string(output)))
+	if !reviewRemoteURLAllowed(value) {
+		return "", fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote)
+	}
+	return repositoryLocationIdentity(ctx, repo, value)
 }
 
 func pushRepositoryIdentity(ctx context.Context, repo, remote string) (string, error) {
@@ -549,17 +581,26 @@ func publicationRemote(ctx context.Context, repo string) (string, bool, error) {
 	if branch != "" {
 		keys = append(keys, "branch."+branch+".remote")
 	}
+	remote := ""
 	for _, key := range keys {
 		output, err := runGit(ctx, repo, nil, nil, "config", "--get", key)
 		if err == nil && strings.TrimSpace(string(output)) != "" {
-			return strings.TrimSpace(string(output)), true, nil
+			remote = strings.TrimSpace(string(output))
+			break
 		}
 	}
-	output, err := runGit(ctx, repo, nil, nil, "config", "--get", "remote.origin.url")
-	if err == nil && strings.TrimSpace(string(output)) != "" {
-		return "origin", true, nil
+	if remote == "" {
+		output, err := runGit(ctx, repo, nil, nil, "config", "--get", "remote.origin.url")
+		if err != nil || strings.TrimSpace(string(output)) == "" {
+			return "", false, nil
+		}
+		remote = "origin"
 	}
-	return "", false, nil
+	urlOutput, urlErr := runGit(ctx, repo, nil, nil, "config", "--get", "remote."+remote+".url")
+	if urlErr == nil && strings.TrimSpace(string(urlOutput)) != "" && !reviewRemoteURLAllowed(strings.TrimSpace(string(urlOutput))) {
+		return "", false, fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote)
+	}
+	return remote, true, nil
 }
 
 // ErrReviewedDeliveryNotOneCommit reports the deterministic pre-push delivery
