@@ -317,7 +317,7 @@ type compactAbandonStep struct {
 // compactAbandonPlan is everything one abandonment moves, in quarantine order
 // (recovery successors deepest first, then the lineage's own v2 entry), plus the values its authorization binding is made of.
 type compactAbandonPlan struct {
-	pristine         bool
+	pristine         *CompactState
 	steps            []compactAbandonStep
 	revision         string
 	snapshotIdentity string
@@ -398,10 +398,12 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 			state := record.State
 			// An unreadable sibling could conceal a successor. Reopened reviews
 			// can be empty again without being untouched.
-			plan.pristine = len(scan.unreadable) == 0 && scan.records[lineage].Revision == record.Revision &&
+			if len(scan.unreadable) == 0 && scan.records[lineage].Revision == record.Revision &&
 				!record.HistoricalCompat && compactPristineReviewing(state) && state.Recovery == nil &&
 				state.Generation == 1 && state.InitialAtomicStart != nil && state.CapturePhaseEpoch == 0 &&
-				len(state.ResultReopens) == 0 && len(state.CorrectionAddedPaths) == 0
+				len(state.ResultReopens) == 0 && len(state.CorrectionAddedPaths) == 0 {
+				plan.pristine = &state
+			}
 			target.proof.Revision = record.Revision
 			target.proof.SnapshotIdentity = record.State.InitialSnapshot.Identity
 			target.proof.DiscardedWork = discarded
@@ -437,8 +439,7 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 const compactPristineMaintenanceSchema = "gentle-ai.review-pristine-maintenance/v1"
 
 // AbandonPristineCompactStore quarantines an untouched review without human
-// disposition. The caller must establish that this exact lineage and revision
-// are stale in their owning worktree, not just absent from another worktree.
+// disposition only after proving drift in its owning worktree under the store lock.
 func AbandonPristineCompactStore(ctx context.Context, repo, lineage, revision string) (CompactAbandonResult, error) {
 	return abandonCompactStore(ctx, repo, CompactAbandonRequest{
 		LineageID: lineage, ExpectedRevision: revision, Actor: "gentle-ai", Reason: "pristine_maintenance",
@@ -531,8 +532,27 @@ func abandonCompactStore(ctx context.Context, repo string, request CompactAbando
 	}
 	if schema == compactPristineMaintenanceSchema {
 		// guard:population pristine-abandon-plan too-loose: Only one untouched atomic start qualifies; uncertain work, additional artifacts or successors require human disposition.
-		if !plan.pristine || len(plan.steps) != 1 || !pristineMaintenanceProof(plan.steps[0].proof, plan.steps[0].residue) {
+		if plan.pristine == nil || len(plan.steps) != 1 || !pristineMaintenanceProof(plan.steps[0].proof, plan.steps[0].residue) {
 			return CompactAbandonResult{}, errors.New("review abandon refused: maintenance requires one verifiably pristine reviewing lineage; run `gentle-ai review abandon` in the repository for maintainer authorization instructions")
+		}
+		lease, err := OpenRepositoryIdentityLease(ctx, repo)
+		if err != nil {
+			return CompactAbandonResult{}, err
+		}
+		if plan.pristine.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef {
+			// refusal:by-design operator-knowledge: only the operator can locate the owning worktree from its opaque identity.
+			return CompactAbandonResult{}, errors.New("review abandon refused: run --technical from the worktree that started this review with --cwd .")
+		}
+		builder := SnapshotBuilder{Repo: lease.Identity().RepositoryRoot}
+		_, changed, err := builder.compareLiveSnapshot(ctx, plan.pristine.InitialSnapshot)
+		if err != nil {
+			return CompactAbandonResult{}, err
+		}
+		if !changed {
+			return CompactAbandonResult{}, errors.New("review abandon refused: the frozen target is unchanged; run `gentle-ai review status` in the owning worktree and continue the existing review")
+		}
+		if err := lease.Validate(ctx); err != nil {
+			return CompactAbandonResult{}, err
 		}
 		plan.steps[0].proof.Schema = schema
 	} else {

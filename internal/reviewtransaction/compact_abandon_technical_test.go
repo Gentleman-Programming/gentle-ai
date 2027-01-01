@@ -54,10 +54,15 @@ func TestTechnicalAbandonAuditsAndReplaysOnlyProviderAction(t *testing.T) {
 }
 
 func TestTechnicalAbandonRefusesWithoutMovingAuthority(t *testing.T) {
-	for _, name := range []string{"revision", "lock", "captured", "attempt", "journal", "linked state", "unreadable sibling", "corrupt", "correction", "cascade", "successor"} {
+	for _, name := range []string{"unchanged", "foreign", "rebuild error", "approved", "revision", "lock", "captured", "attempt", "journal", "linked state", "unreadable sibling", "corrupt", "correction", "cascade", "successor"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			repo := initSnapshotRepo(t)
+			var repo, linked string
+			if name == "foreign" {
+				repo, linked = initRepositoryIdentityLeaseWorktree(t)
+			} else {
+				repo = initSnapshotRepo(t)
+			}
 			base, _, err := reviewAuthorityRoot(ctx, repo)
 			if err != nil {
 				t.Fatal(err)
@@ -75,6 +80,9 @@ func TestTechnicalAbandonRefusesWithoutMovingAuthority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+			case "approved":
+				writeSnapshotFile(t, repo, "tracked.txt", "candidate\n")
+				record, store = approvedCompactFixture(t, repo, "blocked")
 			case "correction":
 				_, store, record = correctionRequiredAuthorityFixture(t, repo, "blocked")
 			default:
@@ -83,6 +91,10 @@ func TestTechnicalAbandonRefusesWithoutMovingAuthority(t *testing.T) {
 			}
 			state := record.State
 			switch name {
+			case "foreign":
+				repo = linked
+			case "rebuild error":
+				writeSnapshotFile(t, repo, ".git/index", "invalid index")
 			case "revision":
 				record.Revision = hash("b")
 			case "lock":
@@ -130,6 +142,9 @@ func TestTechnicalAbandonRefusesWithoutMovingAuthority(t *testing.T) {
 			case "corrupt":
 				truncateCompactStateFile(t, store)
 				record.Revision = compactAbandonUnavailable
+			}
+			if name != "unchanged" && name != "foreign" {
+				writeSnapshotFile(t, repo, "tracked.txt", "drift\n")
 			}
 			before, err := os.ReadFile(store.StatePath())
 			if err != nil {
