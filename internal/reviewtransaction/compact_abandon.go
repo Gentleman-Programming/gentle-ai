@@ -317,6 +317,7 @@ type compactAbandonStep struct {
 // compactAbandonPlan is everything one abandonment moves, in quarantine order
 // (recovery successors deepest first, then the lineage's own v2 entry), plus the values its authorization binding is made of.
 type compactAbandonPlan struct {
+	pristine         bool
 	steps            []compactAbandonStep
 	revision         string
 	snapshotIdentity string
@@ -394,6 +395,13 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 			if err != nil {
 				return compactAbandonPlan{}, err
 			}
+			state := record.State
+			// An unreadable sibling could conceal a successor. Reopened reviews
+			// can be empty again without being untouched.
+			plan.pristine = len(scan.unreadable) == 0 && scan.records[lineage].Revision == record.Revision &&
+				!record.HistoricalCompat && compactPristineReviewing(state) && state.Recovery == nil &&
+				state.Generation == 1 && state.InitialAtomicStart != nil && state.CapturePhaseEpoch == 0 &&
+				len(state.ResultReopens) == 0 && len(state.CorrectionAddedPaths) == 0
 			target.proof.Revision = record.Revision
 			target.proof.SnapshotIdentity = record.State.InitialSnapshot.Identity
 			target.proof.DiscardedWork = discarded
@@ -426,6 +434,17 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 	return plan, nil
 }
 
+const compactPristineMaintenanceSchema = "gentle-ai.review-pristine-maintenance/v1"
+
+// AbandonPristineCompactStore quarantines an untouched review without human
+// disposition. The caller must establish that this exact lineage and revision
+// are stale in their owning worktree, not just absent from another worktree.
+func AbandonPristineCompactStore(ctx context.Context, repo, lineage, revision string) (CompactAbandonResult, error) {
+	return abandonCompactStore(ctx, repo, CompactAbandonRequest{
+		LineageID: lineage, ExpectedRevision: revision, Actor: "gentle-ai", Reason: "pristine_maintenance",
+	}, compactPristineMaintenanceSchema)
+}
+
 // AbandonCompactStore declares one review lineage lost and quarantines it,
 // bound to the maintainer's exact authorization of what moves. It accepts
 // every state:
@@ -447,6 +466,10 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 // partial failure the records already committed (and the prepared record in
 // flight) are returned alongside the error.
 func AbandonCompactStore(ctx context.Context, repo string, request CompactAbandonRequest) (CompactAbandonResult, error) {
+	return abandonCompactStore(ctx, repo, request, CompactAbandonAuthorizationSchema)
+}
+
+func abandonCompactStore(ctx context.Context, repo string, request CompactAbandonRequest, schema string) (CompactAbandonResult, error) {
 	if err := ctx.Err(); err != nil {
 		return CompactAbandonResult{}, err
 	}
@@ -475,8 +498,25 @@ func AbandonCompactStore(ctx context.Context, repo string, request CompactAbando
 		return CompactAbandonResult{}, err
 	}
 	if !v2Present {
-		replayed, replayErr := replayCommittedCompactAbandonment(base, request)
+		replayed, replayErr := replayCommittedCompactAbandonment(base, request, schema)
 		return CompactAbandonResult{CompactReclaimRecord: replayed}, replayErr
+	}
+	if schema == compactPristineMaintenanceSchema {
+		// Quarantine moves the entry, not the target of a symlink.
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return CompactAbandonResult{}, err
+		}
+		if !info.IsDir() {
+			return CompactAbandonResult{}, errors.New("review abandon refused: pristine maintenance requires a lineage directory")
+		}
+		info, err = os.Lstat(filepath.Join(dir, compactStateFileName))
+		if err != nil {
+			return CompactAbandonResult{}, err
+		}
+		if !info.Mode().IsRegular() {
+			return CompactAbandonResult{}, errors.New("review abandon refused: pristine maintenance requires a regular review-state.json")
+		}
 	}
 	plan, err := planCompactAbandon(ctx, repo, base, request.LineageID, v2Present)
 	if err != nil {
@@ -485,19 +525,26 @@ func AbandonCompactStore(ctx context.Context, repo string, request CompactAbando
 	if plan.revision != request.ExpectedRevision {
 		return CompactAbandonResult{}, fmt.Errorf("%w: expected compact revision %q, current %q", ErrConcurrentUpdate, request.ExpectedRevision, plan.revision)
 	}
-	binding := compactAbandonAuthorizationBindingV2(request.LineageID, plan.revision, plan.snapshotIdentity, request.Actor, request.Reason, plan.discarded) + plan.suffix
-	if strings.HasPrefix(request.MaintainerAuthorization, compactLegacyAbandonAuthorizationSchema) {
-		// refusal:by-design human-authority: a retired V1 token has no valid V2 reason to preserve
-		return CompactAbandonResult{}, fmt.Errorf("review abandon refused: v1 maintainer authorization is retired. %s", compactAbandonV2Rerun(repo, request.LineageID, plan.revision, request.Actor, CompactAbandonReasonOperatorDisposition,
-			compactAbandonAuthorizationBindingV2(request.LineageID, plan.revision, plan.snapshotIdentity, request.Actor, CompactAbandonReasonOperatorDisposition, plan.discarded)+plan.suffix))
-	}
-	if !validCompactAbandonReason(request.Reason) {
-		// refusal:by-design human-authority: only the closed disposition vocabulary can authorize discarded work
-		return CompactAbandonResult{}, fmt.Errorf("review abandon requires reason %q or %q", CompactAbandonReasonOperatorDisposition, CompactAbandonReasonRetiredSchema)
-	}
-	if request.MaintainerAuthorization != binding {
-		// refusal:by-design human-authority: only the maintainer can supply the exact V2 binding the rerun prints
-		return CompactAbandonResult{}, fmt.Errorf("review abandon requires an exact maintainer authorization binding (schema %s over lineage %s@%s, snapshot %s, reason, discarded work, and every entry that moves with it). %s", CompactAbandonAuthorizationSchema, request.LineageID, plan.revision, plan.snapshotIdentity, compactAbandonV2Rerun(repo, request.LineageID, plan.revision, request.Actor, request.Reason, binding))
+	if schema == compactPristineMaintenanceSchema {
+		if !plan.pristine || len(plan.steps) != 1 || !pristineMaintenanceProof(plan.steps[0].proof, plan.steps[0].residue) {
+			return CompactAbandonResult{}, errors.New("review abandon refused: maintenance requires one verifiably pristine reviewing lineage; use maintainer-authorized review abandon for other dispositions")
+		}
+		plan.steps[0].proof.Schema = schema
+	} else {
+		binding := compactAbandonAuthorizationBindingV2(request.LineageID, plan.revision, plan.snapshotIdentity, request.Actor, request.Reason, plan.discarded) + plan.suffix
+		if strings.HasPrefix(request.MaintainerAuthorization, compactLegacyAbandonAuthorizationSchema) {
+			// refusal:by-design human-authority: a retired V1 token has no valid V2 reason to preserve
+			return CompactAbandonResult{}, fmt.Errorf("review abandon refused: v1 maintainer authorization is retired. %s", compactAbandonV2Rerun(repo, request.LineageID, plan.revision, request.Actor, CompactAbandonReasonOperatorDisposition,
+				compactAbandonAuthorizationBindingV2(request.LineageID, plan.revision, plan.snapshotIdentity, request.Actor, CompactAbandonReasonOperatorDisposition, plan.discarded)+plan.suffix))
+		}
+		if !validCompactAbandonReason(request.Reason) {
+			// refusal:by-design human-authority: only the closed disposition vocabulary can authorize discarded work
+			return CompactAbandonResult{}, fmt.Errorf("review abandon requires reason %q or %q", CompactAbandonReasonOperatorDisposition, CompactAbandonReasonRetiredSchema)
+		}
+		if request.MaintainerAuthorization != binding {
+			// refusal:by-design human-authority: only the maintainer can supply the exact V2 binding the rerun prints
+			return CompactAbandonResult{}, fmt.Errorf("review abandon requires an exact maintainer authorization binding (schema %s over lineage %s@%s, snapshot %s, reason, discarded work, and every entry that moves with it). %s", CompactAbandonAuthorizationSchema, request.LineageID, plan.revision, plan.snapshotIdentity, compactAbandonV2Rerun(repo, request.LineageID, plan.revision, request.Actor, request.Reason, binding))
+		}
 	}
 
 	if request.AbandonedAt.IsZero() {
@@ -510,7 +557,7 @@ func AbandonCompactStore(ctx context.Context, repo string, request CompactAbando
 		// kept: the replay rebuilds the plain eight-line binding from the proof,
 		// so a simple abandonment record stays byte-compatible with older readers.
 		if step.primary && plan.suffix != "" {
-			proof.AuthorizationBinding = binding
+			proof.AuthorizationBinding = request.MaintainerAuthorization
 		}
 		quarantined, quarantineErr := quarantineCompactStoreEntry(ctx, base, step.dir, CompactReclaimRecord{
 			Schema: CompactReclaimRecordSchema, Status: CompactReclaimPrepared, LineageID: step.lineage,
@@ -555,12 +602,20 @@ func compactAbandonResult(lineage, base string, records []CompactReclaimRecord) 
 	return result
 }
 
+func pristineMaintenanceProof(proof CompactAbandonmentProof, residue []string) bool {
+	work := proof.DiscardedWork
+	return proof.AuthorizationBinding == "" && proof.Revision != compactAbandonUnavailable &&
+		proof.SnapshotIdentity != "" && proof.SnapshotIdentity != compactAbandonUnavailable &&
+		!work.Unverifiable && !work.FindingsPresent && work.CapturedLensResults != nil && len(work.CapturedLensResults) == 0 &&
+		len(residue) == 1 && residue[0] == compactStateFileName
+}
+
 // replayCommittedCompactAbandonment resolves an abandon request whose lineage
 // holds no entry any more: an exact replay (same lineage, reason and actor)
 // re-emits the committed record so repeated identical requests (same
 // lineage, revision, reason, actor and authorization binding) converge
 // without minting a second quarantine; anything else is refused.
-func replayCommittedCompactAbandonment(base string, request CompactAbandonRequest) (CompactReclaimRecord, error) {
+func replayCommittedCompactAbandonment(base string, request CompactAbandonRequest, schema string) (CompactReclaimRecord, error) {
 	quarantineRoot := filepath.Join(base, "quarantine")
 	entries, err := os.ReadDir(quarantineRoot)
 	if err != nil && !os.IsNotExist(err) {
@@ -580,9 +635,18 @@ func replayCommittedCompactAbandonment(base string, request CompactAbandonReques
 			continue
 		}
 		proof := record.Abandonment
-		if proof == nil || proof.Schema != CompactAbandonAuthorizationSchema || proof.LineageID != request.LineageID ||
+		if proof == nil || proof.Schema != schema || proof.LineageID != request.LineageID ||
 			proof.Revision != request.ExpectedRevision ||
 			record.Reason != strings.TrimSpace(request.Reason) || record.Actor != strings.TrimSpace(request.Actor) {
+			continue
+		}
+		if schema == compactPristineMaintenanceSchema {
+			if matched != nil || record.Schema != CompactReclaimRecordSchema || record.LineageID != request.LineageID ||
+				record.SourcePath != filepath.Join(base, "v2", request.LineageID) || record.QuarantinePath != filepath.Join(quarantineRoot, entry.Name()) ||
+				record.ReclaimedAt.IsZero() || !pristineMaintenanceProof(*proof, record.Residue) {
+				return CompactReclaimRecord{}, errors.New("review abandon refused: ambiguous pristine maintenance audit; inspect the quarantine records")
+			}
+			matched = &record
 			continue
 		}
 		binding := proof.AuthorizationBinding
