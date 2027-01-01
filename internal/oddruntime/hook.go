@@ -1,4 +1,4 @@
-// Package oddruntime checks explicit ODD delegations before host tool use.
+// Package oddruntime checks explicit ODD delegations and supplies advisory host context.
 package oddruntime
 
 import (
@@ -18,14 +18,15 @@ const HookUsage = "odd hook --agent " + string(model.AgentClaudeCode) + "|" + st
 
 type object = map[string]any
 
-// Run emits only a native denial or an empty object, never permission to run.
+// Run emits native denials or reminders, never permission to run.
 func Run(args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || (args[2] != string(model.AgentClaudeCode) && args[2] != string(model.AgentAntigravity)) {
 		return errors.New("usage: gentle-ai " + HookUsage)
 	}
 	claude := args[2] == string(model.AgentClaudeCode)
-	result := object{}
-	if reason := evaluate(in, claude); reason != "" {
+	e := decode(in)
+	result := reminders(e, claude)
+	if reason := evaluate(e, claude); reason != "" {
 		if claude {
 			result["hookSpecificOutput"] = object{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
 		} else {
@@ -35,16 +36,20 @@ func Run(args []string, in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(result)
 }
 
-func evaluate(in io.Reader, claude bool) string {
+func decode(in io.Reader) object {
 	const limit = 1 << 20
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
 	if err != nil || len(raw) > limit || !utf8.Valid(raw) || !json.Valid(raw) || filemerge.RejectDuplicateJSONKeys(raw) != nil {
-		return ""
+		return nil
 	}
 	e, err := filemerge.DecodeStrictJSONObject(raw)
 	if err != nil || !optionalStrings(e, "cwd") {
-		return ""
+		return nil
 	}
+	return e
+}
+
+func evaluate(e object, claude bool) string {
 	cwd, _ := e["cwd"].(string)
 	var calls []launch
 	if claude {

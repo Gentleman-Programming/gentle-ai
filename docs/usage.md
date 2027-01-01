@@ -109,6 +109,19 @@ Identify the class by exact name (Claude `subagent_type`, Antigravity `TypeName`
 - **Worker:** Name an existing regular file and task on one line, e.g. `Spec: odd/tasks/search.md, T2, S1-S3`. Under `## Allowed edit surfaces`, list one repository-relative path or narrow glob per line, e.g. `src/**/*.go`. Antigravity workers in one call must have disjoint literal path prefixes, even with specs. Only a batch consisting entirely of two or more such workers can omit the spec.
 - **Verifier:** Supply the same spec line or a declaration such as `Risk: item 3` (items 1–6). The hook checks explicit `Baseline:` and `Candidate:` commit IDs with local Git. It never runs probe commands.
 
+### Native exploration and todo reminders
+
+The hook adds context, never starts a worker or blocks Stop. For example, the fourth successful lookup in one request prompts the assistant to use one configured explorer. A plan with pending or active work gets one reminder after four **tool-active turns** without an update. Five calls in one turn still count as one. Updating the plan resets the reminder; finishing it silences it.
+
+| Host | Request and delivery | Observable work |
+|---|---|---|
+| Claude Code | Parent `UserPromptSubmit` starts a request and reports any stale plan from the preceding turn. Without a confirmed model-turn ID, each prompt interval counts at most once. `PostToolUse` can return exploration context immediately. | `Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, CodeGraph query/explore and Engram search/get_observation/context. Tracks `TodoWrite` and visible `TaskCreate` IDs and `TaskUpdate` statuses. |
+| Antigravity CLI 1.6.7 | `PreInvocation` number 0 starts a request. Increasing numbers delimit model turns. `PostToolUse` only records calls; the next `PreInvocation` injects context. A new request drops any undelivered exploration notice. | `view_file`, `view_file_outline`, `view_code_item`, `list_directory`, `grep_search`, `find`, `code_search`, `search_web`. Checks only a regular, non-symlink `task.md` up to 64 KiB in the host artifact directory. Changes reset the counter; `- [ ]` and `- [/]` are open, `- [x]` is done. |
+
+Discovery counts distinct successful call IDs once per request. Claude also triggers above 40,000 cumulative UTF-8 bytes of exposed text (strings, text blocks, file content or result text). Antigravity exposes no result bytes. Neither hook inspects transcripts or infers shell commands.
+
+Tracking is best effort. The private `odd-runtime` folder under Gentle AI state stores counters, flags and hashes, not prompts, raw IDs, paths or tool content. It tracks up to 256 calls per request and 128 open task IDs per session. Missing events, lock contention or eviction from the 4,096 session slots can lose reminders.
+
 Gentle Shell (the `gentle-pi` package) owns its separate ODD prompt delivery. Updating Gentle AI's shared renderer does **not** establish Pi parity; parity requires observing the same file, memory, update, and resume behavior in Pi, not merely matching prompt text.
 
 ---

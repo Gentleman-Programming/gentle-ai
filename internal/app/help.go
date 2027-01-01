@@ -24,7 +24,7 @@ COMMANDS
   %s
                Read one host hook event from stdin; reassess active work at most once
   %s
-               Check one native ODD delegation event from stdin
+               Check ODD delegation or return a reminder for one native hook event from stdin
   codegraph init --cwd <project-root>
                Initialize a project's CodeGraph index; codegraph [init] --help shows local help
   skill-registry refresh [--force] [--quiet] [--no-gitignore] [--cwd <project>]
