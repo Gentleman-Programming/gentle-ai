@@ -492,7 +492,7 @@ func assertRetainedOpenCodePluginPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, plugin := range []string{"model-variants.ts", "opencode-review-transport.ts", "skill-registry.ts", "telemetry-runtime.ts"} {
+	for _, plugin := range []string{"model-variants.ts", "odd-runtime.ts", "opencode-review-transport.ts", "skill-registry.ts", "telemetry-runtime.ts"} {
 		want := filepath.Join(home, ".config", "opencode", "plugins", plugin)
 		if !containsPath(targets, want) {
 			t.Errorf("ODD install snapshot missing retained plugin %s", want)

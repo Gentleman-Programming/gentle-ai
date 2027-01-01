@@ -113,6 +113,10 @@ Identify the class by exact name (Claude `subagent_type`, Antigravity `TypeName`
 
 ### Check an OpenCode adapter event
 
+Global install and `gentle-ai sync` manage `plugins/odd-runtime.ts` for OpenCode, independently of telemetry and native review. Keep `gentle-ai` on OpenCode’s PATH. The plugin checks root-session handoffs before dispatch and appends reminders under `[Gentle AI ODD]` to successful text results. It does not change tool permissions.
+
+The plugin passes marked `gentle-ai-worker` prompts and verifier prompts to the local CLI, not explorer, command-only or reviewer prompts. For reminders it sends metadata only. If the session or user request cannot be identified, the corresponding check is skipped. A missing executable, timeout or malformed response leaves the call unchanged. See [OpenCode compatibility](opencode-compatibility.md#odd-runtime) for host limits.
+
 Use `gentle-ai odd hook --agent opencode` with one normalized JSON event, not a raw plugin callback. This local example returns a denial because the worker has no edit scope:
 
 ```sh

@@ -47,7 +47,17 @@ Core principle: **does this inflate the parent context without need?** If yes, u
 
 Route read-only mapping to the installed `gentle-ai-explore` agent, implementation or command execution to the installed `gentle-ai-worker` agent, and read-only technical verification to the installed `gentle-ai-verify` agent.
 
-Keep each delegated writer bounded, with a short synthesized handoff.
+Keep each delegated writer bounded, with a short synthesized handoff. For each OpenCode implementation handoff (V1 `task`, V2 `subagent`), start the prompt with the exact first line below. Replace the example with the existing task, linked specs and authorized paths or narrow globs, one per line:
+
+```text
+ODD role: odd-worker
+Spec: odd/tasks/search.md, T2, S1-S3
+## Allowed edit surfaces
+src/search.go
+src/search_test.go
+```
+
+Even parallel writers each need a standalone `Spec:` line; OpenCode checks one call at a time. Do not mark command-only workers or explorers. For `gentle-ai-verify`, include the standalone spec line or the applicable high-risk item (e.g. `Risk: item 3`). A neutral hook response grants no permissions.
 
 #### Delegation Triggers
 
