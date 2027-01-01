@@ -64,11 +64,6 @@ func appendClaudeODD(hooks map[string]any) (bool, error) {
 						h["command"] = cmd
 						changed = true
 					}
-				} else if group["matcher"] == matcher || matchAll(group) {
-					old, _ := h["command"].(string)
-					if h["type"] == "command" && ownsODDCommand(model.AgentClaudeCode, old) {
-						found = true
-					}
 				}
 			}
 		}

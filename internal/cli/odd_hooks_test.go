@@ -67,7 +67,13 @@ func TestODDHooks(t *testing.T) {
 				t.Fatalf("missing guidance %s: %v", prompt, err)
 			}
 			guidance := readTextFile(t, files[0])
-			for _, want := range []string{launch, progress, "more than 3 successful discovery calls", "ODD role: odd-worker", "ODD role: odd-verify", "## Allowed edit surfaces", "Spec: odd/tasks/feature.md, T1, S1-S2", "Risk: item"} {
+			for _, want := range []string{
+				launch, progress, "more than 3 successful discovery calls", "When tracking tasks, update",
+				"Use role markers only for ODD implementation writers and independent verifiers.",
+				"Do not mark read-only explorers or command-only workers.",
+				"ODD role: odd-worker", "ODD role: odd-verify", "## Allowed edit surfaces",
+				"Spec: odd/tasks/feature.md, T1, S1-S2", "Risk: item",
+			} {
 				if !strings.Contains(guidance, want) {
 					t.Errorf("missing %q in %s", want, prompt)
 				}
