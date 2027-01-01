@@ -29,7 +29,7 @@ func TestPrepareBackupStep_SkipsDuplicateBackup(t *testing.T) {
 	}
 
 	// Create a first backup (baseline) using the same content.
-	firstSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405.000000001"))
+	firstSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405")+".000000001")
 	firstState := &runtimeState{}
 	firstStep := prepareBackupStep{
 		id:          "prepare:backup-snapshot",
@@ -47,7 +47,7 @@ func TestPrepareBackupStep_SkipsDuplicateBackup(t *testing.T) {
 	}
 
 	// Second run with the SAME config content — should be a duplicate.
-	secondSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405.000000002"))
+	secondSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405")+".000000002")
 	secondState := &runtimeState{}
 	secondStep := prepareBackupStep{
 		id:          "prepare:backup-snapshot",
@@ -97,7 +97,7 @@ func TestPrepareBackupStep_ProceedsWhenContentChanged(t *testing.T) {
 		t.Fatalf("WriteFile config v1: %v", err)
 	}
 
-	firstSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405.000000001"))
+	firstSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405")+".000000001")
 	firstState := &runtimeState{}
 	firstStep := prepareBackupStep{
 		id:          "prepare:backup-snapshot",
@@ -119,7 +119,7 @@ func TestPrepareBackupStep_ProceedsWhenContentChanged(t *testing.T) {
 		t.Fatalf("WriteFile config v2: %v", err)
 	}
 
-	secondSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405.000000002"))
+	secondSnapshotDir := filepath.Join(backupRoot, time.Now().UTC().Format("20060102150405")+".000000002")
 	secondState := &runtimeState{}
 	secondStep := prepareBackupStep{
 		id:          "prepare:backup-snapshot",
