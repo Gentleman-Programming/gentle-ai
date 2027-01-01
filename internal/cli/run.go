@@ -2615,16 +2615,17 @@ func stripLegacyTriggerRules(targetDir string, adapter agents.Adapter, settingsP
 	case adapter.SystemPromptStrategy() == model.StrategyJinjaModules:
 		return removeLegacyTriggerRulesModule(filepath.Join(adapter.GlobalConfigDir(targetDir), legacyTriggerRulesSection+".md"))
 	default:
-		return stripLegacyTriggerRulesFromPrompt(adapter.SystemPromptFile(targetDir))
+		return stripLegacyTriggerRulesFromPrompt(targetDir, adapter.SystemPromptFile(targetDir))
 	}
 }
 
-func stripLegacyTriggerRulesFromPrompt(promptPath string) (agentguidance.Result, error) {
+func stripLegacyTriggerRulesFromPrompt(root, promptPath string) (agentguidance.Result, error) {
 	if strings.TrimSpace(promptPath) == "" {
 		return agentguidance.Result{}, nil
 	}
 
-	existing, err := os.ReadFile(promptPath)
+	target := filemerge.ManagedTarget(root, promptPath)
+	existing, err := os.ReadFile(target)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return agentguidance.Result{}, nil
@@ -2637,7 +2638,7 @@ func stripLegacyTriggerRulesFromPrompt(promptPath string) (agentguidance.Result,
 		return agentguidance.Result{}, nil
 	}
 
-	writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+	writeResult, err := filemerge.WriteFileAtomic(target, []byte(updated), 0o644)
 	if err != nil {
 		return agentguidance.Result{}, err
 	}

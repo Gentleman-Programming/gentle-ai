@@ -123,14 +123,28 @@ func agentOverlay(id model.AgentID) []byte {
 }
 
 func Inject(homeDir string, adapter agents.Adapter) (InjectionResult, error) {
-	return InjectAtPath(TargetPath(homeDir, adapter), adapter)
+	settingsPath := TargetPath(homeDir, adapter)
+	if settingsPath == "" || adapter.Agent() == model.AgentOpenCode {
+		return InjectAtPath(settingsPath, adapter)
+	}
+	target, err := filemerge.ResolveManagedPath(homeDir, settingsPath)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	return injectAt(settingsPath, target, adapter)
 }
 
 // InjectAtPath writes the permission overlay to the caller-selected settings
 // path while preserving each adapter's permission capability check. Only the
 // OpenCode selected settings refuse symlinked, non-regular or locked files;
-// other agents keep the shared writer behavior.
+// other agents use Inject, which follows links inside homeDir.
 func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult, error) {
+	return injectAt(settingsPath, settingsPath, adapter)
+}
+
+// injectAt writes to target, the file settingsPath resolves to, and reports
+// settingsPath.
+func injectAt(settingsPath, target string, adapter agents.Adapter) (InjectionResult, error) {
 	if settingsPath == "" {
 		return InjectionResult{}, nil
 	}
@@ -161,7 +175,7 @@ func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult,
 			return defaultsMerge(path, base, withoutRulesLooserThanUserDefault(base, overlay))
 		}
 	}
-	writeResult, err := mergeJSONFile(settingsPath, overlay, merge)
+	writeResult, err := mergeJSONFile(settingsPath, target, overlay, merge)
 	if err != nil {
 		return InjectionResult{}, err
 	}
@@ -400,8 +414,10 @@ func withoutRulesLooserThanUserDefault(base, overlay []byte) []byte {
 	return encoded
 }
 
-func mergeJSONFile(path string, overlay []byte, merge func(string, []byte, []byte) ([]byte, error)) (filemerge.WriteResult, error) {
-	baseJSON, err := osReadFile(path)
+// mergeJSONFile merges overlay into target, the file path resolves to. The
+// configured path, not the link target, selects the document format.
+func mergeJSONFile(path, target string, overlay []byte, merge func(string, []byte, []byte) ([]byte, error)) (filemerge.WriteResult, error) {
+	baseJSON, err := osReadFile(target)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -411,7 +427,7 @@ func mergeJSONFile(path string, overlay []byte, merge func(string, []byte, []byt
 		return filemerge.WriteResult{}, err
 	}
 
-	return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+	return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 }
 
 var osReadFile = func(path string) ([]byte, error) {

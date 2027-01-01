@@ -1149,7 +1149,7 @@ func TestEngramSelectedSettingsPreservePrivateMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\"mcp\":{}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mergeJSONFile(path, []byte(`{"mcp":{"engram":{"type":"local"}}}`)); err != nil {
+	if _, err := mergeJSONFile(path, path, []byte(`{"mcp":{"engram":{"type":"local"}}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -1174,7 +1174,7 @@ func TestSharedMergeKeepsBaseWriterBehaviorForSymlinkedSettings(t *testing.T) {
 	if err := os.Symlink(target, settings); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	_, err := mergeJSONFile(settings, []byte(`{"mcpServers":{"engram":{"command":"engram"}}}`))
+	_, err := mergeJSONFile(settings, settings, []byte(`{"mcpServers":{"engram":{"command":"engram"}}}`))
 	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
 		t.Fatalf("mergeJSONFile() error = %v; want base writer symlink error, not the OpenCode refusal", err)
 	}
@@ -1183,6 +1183,59 @@ func TestSharedMergeKeepsBaseWriterBehaviorForSymlinkedSettings(t *testing.T) {
 	}
 	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, original) {
 		t.Fatalf("settings target changed: %q, %v", got, err)
+	}
+}
+
+// A link retargeted between the command lookup and the merge must not carry one
+// file's Engram command into another file.
+func TestInjectReadsCommandAndSettingsFromOneLinkTarget(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := geminiAdapter()
+	settings := adapter.SettingsPath(home)
+	first, second := filepath.Join(home, "first.json"), filepath.Join(home, "second.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first, second} {
+		content := fmt.Sprintf(`{"mcpServers":{"engram":{"command":%q}}}`, "/opt/"+filepath.Base(path)+"/engram")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(first, settings); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	read := osReadFile
+	t.Cleanup(func() { osReadFile = read })
+	retargeted := false
+	osReadFile = func(path string) ([]byte, error) {
+		data, err := read(path)
+		if !retargeted && (path == settings || path == first) {
+			retargeted = true
+			if err := errors.Join(os.Remove(settings), os.Symlink(second, settings)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return data, err
+	}
+	before, err := read(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Inject(home, adapter); err != nil {
+		t.Fatal(err)
+	}
+	if !retargeted {
+		t.Fatal("settings were never read")
+	}
+	if got, err := os.ReadFile(first); err != nil || !strings.Contains(string(got), "/opt/first.json/engram") || !strings.Contains(string(got), `"args"`) {
+		t.Fatalf("first = %s, %v; want the managed entry with its own command", got, err)
+	}
+	if got, err := os.ReadFile(second); err != nil || !bytes.Equal(got, before) {
+		t.Fatalf("second = %s, %v; want it unchanged", got, err)
 	}
 }
 
