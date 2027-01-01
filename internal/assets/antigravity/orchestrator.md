@@ -99,7 +99,7 @@ The canonical native bounded-review contract is injected from the shared provide
 
 ### Dynamic Subagent Launch Deduplication (MANDATORY)
 
-Before invoking any dynamic bounded worker via `invoke_subagent`, check your in-session launch log:
+Before invoking any dynamic bounded worker via `invoke_subagent` or `run_agent`, check your in-session launch log:
 
 - Maintain a session-scoped list of `(role, task-fingerprint)` pairs already invoked this turn.
 - The task fingerprint is a short hash or normalized summary of the task instruction text.
