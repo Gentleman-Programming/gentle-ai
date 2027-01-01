@@ -34,8 +34,7 @@ func userWindowsLimitPort(job windows.Handle) windows.Handle {
 		return 0
 	}
 	association := userWindowsJobPort{Key: 1, Port: port}
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectAssociateCompletionPortInformation, uintptr(unsafe.Pointer(&association)), uint32(unsafe.Sizeof(association)))
-	runtime.KeepAlive(&association)
+	err = userWindowsSetJob(job, windows.JobObjectAssociateCompletionPortInformation, uintptr(unsafe.Pointer(&association)), uint32(unsafe.Sizeof(association)))
 	if err != nil {
 		_ = windows.CloseHandle(port)
 		return 0

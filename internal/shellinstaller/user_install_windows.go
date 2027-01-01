@@ -87,11 +87,11 @@ func userWindowsJobOwned() (UserUnitLimits, error) {
 	}
 	want, wantCPU := userWindowsLimits(budget)
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err != nil {
+	if err := userWindowsQueryJob(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return UserUnitLimits{}, err
 	}
 	var cpu userWindowsCPU
-	if err := windows.QueryInformationJobObject(0, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
+	if err := userWindowsQueryJob(0, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu))); err != nil {
 		return UserUnitLimits{}, err
 	}
 	if limits.BasicLimitInformation.LimitFlags != want.BasicLimitInformation.LimitFlags || limits.BasicLimitInformation.ActiveProcessLimit != want.BasicLimitInformation.ActiveProcessLimit || limits.JobMemoryLimit != want.JobMemoryLimit || cpu != wantCPU {

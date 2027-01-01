@@ -34,14 +34,14 @@ func TestUserWindowsJobPhysicalLimits(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = windows.CloseHandle(job) })
 			var memory windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-			if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory)), nil); err != nil {
+			if err := userWindowsQueryJob(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&memory)), uint32(unsafe.Sizeof(memory))); err != nil {
 				t.Fatal(err)
 			}
 			if memory.BasicLimitInformation.LimitFlags != userWindowsJobFlags || memory.BasicLimitInformation.ActiveProcessLimit != tc.processes || memory.JobMemoryLimit != tc.memory {
 				t.Fatalf("physical job limits differ: %#v", memory)
 			}
 			var cpu userWindowsCPU
-			if err := windows.QueryInformationJobObject(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)), nil); err != nil {
+			if err := userWindowsQueryJob(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu))); err != nil {
 				t.Fatal(err)
 			}
 			if cpu.Flags != 5 || cpu.Rate != uint32(min(10000, tc.cpus*10000/uint64(runtime.NumCPU()))) {
