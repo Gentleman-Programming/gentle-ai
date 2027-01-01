@@ -3,11 +3,14 @@ package uninstall
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 )
 
 func linkedFile(t *testing.T, target, link, content string) {
@@ -226,6 +229,146 @@ func TestUninstallRefusesPathChangedAfterBackup(t *testing.T) {
 			}
 			if got, err := os.ReadFile(prompt); err != nil || string(got) != content {
 				t.Fatalf("unrecorded file changed: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// Cleanups that write outside the queued operations follow the same rule: a
+// prompt the backup did not record is refused, and stays as it is on disk.
+func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
+	const piBlock = "# mine\n\n<!-- gentle-ai:persona -->\nmanaged\n<!-- /gentle-ai:persona -->\n"
+	for _, tc := range []struct {
+		name   string
+		agent  model.AgentID
+		before string // the prompt at backup time: "link", "file" or "dangling"
+		change string // after the backup: "retarget", "file" or "" for none
+	}{
+		{"claude link retargeted", model.AgentClaudeCode, "link", "retarget"},
+		{"claude link replaced by a file", model.AgentClaudeCode, "link", "file"},
+		{"claude unchanged", model.AgentClaudeCode, "link", ""},
+		{"codex link retargeted", model.AgentCodex, "link", "retarget"},
+		{"codex link replaced by a file", model.AgentCodex, "link", "file"},
+		{"codex unchanged", model.AgentCodex, "link", ""},
+		{"pi link replaced by a file", model.AgentPi, "link", "file"},
+		{"pi dangling link replaced by a file", model.AgentPi, "dangling", "file"},
+		{"pi unchanged", model.AgentPi, "file", ""},
+		{"claude rewrite of a dangling link replaced by a file", model.AgentClaudeCode, "dangling", "file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var home, prompt, ledger, content string
+			switch {
+			case tc.agent == model.AgentClaudeCode && tc.before == "link":
+				var svc *Service
+				svc, _, home = claudeModuleUninstallFixture(t, true)
+				paths := pilotPaths(t, svc.homeDir)
+				prompt, ledger = paths[0], paths[len(paths)-1]
+				content = readTestFile(t, prompt)
+			case tc.agent == model.AgentCodex:
+				var paths []string
+				_, _, home, paths = codexModuleUninstallFixture(t)
+				prompt, ledger = paths[0], paths[len(paths)-1]
+				content = readTestFile(t, prompt)
+			default:
+				home = t.TempDir()
+				t.Setenv("HOME", home)
+				adapter, err := agents.NewAdapter(tc.agent)
+				if err != nil {
+					t.Fatal(err)
+				}
+				prompt, content = adapter.SystemPromptFile(home), piBlock
+				if err := state.Write(home, state.InstallState{InstalledAgents: []string{string(tc.agent)}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write := func(path string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			remove := func(path string) {
+				t.Helper()
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
+			link := func(target string) {
+				t.Helper()
+				remove(prompt)
+				if err := os.MkdirAll(filepath.Dir(prompt), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, prompt); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			target, other := filepath.Join(home, "dotfiles", "prompt.md"), filepath.Join(home, "other.md")
+			write(other)
+			switch tc.before {
+			case "link":
+				write(target)
+				link(target)
+			case "dangling":
+				link(target)
+			case "file":
+				write(prompt)
+			}
+			var ledgerBefore string
+			if ledger != "" {
+				ledgerBefore = readTestFile(t, ledger)
+			}
+			svc, err := NewService(home, t.TempDir(), "dev")
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.snapshotter = changingSnapshotter{svc.snapshotter, func() {
+				switch tc.change {
+				case "retarget":
+					link(other)
+				case "file":
+					remove(prompt)
+					write(prompt)
+				}
+			}}
+
+			result, err := svc.PartialUninstall([]model.AgentID{tc.agent}, nil)
+			recorded, stateErr := state.Read(home)
+			if stateErr != nil {
+				t.Fatal(stateErr)
+			}
+			got := readTestFile(t, prompt)
+			if tc.change == "" {
+				if err != nil || slices.Contains(recorded.InstalledAgents, string(tc.agent)) {
+					t.Fatalf("uninstall = %v, state %v; want success", err, recorded.InstalledAgents)
+				}
+				if got == content || !strings.Contains(got, "# ") {
+					t.Fatalf("prompt not cleaned: %q", got)
+				}
+				if ledger != "" {
+					if _, err := os.Lstat(ledger); !os.IsNotExist(err) {
+						t.Fatalf("module ledger kept: %v", err)
+					}
+					if dest, err := os.Readlink(prompt); err != nil || dest != target {
+						t.Fatalf("link = %q, %v", dest, err)
+					}
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "changed after the backup") {
+				t.Fatalf("error = %v; want refusal", err)
+			}
+			if !slices.Equal(result.FailedAgents, []model.AgentID{tc.agent}) || !slices.Contains(recorded.InstalledAgents, string(tc.agent)) {
+				t.Fatalf("failed = %v, state %v; want %s still installed", result.FailedAgents, recorded.InstalledAgents, tc.agent)
+			}
+			if got != content {
+				t.Fatalf("unrecorded prompt changed: %q", got)
+			}
+			if ledger != "" && readTestFile(t, ledger) != ledgerBefore {
+				t.Fatal("module ledger changed although retirement was refused")
 			}
 		})
 	}
