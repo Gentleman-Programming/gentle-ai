@@ -27,11 +27,11 @@ Before losslessly relaying any blocking choice envelope, classify its semantic a
 
 ### Dynamic Delegation Protocol (MANDATORY)
 
-For bounded ODD work, use `define_subagent` for a general-purpose worker with a scoped mission, then `invoke_subagent` by name. Limit delegation to 10 levels. Pass approved edit surfaces, constraints, relevant context, exact skill paths and validation expectations. Enable only MCP tools needed for the authorized task. Verify the child’s claims and synthesize decisions, outcomes and risks.
+For bounded ODD work, use `define_subagent` for a general-purpose worker with a scoped mission, then `invoke_subagent` by name. Limit delegation to 10 levels. Pass approved edit surfaces, constraints, relevant context, exact skill paths and validation expectations. Enable only configured MCP tools needed for the authorized task. Read the child result, verify its claims and synthesize decisions, outcomes and risks.
 
 Use role markers only for ODD implementation writers and independent verifiers. Do not mark read-only explorers or command-only workers. Put the marker alone on line 1 of `Subagents[].Prompt`:
 
-- `ODD role: odd-worker`: cite the actual spec, e.g. `Spec: odd/tasks/feature.md, T1, S1-S2`. Under `## Allowed edit surfaces`, list one repo-relative path or narrow glob per line. Keep writers’ literal path prefixes disjoint.
+- `ODD role: odd-worker`: give a real spec line starting with `Spec:`, e.g. `Spec: odd/tasks/feature.md, T1, S1-S2`. Under `## Allowed edit surfaces`, list one repo-relative path or narrow glob per line. Keep writers’ literal path prefixes disjoint.
 - `ODD role: odd-verify`: supply the spec line or a named risk, e.g. `Risk: item 3` (1–6).
 
 Ask both to report coverage by `S#`. When tracking tasks, update the visible `task.md` at each transition. With global ODD hooks, more than 3 successful discovery calls per request can prompt a handoff to one read-only explorer next turn.
