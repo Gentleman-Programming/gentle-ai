@@ -31,6 +31,10 @@ Before losslessly relaying any blocking choice envelope, classify its semantic a
 
 For bounded ODD work, call `define_subagent` to create a general-purpose worker with a scoped mission, then `invoke_subagent` with the defined name. Pass approved edit surfaces, constraints, relevant context, exact skill paths and validation expectations. Enable configured MCP tools only when needed for the authorized task. Read the child result, verify claimed changes, and synthesize decisions, outcomes, and risks. Dynamic delegation MUST NOT exceed 10 levels deep.
 
+For general-purpose workers and verifiers, start each `invoke_subagent` entry’s `Subagents[].Prompt` with `ODD role: odd-worker` or `ODD role: odd-verify` alone on the first line. Give workers a real spec line such as `Spec: odd/tasks/feature.md, T1, S1-S2` and list one repository-relative path or narrow glob per line under `## Allowed edit surfaces`. Keep workers’ literal path prefixes disjoint. Give verifiers the spec line or a named risk such as `Risk: item 3` (1–6). Ask both to report coverage by `S#`.
+
+Update the visible `task.md` artifact at each transition. With global ODD hooks active, more than 3 successful discovery calls in one request can prompt a handoff to one read-only explorer at the next model turn.
+
 ### Language Domain Contract
 
 {{GENTLE_AI_ODD_SECTION:Language Domain Contract}}

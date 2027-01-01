@@ -96,6 +96,8 @@ ODD adds shared agent guidance, not a mandatory planning phase. Instruction test
 
 ### Check a native delegation
 
+A global install or `gentle-ai sync` for a configured host registers `gentle-ai odd hook` in Claude Code’s `~/.claude/settings.json` or Antigravity’s independent `~/.gemini/config/plugins/gentle-ai-odd/hooks.json`. No Engram selection is required. Workspace installs and syncs do not register these hooks. If the command is not pinned to an absolute path, make sure `gentle-ai` is on the host’s PATH, including from the plugin directory.
+
 Pipe one PreToolUse event to the hook. This example returns a Claude Code denial because the worker has no edit scope:
 
 ```sh

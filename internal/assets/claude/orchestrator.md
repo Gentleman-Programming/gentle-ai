@@ -54,6 +54,10 @@ Pass the authorized edit surfaces, acceptance criteria, the applicable test-firs
 
 Keep each delegated writer bounded, with a short synthesized handoff.
 
+For general-purpose Agent/Task prompts, put `ODD role: odd-worker` or `ODD role: odd-verify` alone on the first line. Give the worker a real spec line such as `Spec: odd/tasks/feature.md, T1, S1-S2` and list one repository-relative path or narrow glob per line under `## Allowed edit surfaces`. Give the verifier the spec line or a named risk such as `Risk: item 3` (1–6). Ask both to report coverage by `S#`.
+
+Update visible tasks with TaskCreate/TaskUpdate or TodoWrite at each transition. With global ODD hooks active, more than 3 successful discovery calls or 40,000 exposed text bytes in one request prompt a handoff to one read-only explorer.
+
 #### Delegation Triggers
 
 These are parent-orchestrator routing boundaries. Each trigger holds only when its condition truly holds, and only then is it mandatory; no trigger holds by default, and when in doubt work inline. Use the smallest useful topology and keep the safety machinery behind the outcome-first interaction. Do not pass these rules to child agents as permission to orchestrate.

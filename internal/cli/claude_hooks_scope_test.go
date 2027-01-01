@@ -148,7 +148,12 @@ func TestInstallClaudeHooksRespectScope(t *testing.T) {
 					}
 				}
 			}
-			want := map[string]int{"SessionStart": 1, "Stop": 2, "SubagentStop": 1, "UserPromptSubmit": 1}
+			want := map[string]int{"SessionStart": 1, "Stop": 2, "SubagentStop": 1, "UserPromptSubmit": 1, "PreToolUse": 0, "PostToolUse": 0}
+			if scope == ScopeGlobal {
+				for _, event := range []string{"UserPromptSubmit", "PreToolUse", "PostToolUse"} {
+					want[event]++ // ODD
+				}
+			}
 			for event, count := range want {
 				if got[event] != count {
 					t.Errorf("managed %s hooks = %d, want %d", event, got[event], count)
