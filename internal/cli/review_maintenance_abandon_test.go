@@ -13,6 +13,63 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
 
+func TestReviewMaintenanceAbandonHistory(t *testing.T) {
+	for _, scenario := range []string{"unrelated approval", "overlapping approval", "active sibling", "empty residue"} {
+		t.Run(scenario, func(t *testing.T) {
+			reviewEnabledHome(t)
+			repo := initReviewCLIRepo(t)
+			priorPath, want := "guide.md", reviewtransaction.StateApproved
+			if scenario == "active sibling" {
+				priorPath, want = "internal/auth/session.go", reviewtransaction.StateReviewing
+			}
+			writeReviewStartCandidate(t, repo, priorPath, "first\n", 0644)
+			prior := runNegotiatedReviewStartWith(t, repo, "prior", "--agent", "pi")
+			store := atomicCompactStartStore(t, repo, prior.LineageID)
+			if record, err := store.Load(); err != nil || record.State.State != want {
+				t.Fatalf("expected prior %s: %v", want, err)
+			}
+			original := readReviewOperationFile(t, store.StatePath())
+			runReviewCLIGit(t, repo, "commit", "-qm", "prior change")
+			if scenario == "empty residue" {
+				incompleteCompactResidueDir(t, repo, "current")
+			} else {
+				path := "auth.go"
+				if scenario == "overlapping approval" {
+					path = priorPath
+				}
+				writeReviewStartCandidate(t, repo, path, "before\n", 0644)
+				runNegotiatedReviewStartWith(t, repo, "current", "--agent", "pi", "--escalate-item", "2", "--escalate-reason", "authority")
+				mustWriteFile(t, filepath.Join(repo, path), []byte("after\n"))
+			}
+			run := func(extra ...string) reviewtransaction.CompactMaintenanceResult {
+				var out bytes.Buffer
+				if err := RunReview(append([]string{"maintenance", "--cwd", repo, "--lineage", "current"}, extra...), &out); err != nil {
+					t.Fatalf("maintenance: %v %s", err, &out)
+				}
+				var result reviewtransaction.CompactMaintenanceResult
+				decodeStrictReviewJSON(t, out.Bytes(), &result)
+				return result
+			}
+			before := snapshotShippedReviewStore(t, repo)
+			offer := run()
+			assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))
+			if scenario != "unrelated approval" {
+				if offer.Operation != "none" || offer.Binding != "" || offer.Record != nil || offer.Replacement != nil {
+					t.Fatalf("unexpected maintenance: %+v", offer)
+				}
+				return
+			}
+			if offer.Operation != "review.abandon" || offer.Binding == "" || offer.Replacement == nil {
+				t.Fatalf("unrelated approval blocked maintenance: %+v", offer)
+			}
+			got := run("--binding", offer.Binding)
+			if got.Record == nil || got.Record.Status != "committed" || !reflect.DeepEqual(got.Replacement, offer.Replacement) || !bytes.Equal(original, readReviewOperationFile(t, store.StatePath())) {
+				t.Fatalf("expected one abandonment and unchanged history: %+v", got)
+			}
+		})
+	}
+}
+
 func TestReviewMaintenanceAbandon(t *testing.T) {
 	for _, scenario := range []string{"execute", "issued", "drift", "occupied", "untracked", "extra", "conflict", "scope", "medium"} {
 		t.Run(scenario, func(t *testing.T) {

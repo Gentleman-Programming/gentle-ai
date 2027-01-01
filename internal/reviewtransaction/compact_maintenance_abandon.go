@@ -22,7 +22,7 @@ type CompactMaintenanceReplacement struct {
 // the facade cannot reproduce the frozen options on this candidate.
 type MaintenanceStartSelector func(context.Context, string, CompactState, Snapshot) string
 
-func planMaintenanceAbandon(ctx context.Context, repo, base, worktree string, entry AuthorityInventoryEntry, selectStart MaintenanceStartSelector) (compactAbandonPlan, *CompactMaintenanceReplacement) {
+func planMaintenanceAbandon(ctx context.Context, repo, base, worktree string, entry AuthorityInventoryEntry, inventory []AuthorityInventoryEntry, selectStart MaintenanceStartSelector) (compactAbandonPlan, *CompactMaintenanceReplacement) {
 	plan, err := planCompactAbandon(ctx, repo, base, entry.LineageID, true)
 	s := plan.pristine
 	if err != nil || plan.revision != entry.Revision || s == nil || len(plan.steps) != 1 || !pristineMaintenanceProof(plan.steps[0].proof, plan.steps[0].residue) ||
@@ -36,6 +36,24 @@ func planMaintenanceAbandon(ctx context.Context, repo, base, worktree string, en
 	live, changed, err := (SnapshotBuilder{Repo: repo}).compareLiveSnapshot(ctx, s.InitialSnapshot)
 	if err != nil || !changed || !s.HasChangedSuccessorCandidate(live) || len(live.Paths) == 0 || !slices.Equal(live.Paths, s.InitialSnapshot.Paths) {
 		return plan, nil
+	}
+	// A prior approval may remain in the store after a disjoint change was
+	// delivered. It must not claim either side of the replacement.
+	for _, other := range inventory {
+		if other.Path == entry.Path {
+			continue
+		}
+		if other.Version != AuthorityVersionCompact || other.Status != AuthorityStatusApproved ||
+			other.compact == nil || other.compact.HistoricalCompat || other.Recovery != nil {
+			return plan, nil
+		}
+		prior := other.compact.State
+		for _, target := range []Snapshot{s.InitialSnapshot, live} {
+			if compactLiveTargetMatchesValidatedSnapshot(prior, target, true) ||
+				projectCompactTerminalHistory(prior, target) != compactTerminalHistoryUnrelated {
+				return plan, nil
+			}
+		}
 	}
 	name := selectStart(ctx, repo, *s, live)
 	if name == "" || name == entry.LineageID {

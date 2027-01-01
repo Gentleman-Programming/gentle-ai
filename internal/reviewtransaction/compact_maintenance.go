@@ -71,11 +71,19 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 		}
 		report, err := InventoryAuthority(ctx, id.RepositoryRoot)
 		// guard:population isolated-incomplete-residue fail-closed: Diagnostics can hide another entry.
-		if err != nil || !report.Complete || len(report.Diagnostics) != 0 || len(report.Entries) != 1 {
+		if err != nil || !report.Complete || len(report.Diagnostics) != 0 || !abandon && len(report.Entries) != 1 {
 			return ""
 		}
-		entry := report.Entries[0]
-		if entry.Version != AuthorityVersionCompact || entry.Path != dir || entry.Status != status {
+		var entry AuthorityInventoryEntry
+		for _, candidate := range report.Entries {
+			if candidate.Path == dir {
+				if entry.Path != "" {
+					return ""
+				}
+				entry = candidate
+			}
+		}
+		if entry.Version != AuthorityVersionCompact || entry.LineageID != lineage || entry.Status != status {
 			return ""
 		}
 		if held := locks[store] != nil; held && (len(report.Locks) != 1 || report.Locks[0].Status != AuthorityLockOwned) || !held && len(report.Locks) > 0 && report.Locks[0].Status != AuthorityLockReleased {
@@ -83,7 +91,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 		}
 		worktree := maintenanceObject(id.RepositoryRoot, true, false)
 		if abandon {
-			plan, replacement = planMaintenanceAbandon(ctx, id.RepositoryRoot, base, id.RepositoryRef, entry, selectStart[0])
+			plan, replacement = planMaintenanceAbandon(ctx, id.RepositoryRoot, base, id.RepositoryRef, entry, report.Entries, selectStart[0])
 			if replacement == nil {
 				return ""
 			}

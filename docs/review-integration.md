@@ -389,7 +389,7 @@ Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). Wit
 
 ### Abandon before first dispatch
 
-`review.abandon` requires a sole pristine Pi review with explicit unissued evidence and a changed high-risk workspace candidate in the original worktree, same base and paths. Historical or ambiguous work stays in place. Repeat once with `--binding EXACT` to quarantine the old review, not worktree files. This neither starts nor approves a review.
+`review.abandon` requires one active, pristine Pi review with explicit unissued evidence and a changed high-risk workspace candidate in the original worktree, same base and paths. An unrelated compact approval may coexist and stays untouched. Another active review, overlapping approval or ambiguous evidence prevents abandonment. Repeat once with `--binding EXACT` to quarantine the old review, not worktree files. This neither starts nor approves a review.
 
 Require exit zero, a committed pristine audit in `record` and the same `replacement` as offered. Match `predecessor_revision` and `predecessor_target_identity` to the audit. For one ordinary ASSESS → INSPECT → START, verify `lineage_id`, `target_identity`, `lenses`, `lenses_reason` and optional `escalate` (`item`, `reason`). Empty `lenses_reason` means use defaults, not an explicit selection. Stop on any mismatch.
 
