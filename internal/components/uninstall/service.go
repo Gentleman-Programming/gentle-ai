@@ -527,6 +527,13 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 			adapter, _ := s.registry.Get(agentID)
 			var path string
 			switch agentID {
+			case model.AgentAntigravity:
+				for _, asset := range agenthooks.AntigravityODDPaths(s.homeDir) {
+					backupTargets[asset] = struct{}{}
+					op := removeManagedAntigravityPluginAsset(asset, agenthooks.RemoveAntigravityODDAsset)
+					op.agents = []model.AgentID{agentID}
+					operationsByKey[operationKey(op)] = op
+				}
 			case model.AgentClaudeCode:
 				path = adapter.SettingsPath(s.homeDir)
 			case model.AgentCodex:
@@ -1587,11 +1594,11 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 			// moved to the shared config root; a legacy copy that was never
 			// migrated is retired the same way.
 			for _, asset := range engram.AntigravityPluginAssetPaths(homeDir) {
-				ops = append(ops, removeManagedAntigravityPluginAsset(asset))
+				ops = append(ops, removeManagedAntigravityPluginAsset(asset, engram.RemoveManagedAntigravityPluginAsset))
 			}
 			ops = append(ops, removeDirIfEmpty(engram.AntigravityPluginDir(homeDir)))
 			for _, asset := range engram.AntigravityLegacyPluginAssetPaths(homeDir) {
-				ops = append(ops, removeManagedAntigravityPluginAsset(asset))
+				ops = append(ops, removeManagedAntigravityPluginAsset(asset, engram.RemoveManagedAntigravityPluginAsset))
 			}
 			ops = append(ops, removeDirIfEmpty(engram.AntigravityLegacyPluginDir(homeDir)))
 		}
@@ -1877,7 +1884,9 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 			for _, hook := range hooks {
 				hookMap, ok := hook.(map[string]any)
 				cmd, _ := hookMap["command"].(string)
-				if ok && ((retained && managedRetainedHookCommand(cmd)) || (claude && agenthooks.OwnsMomentumEntry(agent, hookKey, hookMap, entryMap))) {
+				ownedClaude := claude && (agenthooks.OwnsMomentumEntry(agent, hookKey, hookMap, entryMap) ||
+					agenthooks.OwnsClaudeODDEntry(hookKey, hookMap, entryMap))
+				if ok && ((retained && managedRetainedHookCommand(cmd)) || ownedClaude) {
 					changed = true
 					continue
 				}
@@ -2133,12 +2142,12 @@ func guardManagedContext7Entry(op operation) operation {
 	return op
 }
 
-func removeManagedAntigravityPluginAsset(path string) operation {
+func removeManagedAntigravityPluginAsset(path string, remove func(string) (bool, error)) operation {
 	return operation{
 		typeID: opRemoveFile,
 		path:   path,
 		apply: func(path string) (bool, bool, error) {
-			removed, err := engram.RemoveManagedAntigravityPluginAsset(path)
+			removed, err := remove(path)
 			return removed, removed, err
 		},
 	}

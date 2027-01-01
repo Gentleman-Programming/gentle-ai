@@ -50,6 +50,11 @@ func runV2Plugin(t *testing.T, name, harness string) {
 			}
 		}
 	}
+	runOpenCodeNodePlugin(t, source, harness)
+}
+
+func runOpenCodeNodePlugin(t *testing.T, source, harness string) {
+	t.Helper()
 	source = strings.Replace(source, `import { spawn } from "node:child_process"`, `const spawn = (...args: any[]) => (globalThis as any).__spawn(...args)`, 1)
 	source = strings.Replace(source, `import { Plugin } from "@opencode/plugin"`, `const Plugin = { define: (value: any) => value }`, 1)
 	source = strings.Replace(source, `import { execFile } from "node:child_process"`, `const execFile = (...args: any[]) => (globalThis as any).__exec(...args)`, 1)
@@ -67,7 +72,7 @@ func runV2Plugin(t *testing.T, name, harness string) {
 	cmd := exec.Command(node, "--experimental-strip-types", filepath.Join(dir, "harness.mjs"))
 	cmd.Env = append(os.Environ(), "DO_NOT_TRACK=0", "GENTLE_AI_TELEMETRY=1", "CI=0", "GITHUB_ACTIONS=0", "HOME="+dir, "XDG_CONFIG_HOME="+dir, "XDG_DATA_HOME="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "SECRET") {
-		t.Fatalf("V2 harness: %v\n%s", err, out)
+		t.Fatalf("OpenCode harness: %v\n%s", err, out)
 	}
 }
 

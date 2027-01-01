@@ -196,7 +196,7 @@ func TestInstallUpgradesPreviouslyReleasedPluginBytes(t *testing.T) {
 // refusal names the file and its recovery before any plugin is written.
 func TestInstallPreservesUserEditedPluginBytes(t *testing.T) {
 	for version := range runtimeAssetDirs {
-		for _, name := range []string{"skill-registry.ts", "background-agents.ts", LegacyOpenCodeReviewPluginName, "sdd-task-result-artifacts.ts"} {
+		for _, name := range []string{"skill-registry.ts", "odd-runtime.ts", "background-agents.ts", LegacyOpenCodeReviewPluginName, "sdd-task-result-artifacts.ts"} {
 			t.Run(version+"/"+name, func(t *testing.T) {
 				useRuntime(t, version)
 				home := t.TempDir()

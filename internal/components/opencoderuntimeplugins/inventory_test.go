@@ -15,7 +15,7 @@ func TestManagedOpenCodePluginInventory(t *testing.T) {
 		lifecycle []string
 		eligible  bool
 	}{
-		{"OpenCode", model.AgentOpenCode, []string{"model-variants.ts", "opencode-review-transport.ts", "skill-registry.ts"}, []string{"model-variants.ts", "opencode-review-transport.ts", "skill-registry.ts", "background-agents.ts", "review-result-artifacts.ts", "sdd-task-result-artifacts.ts"}, true},
+		{"OpenCode", model.AgentOpenCode, []string{"model-variants.ts", "odd-runtime.ts", "opencode-review-transport.ts", "skill-registry.ts"}, []string{"model-variants.ts", "odd-runtime.ts", "opencode-review-transport.ts", "skill-registry.ts", "background-agents.ts", "review-result-artifacts.ts", "sdd-task-result-artifacts.ts"}, true},
 		{"Kilocode", model.AgentKilocode, []string{"model-variants.ts", "skill-registry.ts"}, []string{"model-variants.ts", "skill-registry.ts", "background-agents.ts", "review-result-artifacts.ts"}, true},
 		{"Claude", model.AgentClaudeCode, nil, nil, false},
 	} {
@@ -31,7 +31,7 @@ func TestManagedOpenCodePluginInventory(t *testing.T) {
 			}
 		})
 	}
-	if got := ManagedOpenCodePluginNames(); !reflect.DeepEqual(got, []string{"model-variants.ts", "opencode-review-transport.ts", "skill-registry.ts"}) {
+	if got := ManagedOpenCodePluginNames(); !reflect.DeepEqual(got, []string{"model-variants.ts", "odd-runtime.ts", "opencode-review-transport.ts", "skill-registry.ts"}) {
 		t.Errorf("default inventory = %v", got)
 	}
 }
