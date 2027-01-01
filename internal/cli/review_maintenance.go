@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"io"
 	"slices"
 
@@ -15,8 +16,12 @@ func runReviewMaintenance(ctx context.Context, args []string, stdout io.Writer) 
 	var cwd, lineage reviewRepeatedPathFlag
 	flags.Var(&cwd, "cwd", "repository path (default .)")
 	flags.Var(&lineage, "lineage", "explicit compact lineage")
-	if err := parseReviewFlags(flags, args); err != nil || reviewHelpRequested(args) {
-		return err
+	// Only the parser knows whether --help was consumed as a selector value.
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return reviewPreflightError(err)
 	}
 	if flags.NArg() != 0 || len(lineage) != 1 || lineage[0] == "" || len(cwd) > 1 || slices.Contains(cwd, "") {
 		return errors.New("supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID")

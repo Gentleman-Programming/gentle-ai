@@ -7,6 +7,39 @@ import (
 	"testing"
 )
 
+func TestReviewMaintenanceHelpValues(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	incompleteCompactResidueDir(t, repo, "interrupted")
+	const usage = "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID"
+	const invalid = "lineage_id must be a canonical lowercase kebab-case identifier of at most 128 bytes"
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"duplicate lineage", []string{"--lineage", "interrupted", "--lineage", "--help"}, usage},
+		{"duplicate cwd", []string{"--lineage", "interrupted", "--cwd", "-h"}, usage},
+		{"invalid lineage", []string{"--lineage", "--help"}, invalid},
+		{"after terminator", []string{"--lineage", "interrupted", "--", "--help"}, usage},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := snapshotShippedReviewStore(t, repo)
+			var out bytes.Buffer
+			args := append([]string{"maintenance", "--cwd", repo}, tt.args...)
+			err := RunReview(args, &out)
+			assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))
+			if err == nil || err.Error() != tt.want || out.Len() != 0 {
+				t.Fatalf("got err=%v stdout=%q; want %q and no output", err, out.String(), tt.want)
+			}
+		})
+	}
+	var help bytes.Buffer
+	if err := RunReview([]string{"maintenance", "--help"}, &help); err != nil || !bytes.Contains(help.Bytes(), []byte("review maintenance")) {
+		t.Fatalf("help: %v %q", err, help.String())
+	}
+}
+
 func TestReviewMaintenance(t *testing.T) {
 	for _, scenario := range []string{"empty", "stray", "replacement", "second", "disabled", "link", "ambiguous lock", "other worktree",
 		"review-state.json", ".atomic-state", "REVIEW-RECEIPT.JSON", "FINALIZE-ATTEMPT-JOURNAL.JSON", ".ATOMIC-tmp", "lock",
