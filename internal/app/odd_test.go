@@ -11,8 +11,11 @@ func TestOddHook(t *testing.T) {
 	t.Setenv("GENTLE_AI_HOME", t.TempDir())
 	const usage = "odd hook --agent claude-code|antigravity|opencode"
 	var out strings.Builder
-	if err := RunArgs([]string{"--help"}, &out); err != nil || !strings.Contains(out.String(), "\n  "+usage+"\n") || !strings.Contains(out.String(), "odd hook --agent antigravity --gpui") {
+	if err := RunArgs([]string{"--help"}, &out); err != nil || !strings.Contains(out.String(), "\n  "+usage+"\n") {
 		t.Errorf("ODD help missing: %v", err)
+	}
+	if !strings.Contains(out.String(), "--gpui (Antigravity only): track update_steps instead of task.md") {
+		t.Error("missing contained task source in ODD help")
 	}
 	out.Reset()
 	stdin, setup := os.Stdin, ensureCurrentOSSupported
