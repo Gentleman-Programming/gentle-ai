@@ -25,19 +25,19 @@ func momentumSuffix(agent model.AgentID) string {
 	return " momentum hook --agent " + string(agent)
 }
 
-func installerCommand(agent model.AgentID, path string) string {
+func hookCommand(path, prefix, suffix string) string {
 	// Never persist a test runner or go run's temporary executable.
 	name := filepath.Base(path)
 	if !filepath.IsAbs(path) || (name != "gentle-ai" && name != "gentle-ai.exe") || strings.ContainsAny(path, "\r\n\x00") {
-		return "gentle-ai" + momentumSuffix(agent)
+		return "gentle-ai" + suffix
 	}
 	path = filepath.ToSlash(path)
 	for _, part := range strings.Split(path, "/") {
 		if strings.HasPrefix(part, "go-build") && len(part) > len("go-build") && strings.Trim(part[len("go-build"):], "0123456789") == "" {
-			return "gentle-ai" + momentumSuffix(agent)
+			return "gentle-ai" + suffix
 		}
 	}
-	return managedPrefix + "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + momentumSuffix(agent)
+	return prefix + "'" + strings.ReplaceAll(path, "'", `'\''`) + "'" + suffix
 }
 
 // OwnsMomentumHook limits cleanup to the commands and events installed for this host.
@@ -53,12 +53,16 @@ func OwnsMomentumHook(agent model.AgentID, event, command string) bool {
 }
 
 func canonicalMomentumPath(agent model.AgentID, command string) string {
-	quoted, ok := strings.CutSuffix(command, "'"+momentumSuffix(agent))
+	return canonicalHookPath(command, managedPrefix, momentumSuffix(agent))
+}
+
+func canonicalHookPath(command, prefix, suffix string) string {
+	quoted, ok := strings.CutSuffix(command, "'"+suffix)
 	if !ok || !strings.HasPrefix(quoted, "'") {
 		return ""
 	}
 	path := strings.ReplaceAll(quoted[1:], `'\''`, "'")
-	if installerCommand(agent, path) != managedPrefix+command {
+	if hookCommand(path, prefix, suffix) != prefix+command {
 		return ""
 	}
 	return path
@@ -156,8 +160,12 @@ func appendMomentumHooks(hooks map[string]any, agent model.AgentID) (bool, error
 // Check custody only when binding. Cleanup must still recognize a removed
 // executable. Even a sticky shared directory permits reuse after deletion.
 func bindingCommand(agent model.AgentID, exe string) string {
-	bare := "gentle-ai" + momentumSuffix(agent)
-	if installerCommand(agent, exe) == bare {
+	return bindHook(exe, managedPrefix, momentumSuffix(agent))
+}
+
+func bindHook(exe, prefix, suffix string) string {
+	bare := "gentle-ai" + suffix
+	if hookCommand(exe, prefix, suffix) == bare {
 		return bare
 	}
 	resolved, err := filepath.EvalSymlinks(exe)
@@ -180,7 +188,7 @@ func bindingCommand(agent model.AgentID, exe string) string {
 			return bare
 		}
 		if filepath.Dir(path) == path {
-			return installerCommand(agent, resolved)
+			return hookCommand(resolved, prefix, suffix)
 		}
 	}
 }

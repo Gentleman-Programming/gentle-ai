@@ -10,14 +10,14 @@ version evidence refuses incompatible writes rather than assuming V2.
 | Surface | V1 | V2 (tested release: 2.0.4) |
 | --- | --- | --- |
 | Config, model references and permissions | Existing behavior retained | Native config/profile/MCP handling and permission-preserving merges tested |
-| Managed plugins | Existing assets retained | Four assets: telemetry, model catalog, skill registry and review transport |
+| Managed plugins | Existing assets plus ODD runtime | Five assets: telemetry, model catalog, skill registry, review transport and ODD runtime |
 | Gentle logo | Existing placement unchanged | Explicitly skipped; no equivalent `home_logo` slot, no relocation or config writes |
 | Community TUI plugins | Existing integration retained | Compatibility unproven; installation/update refuses, not silently omitted |
 | Native review | Existing V1 capability path retained | Requires the managed V2 relay contract; OpenCode 2.4.1 is refused (see below) |
 
 ## What has actually been checked
 
-The four current V2 managed assets target released `@opencode/plugin@2.0.4`
+The four previously tested V2 managed assets target released `@opencode/plugin@2.0.4`
 declarations. Earlier isolated actual-host fixtures checked global and project scopes.
 A scripted loopback provider proved foreground subagent dispatch, hook ordering,
 structured completed output and exact raw child bytes. It also proved inherited
@@ -25,6 +25,18 @@ project/child-agent instructions and an empty deny-all child tool inventory.
 
 That ordinary child is **not an isolated reviewer**. Scripted output is transport
 proof, not model quality, authority or consent.
+
+## ODD runtime
+
+OpenCode loads a separate [ODD adapter](usage.md#check-an-opencode-adapter-event) for its major version. Only a valid denial from the local Go hook raises a tool error. This relies on the host honoring the before-hook error; the adapter is not a permission barrier.
+
+| Signal | V1 | V2 |
+| --- | --- | --- |
+| Delegation | `tool.execute.before` → `task` | `execute.before` → `subagent` |
+| User request | Assistant parent from the session message, using the running tool part when necessary | User preceding the matching assistant in session context |
+| Reminders | Text output and `todowrite` statuses | Completed text content only; no todo snapshot |
+
+The plugin skips children and cannot count calls without a reliable request ID. It sends UTF-8 byte counts, not result text or message history. Local callback fixtures exercise both versions; the earlier host checks above did not exercise ODD.
 
 ## V2 native review
 

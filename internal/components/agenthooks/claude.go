@@ -9,7 +9,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
-// InstallRetainedClaudeHooks installs global review, telemetry and Momentum hooks.
+// InstallRetainedClaudeHooks installs global review, telemetry, Momentum and ODD hooks.
 func InstallRetainedClaudeHooks(homeDir string, adapter agents.Adapter) (Result, error) {
 	return installClaudeHooks(homeDir, adapter, true)
 }
@@ -91,6 +91,11 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 			return Result{}, fmt.Errorf("Claude settings %q: %w", path, err)
 		}
 		changed = changed || momentumChanged
+		oddChanged, err := appendClaudeODD(hooks)
+		if err != nil {
+			return Result{}, fmt.Errorf("Claude settings %q: %w", path, err)
+		}
+		changed = changed || oddChanged
 
 		const todoTools = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 		raw, exists := root["env"]
