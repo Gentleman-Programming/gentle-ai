@@ -187,7 +187,7 @@ func TestAcquireLocalStoreLockRejectsSymlinkSwapAtOpenBoundary(t *testing.T) {
 }
 
 func TestAcquireLocalStoreLockRejectsNonRegularUnixObject(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "review-store", "LOCK")
+	path := filepath.Join(canonicalTempDir(t), "review-store", "LOCK")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +196,18 @@ func TestAcquireLocalStoreLockRejectsNonRegularUnixObject(t *testing.T) {
 	}
 	if _, err := acquireLocalStoreLock(path); err == nil {
 		t.Fatal("acquireLocalStoreLock(directory) succeeded")
+	}
+	file, err := openRARPathNoFollow(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFL, 0)
+	if err != nil || flags&(unix.O_ACCMODE|unix.O_NONBLOCK) != unix.O_RDONLY|unix.O_NONBLOCK {
+		t.Fatalf("expected read-only nonblocking observation: flags=%#x err=%v", flags, err)
+	}
+	if sameMaintenanceLock(file, openedPathIdentity(t, path)) {
+		t.Fatal("maintenance accepted a directory as a lock")
 	}
 }
 

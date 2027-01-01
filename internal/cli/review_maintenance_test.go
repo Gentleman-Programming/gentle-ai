@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
 
 func TestReviewMaintenanceHelpValues(t *testing.T) {
@@ -20,6 +22,9 @@ func TestReviewMaintenanceHelpValues(t *testing.T) {
 	}{
 		{"duplicate lineage", []string{"--lineage", "interrupted", "--lineage", "--help"}, usage},
 		{"duplicate cwd", []string{"--lineage", "interrupted", "--cwd", "-h"}, usage},
+		{"--lineage", []string{"--lineage", "interrupted", "--lineage", "different"}, usage},
+		{"--cwd", []string{"--lineage", "interrupted", "--cwd", "different"}, usage},
+		{"empty lineage", []string{"--lineage", ""}, usage},
 		{"invalid lineage", []string{"--lineage", "--help"}, invalid},
 		{"after terminator", []string{"--lineage", "interrupted", "--", "--help"}, usage},
 	} {
@@ -42,18 +47,13 @@ func TestReviewMaintenanceHelpValues(t *testing.T) {
 
 func TestReviewMaintenance(t *testing.T) {
 	for _, scenario := range []string{"empty", "stray", "replacement", "second", "disabled", "link", "ambiguous lock", "other worktree",
-		"review-state.json", ".atomic-state", "REVIEW-RECEIPT.JSON", "FINALIZE-ATTEMPT-JOURNAL.JSON", ".ATOMIC-tmp", "lock",
-		"--lineage", "--cwd", "empty lineage"} {
+		"review-state.json", ".atomic-state", "REVIEW-RECEIPT.JSON", "FINALIZE-ATTEMPT-JOURNAL.JSON", ".ATOMIC-tmp", "lock"} {
 		t.Run(scenario, func(t *testing.T) {
 			reviewEnabledHome(t)
 			repo := initReviewCLIRepo(t)
 			dir := incompleteCompactResidueDir(t, repo, "interrupted")
-			type result struct {
-				Schema, Operation, Binding string
-				LineageID                  string `json:"lineage_id"`
-			}
 			args := []string{"maintenance", "--cwd", repo, "--lineage", "interrupted"}
-			run := func() result {
+			run := func() (got reviewtransaction.CompactMaintenanceResult) {
 				before := snapshotShippedReviewStore(t, repo)
 				var out bytes.Buffer
 				err := RunReview(args, &out)
@@ -61,7 +61,6 @@ func TestReviewMaintenance(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var got result
 				decodeStrictReviewJSON(t, out.Bytes(), &got)
 				if got.Schema != "gentle-ai.review-maintenance/v1" || got.LineageID != "interrupted" {
 					t.Fatalf("unexpected result %s", out.String())
@@ -83,25 +82,10 @@ func TestReviewMaintenance(t *testing.T) {
 					t.Fatal(err)
 				}
 				incompleteCompactResidueDir(t, repo, "interrupted")
-			case "--lineage", "--cwd", "empty lineage":
-				if scenario == "empty lineage" {
-					args[4] = ""
-				} else {
-					args = append(args, scenario, "different")
-				}
-				before := snapshotShippedReviewStore(t, repo)
-				var out bytes.Buffer
-				if err := RunReview(args, &out); err == nil || err.Error() != "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID" || out.Len() != 0 {
-					t.Fatalf("invalid %s: %v, %s", scenario, err, out.String())
-				}
-				assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))
-				return
 			case "second":
 				incompleteCompactResidueDir(t, repo, "second")
 			case "disabled":
-				if err := RunReviewMode([]string{"disable", "--cwd", repo, "--scope", "clone", "--json"}, &bytes.Buffer{}); err != nil {
-					t.Fatal(err)
-				}
+				disableReviewForClone(t, repo)
 			case "link":
 				mustWriteFile(t, filepath.Join(dir, "stray"), []byte("partial"))
 				if err := os.Link(filepath.Join(dir, "stray"), filepath.Join(dir, "alias")); err != nil {
