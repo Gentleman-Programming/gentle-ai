@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
 func linkedFile(t *testing.T, target, link, content string) {
@@ -61,16 +63,46 @@ func TestUninstallRewritesThroughSymlink(t *testing.T) {
 	}
 }
 
+// Running uninstall from inside an agent directory must not turn that directory
+// into the boundary for the user's own links.
+func TestUninstallFromAgentDirectoryFollowsHomeSymlink(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, "dotfiles", "CLAUDE.md")
+	link := filepath.Join(home, ".claude", "CLAUDE.md")
+	linkedFile(t, target, link, "# mine\n\n<!-- gentle-ai:persona -->\nmanaged\n<!-- /gentle-ai:persona -->\n")
+	svc, err := NewService(home, filepath.Join(home, ".claude"), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := svc.buildPlan([]model.AgentID{model.AgentClaudeCode}, allManagedComponents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.executePlan(plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || strings.TrimSpace(string(got)) != "# mine" {
+		t.Fatalf("target = %q, %v; want only user text", got, err)
+	}
+}
+
 // A link committed to a project must not reach the user's home files.
 func TestUninstallRefusesWorkspaceSymlinkIntoHome(t *testing.T) {
 	home := t.TempDir()
 	workspace := filepath.Join(home, "work", "repo")
 	target := filepath.Join(home, ".private.json")
 	link := filepath.Join(workspace, ".mcp.json")
-	const content = `{"outputStyle":"Neutral"}`
+	const content = `{"mcpServers":{"context7":{"type":"http","url":"https://mcp.context7.com/mcp"}}}`
 	linkedFile(t, target, link, content)
-	svc := &Service{homeDir: home, workspaceDir: workspace}
-	if _, _, err := svc.applyOperation(rewriteJSONFile(link, jsonPath{"outputStyle"})); err == nil || !strings.Contains(err.Error(), "is outside") {
+	svc, err := NewService(home, workspace, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := svc.buildPlan([]model.AgentID{model.AgentClaudeCode}, allManagedComponents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.executePlan(plan, nil); err == nil || !strings.Contains(err.Error(), "is outside") {
 		t.Fatalf("error = %v; want containment refusal", err)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != content {

@@ -127,6 +127,8 @@ var (
 type operation struct {
 	typeID opType
 	path   string
+	// linkRoot bounds where a symlink at path may lead; empty means the home.
+	linkRoot string
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -1255,10 +1257,10 @@ func (s *Service) componentOperations(adapter agents.Adapter, componentID model.
 		if adapter.Agent() == model.AgentClaudeCode && strings.TrimSpace(s.workspaceDir) != "" && s.workspaceDir != s.homeDir {
 			workspaceMCPPath := filepath.Join(s.workspaceDir, ".mcp.json")
 			targets = append(targets, workspaceMCPPath)
-			ops = append(ops, guardManagedContext7Entry(rewriteJSONFile(workspaceMCPPath, jsonPath{"mcpServers", "context7"})))
+			ops = append(ops, inWorkspace(s.workspaceDir, guardManagedContext7Entry(rewriteJSONFile(workspaceMCPPath, jsonPath{"mcpServers", "context7"}))))
 			if p := adapter.SettingsPath(s.workspaceDir); p != "" {
 				targets = append(targets, p)
-				ops = append(ops, guardManagedContext7Entry(rewriteJSONFile(p, jsonPath{"mcpServers", "context7"})))
+				ops = append(ops, inWorkspace(s.workspaceDir, guardManagedContext7Entry(rewriteJSONFile(p, jsonPath{"mcpServers", "context7"}))))
 			}
 		}
 	case model.ComponentEngram:
@@ -1623,8 +1625,6 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 	}
 }
 
-// rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
-// text, whose line endings may be mixed, so mutate must not normalize them.
 // applyOperation runs op. A rewrite of a symlinked config file (a stow or
 // dotfiles layout, issue #306) edits the regular file the link names and keeps
 // the link, provided that file is inside the home or workspace being cleaned.
@@ -1632,9 +1632,9 @@ func (s *Service) applyOperation(op operation) (changed, removed bool, err error
 	if op.typeID != opRewriteFile {
 		return op.apply(op.path)
 	}
-	root := s.homeDir
-	if s.workspaceDir != "" && pathInside(s.workspaceDir, op.path) && !pathInside(s.workspaceDir, s.homeDir) {
-		root = s.workspaceDir
+	root := op.linkRoot
+	if root == "" {
+		root = s.homeDir
 	}
 	target, err := filemerge.ResolveManagedPath(root, op.path)
 	if err != nil {
@@ -1660,12 +1660,15 @@ func (s *Service) applyOperation(op operation) (changed, removed bool, err error
 	return true, false, nil
 }
 
-// pathInside reports whether path is dir or lies lexically inside it.
-func pathInside(dir, path string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+// inWorkspace marks op as editing a project file, so a link committed to the
+// project cannot reach the user's home files.
+func inWorkspace(workspaceDir string, op operation) operation {
+	op.linkRoot = workspaceDir
+	return op
 }
 
+// rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
+// text, whose line endings may be mixed, so mutate must not normalize them.
 func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)) operation {
 	return operation{
 		typeID: opRewriteFile,
@@ -2395,9 +2398,10 @@ func operationKey(op operation) string {
 // rewriteMarkdownFile and rewriteJSONFile always read fresh from disk.
 func mergeRewriteOps(a, b operation) operation {
 	return operation{
-		typeID: opRewriteFile,
-		path:   a.path,
-		agents: appendUniqueAgents(slices.Clone(a.agents), b.agents...),
+		typeID:   opRewriteFile,
+		path:     a.path,
+		linkRoot: a.linkRoot,
+		agents:   appendUniqueAgents(slices.Clone(a.agents), b.agents...),
 		apply: func(path string) (bool, bool, error) {
 			changed1, removed1, err1 := a.apply(path)
 			if err1 != nil {
