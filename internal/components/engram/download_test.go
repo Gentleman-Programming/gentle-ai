@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(os.Getenv("GO_ENV_RECORD"), []byte(data), 0o600)
 		os.Exit(0)
 	}
+	// Injection asks the configured Engram for its version: never run a real one.
+	runVersionCommand = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("engram version not available in tests")
+	}
 	os.Exit(m.Run())
 }
 
@@ -1456,4 +1460,71 @@ func TestSHA256ChecksumContract(t *testing.T) {
 	// This comment serves as documentation for maintainers modifying either implementation
 	t.Logf("SHA256 contract: Go produces %q format (64 lowercase hex chars)", goDigest)
 	t.Logf("PowerShell fallback must produce identical format using .NET SHA256")
+}
+
+// GitHub's API answers 403 to whole networks once its anonymous quota is spent.
+// The public /releases/latest redirect has no such limit, so the install goes on.
+func TestDownloadLatestBinarySurvivesGitHubAPIRateLimit(t *testing.T) {
+	const version = "3.9.0"
+	tests := []struct {
+		name     string
+		location string
+		wantErr  bool
+	}{
+		{"core release", "/releases/tag/v" + version, false},
+		{"other channel's release", "/releases/tag/pi-v0.2.0", true},
+		{"no redirect", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GITHUB_TOKEN", "")
+			t.Setenv("GH_TOKEN", "")
+			tarContent := buildFakeTarGz(t, "engram")
+			checksums := ""
+			for _, goarch := range []string{"amd64", "arm64"} {
+				checksums += makeChecksumsTxt(engramArchiveName(version, "linux", goarch), tarContent)
+			}
+			const repo = "/" + engramOwner + "/" + engramRepo
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/repos/"):
+					w.WriteHeader(http.StatusForbidden)
+				case r.URL.Path == repo+"/releases/latest" && tt.location != "":
+					http.Redirect(w, r, repo+tt.location, http.StatusFound)
+				case strings.HasSuffix(r.URL.Path, "/download/v"+version+"/checksums.txt"):
+					fmt.Fprint(w, checksums)
+				case strings.Contains(r.URL.Path, "/download/v"+version+"/"):
+					w.Write(tarContent)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			origClient, origBaseURL, origInstallDirFn := engramHTTPClient, engramGitHubBaseURL, engramInstallDirFn
+			dir := t.TempDir()
+			engramHTTPClient, engramGitHubBaseURL = server.Client(), server.URL
+			engramInstallDirFn = func(string) string { return dir }
+			t.Cleanup(func() {
+				engramHTTPClient, engramGitHubBaseURL, engramInstallDirFn = origClient, origBaseURL, origInstallDirFn
+			})
+
+			path, err := DownloadLatestBinary(system.PlatformProfile{OS: "linux", PackageManager: "apt"}, false)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "try again") || strings.Contains(err.Error(), "403") {
+					t.Fatalf("error = %v, want one that says to try again and no raw 403", err)
+				}
+				if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+					t.Fatalf("install dir = %v, want it untouched", entries)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DownloadLatestBinary: %v", err)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("installed binary: %v", err)
+			}
+		})
+	}
 }

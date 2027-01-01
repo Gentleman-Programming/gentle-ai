@@ -1285,6 +1285,15 @@ func TestRunSyncSucceedsWithDetectionOnlyConductor(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Conductor inherits Claude Code's guidance, without a second prompt.
+	selection := model.Selection{Agents: []model.AgentID{model.AgentClaudeCode, model.AgentConductor}}
+	runInstallInjectionSteps(t, newTestInstallRuntime(t, home, selection))
+	path := systemPromptFileFor(t, home, model.AgentClaudeCode)
+	installed := readTextFile(t, path)
+	if strings.Count(installed, "Gentle Momentum:") != 1 {
+		t.Fatal("expected one Gentle Momentum rule in Claude Code's prompt")
+	}
+
 	result, err := RunSync([]string{"--agent", "conductor"})
 	if err != nil {
 		t.Fatalf("RunSync() error = %v", err)
@@ -1293,6 +1302,9 @@ func TestRunSyncSucceedsWithDetectionOnlyConductor(t *testing.T) {
 		if check.ID == "verify:sync:file:" {
 			t.Errorf("post-sync verification checks an empty path: %+v", check)
 		}
+	}
+	if containsPath(result.ChangedFiles, path) || readTextFile(t, path) != installed {
+		t.Error("Conductor sync rewrote inherited Claude Code guidance")
 	}
 	entries, err := os.ReadDir(filepath.Join(home, ".conductor"))
 	if err != nil {
@@ -4917,6 +4929,49 @@ func setSyncTestHome(t *testing.T, home string) {
 	backup.UserHomeDirFn = func() (string, error) { return home, nil }
 	runCommand = func(string, ...string) error { return nil }
 	cmdLookPath = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+}
+
+func TestMomentumCodexSettingsBackup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", "")
+	selection := model.Selection{Agents: []model.AgentID{model.AgentCodex}, Components: []model.ComponentID{model.ComponentPersona}}
+	path := filepath.Join(home, ".codex", "config.toml")
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	for _, scope := range []InstallScope{ScopeGlobal, ScopeWorkspace} {
+		workspace := t.TempDir()
+		install, err := installBackupTargets(home, workspace, scope, selection, resolved, false)
+		if err != nil || containsPath(install, path) {
+			t.Errorf("%s install: unexpected Codex config backup: %v", scope, err)
+		}
+		sync, err := syncBackupTargetsScoped(home, workspace, scope, selection, resolveAdapters(selection.Agents))
+		if err != nil || containsPath(sync, path) {
+			t.Errorf("%s sync: unexpected Codex config backup coverage: %v", scope, err)
+		}
+	}
+}
+
+func TestMomentumCodexLinkedSettingsBackup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", "")
+	path := filepath.Join(home, ".codex", "config.toml")
+	target := filepath.Join(home, "external.toml")
+	mustWriteFile(t, target, []byte("# external"))
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	selection := model.Selection{Agents: []model.AgentID{model.AgentCodex}, Components: []model.ComponentID{model.ComponentSkills}}
+	resolved := planner.ResolvedPlan{Agents: selection.Agents, OrderedComponents: selection.Components}
+	install, err := installBackupTargets(home, "", ScopeGlobal, selection, resolved, false)
+	if err != nil || containsPath(install, path) {
+		t.Errorf("install should leave linked settings alone: %v, %v", install, err)
+	}
+	sync, err := syncBackupTargetsScoped(home, "", ScopeGlobal, selection, resolveAdapters(selection.Agents))
+	if err != nil || containsPath(sync, path) {
+		t.Errorf("sync should leave linked settings alone: %v, %v", sync, err)
+	}
 }
 
 func TestSyncBackupManifestIncludesCodexHooksJSON(t *testing.T) {

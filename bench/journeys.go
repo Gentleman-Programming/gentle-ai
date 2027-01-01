@@ -915,6 +915,7 @@ func Journeys() []Journey {
 	journeys = append(journeys, issue4772Journeys()...)
 	journeys = append(journeys, correctionUnavailableJourneys()...)
 	journeys = append(journeys, assessEscalationJourneys()...)
+	journeys = append(journeys, successorJourneys()...)
 	journeys = removeRetiredAtomicJourneys(journeys)
 	return declareCoreJourneyReviewModes(journeys)
 }

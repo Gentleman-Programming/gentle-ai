@@ -42,7 +42,7 @@ const (
 )
 
 // resolveUncertaintyStep is ODD step 3, shared verbatim by every runtime.
-const resolveUncertaintyStep = "3. **Resolve uncertainty.** Recommend optional research only for a named uncertainty, and use at most one scoped read-only assumption challenge for a high-consequence unproven premise. " + decisionCanon + "\n"
+const resolveUncertaintyStep = "3. **Resolve uncertainty.** Recommend optional research only for a named uncertainty, and use at most one scoped read-only assumption challenge for a high-consequence unproven premise. Handle implementation details and review metadata without interrupting the user. " + decisionCanon + "\n"
 
 // Every ODD Close puts the end-of-turn condition before the report format and
 // shares the continuity canon. Obstacles do not end authorized work while a
@@ -59,7 +59,7 @@ const (
 	// pending state, because that is where the tracked work is closed. The
 	// orchestrator assets repeat only the continue rule and point to this Close
 	// for checking and missing proof.
-	continuityCanon = continueAuthorizedWorkRule + " " + trackedTaskRule + " " + missingProofRule + " " + noSelfRepromptRule
+	continuityCanon = continueAuthorizedWorkRule + " On repeated failure, rethink and simplify before editing. " + trackedTaskRule + " " + missingProofRule + " " + noSelfRepromptRule
 )
 
 // piODDSteps are the ODD protocol steps, phase reporting, and resume lines of
@@ -102,7 +102,7 @@ func RenderRouting(agent model.AgentID) (string, error) {
 	rdd := model.SupportsReceiptDrivenDevelopment(agent)
 	var output strings.Builder
 	output.WriteString("## Implementation Routing\n\n")
-	output.WriteString("Organic Driven Development (ODD) is the predefined workflow of this orchestrator. Every request enters it, on every runtime, without the user asking for a workflow, a plan, or task tracking. Never describe this workflow only when asked about it: run it.\n\n")
+	output.WriteString("Organic Driven Development (ODD) is the predefined workflow of this orchestrator. Run unasked on every request. Never describe this workflow only when asked about it: run it.\n\n")
 	output.WriteString("### ODD protocol (MANDATORY, in this order, on every request)\n\n")
 	if agent == model.AgentPi {
 		output.WriteString(piODDSteps)
@@ -112,7 +112,7 @@ func RenderRouting(agent model.AgentID) (string, error) {
 		output.WriteString("   - If change intent is ambiguous or conditional, ask one clarification and remain read-only until answered.\n")
 		output.WriteString("2. **Explore.** Explore the existing code and requirements first, proportionately to the request, before proposing or writing anything. Explore only for a map you need to decide or route, never to read files you will read anyway before writing inline.\n")
 		output.WriteString(resolveUncertaintyStep)
-		output.WriteString("4. **Classify.** Size the task by the Task Size section below: small when understood, risk is contained, and the work could be resumed from the original request and `git diff` alone; large only when that resume test fails. Never classify by counting files, commands, tests, fixes, or a requested todo list. Small work stays inline and creates no durable task artifacts.\n")
+		output.WriteString("4. **Classify.** Size the task by the Task Size section below: small if understood, risk is contained and work resumes from the request and `git diff`; large only if not resumable. File, command, test and fix counts or a todo request never decide size. Small work stays inline and creates no durable task artifacts.\n")
 		output.WriteString("5. **Track before the first write.** For large authorized implementation, create `odd/tasks/<feature-name>.md` and its Engram mirror `odd/<feature-name>/tasks` automatically, before the first source write, without asking permission for tasks or storage. Tell the user in one line which feature document was created and how many tasks it holds. The document is the specification subagents read, in this order: a two- or three-line header; `## Specs` with numbered `S#` that quote the user's exact strings, error messages, and examples verbatim, never summarized and never adding unrequested requirements; `## Tasks` with one line per task (ID, linked `S#`, route, commit); `## Log` last, where `L1` is the user's original request verbatim and later user corrections, evidence, and decisions are appended. A requirement change appends its verbatim Log entry, rewrites only the affected `S#`, and reopens only its task.\n")
 		sliceReviewer := "verification"
 		if rdd {

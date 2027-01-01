@@ -15,6 +15,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/cli"
 	componentuninstall "github.com/gentleman-programming/gentle-ai/v5/internal/components/uninstall"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/momentum"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/pipeline"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/planner"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
@@ -89,6 +90,9 @@ func clearPendingSyncAfterDeferredSync(homeDir string, fallback state.InstallSta
 }
 
 func RunArgs(args []string, stdout io.Writer) error {
+	if len(args) > 0 && args[0] == "momentum" {
+		return momentum.Run(args[1:], os.Stdin, stdout)
+	}
 	// Shell installation and ordinary owned launches bypass generic setup,
 	// detection, self-update and gates; each platform backend (Linux supervisor,
 	// Windows worker) validates its own physical limits.

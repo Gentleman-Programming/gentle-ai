@@ -44,6 +44,8 @@ var decisionRoutingSpecs = []struct {
 	name     string
 	required []string
 }{
+	{"implementation choices belong to the agent", []string{"Handle implementation details and review metadata without interrupting the user."}},
+	{"recurring causes trigger simplification", []string{"On repeated failure, rethink and simplify before editing."}},
 	{"S4 no genuine human decision continues the authorized work", []string{s4NoDecisionRule}},
 	{"S4 a remaining decision asks through the available compatible tool", []string{s4ToolRule}},
 	{"S4 text is the restricted fallback", []string{s4TextRule}},

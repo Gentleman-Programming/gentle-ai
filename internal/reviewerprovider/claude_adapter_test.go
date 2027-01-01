@@ -174,6 +174,24 @@ func TestClaudeAdapterLaunchesBinaryWhosePathContainsASpace(t *testing.T) {
 	}
 }
 
+func TestClaudeAdapterSendsThePromptAsPlainTextInItsOwnEnvironment(t *testing.T) {
+	t.Setenv(claudeAdapterHelperEnvironment, "environment")
+	t.Setenv("CLAUDE_CODE_DISABLE_ATTACHMENTS", "0")
+	adapter := &ClaudeAdapter{
+		LookPath: func(string) (string, error) { return "claude", nil },
+		commandContext: func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestClaudeAdapterHelperProcess$")
+		},
+	}
+	raw, err := adapter.Review(context.Background(), NewInvocation([]byte("provider prompt")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "1 " + os.Getenv("PATH"); string(raw) != want {
+		t.Fatalf("reviewer environment = %q, want attachments off and the rest inherited: %q", raw, want)
+	}
+}
+
 func TestClaudeAdapterHelperProcess(t *testing.T) {
 	mode := os.Getenv(claudeAdapterHelperEnvironment)
 	if mode == "" {
@@ -182,6 +200,10 @@ func TestClaudeAdapterHelperProcess(t *testing.T) {
 	if mode == "stdout-failure" {
 		_, _ = os.Stdout.WriteString("Not logged in · Please run /login\n" + strings.Repeat("second line ", 100))
 		os.Exit(1)
+	}
+	if mode == "environment" {
+		_, _ = os.Stdout.WriteString(os.Getenv("CLAUDE_CODE_DISABLE_ATTACHMENTS") + " " + os.Getenv("PATH"))
+		os.Exit(0)
 	}
 	prompt, err := io.ReadAll(os.Stdin)
 	if err != nil {

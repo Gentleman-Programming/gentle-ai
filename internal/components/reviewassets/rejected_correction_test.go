@@ -28,7 +28,7 @@ func TestReviewContractContinuesAfterARejectedCorrection(t *testing.T) {
 			"With an untried fix, change the candidate, " + freshStart,
 			"never reuse the escalated lineage or resubmit the rejected bytes.",
 			"With no new hypothesis, or when the user leaves the candidate unreviewed, stop and report the attempts.",
-			"After a rejected correction, a changed candidate continues in a fresh review, as above.",
+			"For a rejected correction or `unknown_causality`, follow the distinct changed-candidate routes above.",
 		} {
 			if strings.Count(contract, want) != 1 {
 				t.Errorf("%s contract carries %q %d times, want 1", agent, want, strings.Count(contract, want))

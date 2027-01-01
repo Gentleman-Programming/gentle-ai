@@ -422,26 +422,19 @@ prepend_go_env_pattern() {
 # ============================================================================
 
 get_latest_version() {
-    local url="https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest"
+    # The page's redirect, not the API: the API's anonymous quota is shared by
+    # everyone on the same network and answers 403 once it is spent.
+    local url="https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest"
 
     info "Fetching latest release from GitHub..."
 
-    local response
-    response="$(curl -sL -w "\n%{http_code}" "$url")" || fatal "Failed to fetch latest release"
+    local target
+    target="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$url")" || fatal "Failed to fetch latest release"
 
-    local http_code body
-    http_code="$(echo "$response" | tail -n1)"
-    body="$(echo "$response" | sed '$d')"
+    LATEST_VERSION="${target##*/releases/tag/}"
 
-    if [ "$http_code" != "200" ]; then
-        fatal "GitHub API returned HTTP $http_code. Rate limited? Try again later or use --method brew/go"
-    fi
-
-    # Extract tag_name — works without jq
-    LATEST_VERSION="$(echo "$body" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-
-    if [ -z "$LATEST_VERSION" ]; then
-        fatal "Could not determine latest version from GitHub API response"
+    if [[ ! "$LATEST_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        fatal "Could not determine latest version from GitHub"
     fi
 
     # Strip leading 'v' for archive naming (goreleaser uses version without v prefix)
