@@ -379,7 +379,7 @@ With RDD enabled, read `lineage_id` and `revision` from the same `entries[]` row
 gentle-ai review abandon --technical --cwd <repo> --lineage <id> --expected-revision <revision>
 ```
 
-The provider must verify the frozen evidence and rebuild a different live target. Only a single untouched reviewing lineage qualifies. A successful response records `pristine_maintenance` and the quarantine path, never approval. Repeating the exact request returns the committed audit.
+The provider must verify the frozen evidence and rebuild a different live target. Only a single untouched reviewing lineage qualifies. A successful response records `pristine_maintenance` and the quarantine path, never approval. Repeating the exact request returns the committed audit only if there is one matching record. If multiple audits match, replay refuses without changing them.
 
 Do not supply an actor, reason or maintainer binding. On refusal, keep the review and report the reason; never automatically fall back to manual abandonment. Explicit maintainer disposition still uses the separate binding printed by `gentle-ai review abandon` without flags.
 
