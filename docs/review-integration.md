@@ -377,6 +377,11 @@ They never allow, approve, block, commit, push, or open a pull request. Delivery
 
 Terminal review state is informational and never authorizes a commit. Commit, push, PR, release, and archive follow ordinary repository policy and require their own explicit authorization. For a selected repository B, any authorized delivery action runs in B only.
 
+## Inspect an empty incomplete directory
+
+Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only an isolated, empty compact directory without aliases or lock contention qualifies. On `none` or failure, stop without retry or fallback.
+In `gentle-ai.review-maintenance/v1`, `review.reclaim` reports eligibility only. Its opaque `binding` identifies the directory and worktree. Inspection leaves the directory visible and occupied; it grants no execution, reuse or approval.
+
 ## Quarantine a stale, untouched review
 
 With RDD enabled, read `lineage_id` and `revision` from the same `entries[]` row of `gentle-ai review status --cwd <repo>`. From the owning worktree, run:
