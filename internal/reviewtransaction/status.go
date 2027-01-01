@@ -102,6 +102,10 @@ type AuthorityStatusReport struct {
 // Git common directory. It never creates directories, acquires locks, or repairs
 // interrupted state; callers must treat Complete=false as deny-by-default.
 func InventoryAuthority(ctx context.Context, repo string) (AuthorityStatusReport, error) {
+	return inventoryAuthority(ctx, repo, nil)
+}
+
+func inventoryAuthority(ctx context.Context, repo string, checkedLocks []AuthorityLockEvidence) (AuthorityStatusReport, error) {
 	root, repository, err := reviewAuthorityRoot(ctx, repo)
 	if err != nil {
 		return AuthorityStatusReport{}, err
@@ -126,7 +130,7 @@ func InventoryAuthority(ctx context.Context, repo string) (AuthorityStatusReport
 		})
 	}
 
-	compact := inventoryVersion(ctx, repository, root, "v2", AuthorityVersionCompact)
+	compact := inventoryVersion(ctx, repository, root, "v2", AuthorityVersionCompact, checkedLocks)
 	report.Entries = append(report.Entries, compact.entries...)
 	report.Locks = append(report.Locks, compact.locks...)
 	report.Diagnostics = append(report.Diagnostics, compact.diagnostics...)
@@ -218,7 +222,7 @@ type authorityVersionInventory struct {
 	complete    bool
 }
 
-func inventoryVersion(ctx context.Context, repo, root, directory string, version AuthorityVersion) authorityVersionInventory {
+func inventoryVersion(ctx context.Context, repo, root, directory string, version AuthorityVersion, checkedLocks []AuthorityLockEvidence) authorityVersionInventory {
 	result := authorityVersionInventory{entries: []AuthorityInventoryEntry{}, locks: []AuthorityLockEvidence{}, diagnostics: []AuthorityInventoryDiagnostic{}, complete: true}
 	versionRoot := filepath.Join(root, directory)
 	entries, err := os.ReadDir(versionRoot)
@@ -228,7 +232,9 @@ func inventoryVersion(ctx context.Context, repo, root, directory string, version
 		}
 		return inventoryVersionProblem(result, versionRoot, err)
 	}
-	if lock, exists := inventoryLock(version, "", filepath.Join(versionRoot, "LOCK")); exists {
+	if checkedLocks != nil {
+		result.locks = checkedLocks
+	} else if lock, exists := inventoryLock(version, "", filepath.Join(versionRoot, "LOCK")); exists {
 		result.locks = append(result.locks, lock)
 	}
 	for _, item := range entries {
@@ -358,6 +364,10 @@ func inventoryLock(version AuthorityVersion, lineage, path string) (AuthorityLoc
 		return AuthorityLockEvidence{Version: version, LineageID: lineage, Path: path, Status: AuthorityLockAmbiguous, Problem: "open existing lock inode: " + err.Error()}, true
 	}
 	defer file.Close()
+	return inventoryOpenLock(version, lineage, path, file)
+}
+
+func inventoryOpenLock(version AuthorityVersion, lineage, path string, file *os.File) (AuthorityLockEvidence, bool) {
 	lock := AuthorityLockEvidence{Version: version, LineageID: lineage, Path: path, Status: AuthorityLockAmbiguous}
 	locked, err := probeExistingStoreLock(file)
 	if err != nil {
