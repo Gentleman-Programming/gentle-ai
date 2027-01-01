@@ -92,7 +92,22 @@ flowchart TD
     X --> TT
 ```
 
-ODD adds shared agent guidance, not a new CLI, state engine, or mandatory planning phase. Instruction tests establish delivery, not autonomous compliance with every create/update/resume step. Existing risk-based functional checks and the user-owned RDD switch are unchanged; ODD never enables RDD.
+ODD adds shared agent guidance, not a mandatory planning phase. Instruction tests establish delivery, not autonomous compliance with every create/update/resume step. Existing risk-based functional checks and the user-owned RDD switch are unchanged; ODD never enables RDD.
+
+### Check a native delegation
+
+Pipe one PreToolUse event to the hook. This example returns a Claude Code denial because the worker has no edit scope:
+
+```sh
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"odd-worker"}}' | gentle-ai odd hook --agent claude-code
+```
+
+Use `--agent antigravity` for `invoke_subagent` events. The hook checks every entry in `toolCall.args.Subagents`. Both hosts use the event’s absolute `cwd` as the project root. A denial applies to the whole call. Otherwise the hook returns `{}`, **not** permission. Unrelated calls, Claude child events, malformed input and events over 1 MiB get no decision.
+
+Identify the class by exact name (Claude `subagent_type`, Antigravity `TypeName` or `Role`) or start the prompt with `ODD role: odd-worker` or `ODD role: odd-verify`.
+
+- **Worker:** Name an existing regular file and task on one line, e.g. `Spec: odd/tasks/search.md, T2, S1-S3`. Under `## Allowed edit surfaces`, list one repository-relative path or narrow glob per line, e.g. `src/**/*.go`. Antigravity workers in one call must have disjoint literal path prefixes, even with specs. Only a batch consisting entirely of two or more such workers can omit the spec.
+- **Verifier:** Supply the same spec line or a declaration such as `Risk: item 3` (items 1–6). The hook checks explicit `Baseline:` and `Candidate:` commit IDs with local Git. It never runs probe commands.
 
 Gentle Shell (the `gentle-pi` package) owns its separate ODD prompt delivery. Updating Gentle AI's shared renderer does **not** establish Pi parity; parity requires observing the same file, memory, update, and resume behavior in Pi, not merely matching prompt text.
 

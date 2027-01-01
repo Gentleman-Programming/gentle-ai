@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/momentum"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/oddruntime"
 )
 
 func printHelp(w io.Writer, version string) {
@@ -22,6 +23,8 @@ COMMANDS
                Missing mappings or unsafe shell config leave config unchanged with guidance.
   %s
                Read one host hook event from stdin; reassess active work at most once
+  %s
+               Check one native ODD delegation event from stdin
   codegraph init --cwd <project-root>
                Initialize a project's CodeGraph index; codegraph [init] --help shows local help
   skill-registry refresh [--force] [--quiet] [--no-gitignore] [--cwd <project>]
@@ -78,5 +81,5 @@ FLAGS
 
 Run 'gentle-ai help' for this message.
 Documentation: https://github.com/Gentleman-Programming/gentle-ai
-`, version, momentum.HookUsage)
+`, version, momentum.HookUsage, oddruntime.HookUsage)
 }

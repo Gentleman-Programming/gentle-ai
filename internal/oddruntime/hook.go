@@ -1,0 +1,134 @@
+// Package oddruntime checks explicit ODD delegations before host tool use.
+package oddruntime
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+)
+
+const HookUsage = "odd hook --agent " + string(model.AgentClaudeCode) + "|" + string(model.AgentAntigravity)
+
+type object = map[string]any
+
+// Run emits only a native denial or an empty object, never permission to run.
+func Run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 3 || args[0] != "hook" || args[1] != "--agent" || (args[2] != string(model.AgentClaudeCode) && args[2] != string(model.AgentAntigravity)) {
+		return errors.New("usage: gentle-ai " + HookUsage)
+	}
+	claude := args[2] == string(model.AgentClaudeCode)
+	result := object{}
+	if reason := evaluate(in, claude); reason != "" {
+		if claude {
+			result["hookSpecificOutput"] = object{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+		} else {
+			result = object{"decision": "deny", "reason": reason}
+		}
+	}
+	return json.NewEncoder(out).Encode(result)
+}
+
+func evaluate(in io.Reader, claude bool) string {
+	const limit = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
+	if err != nil || len(raw) > limit || !utf8.Valid(raw) || !json.Valid(raw) || filemerge.RejectDuplicateJSONKeys(raw) != nil {
+		return ""
+	}
+	e, err := filemerge.DecodeStrictJSONObject(raw)
+	if err != nil {
+		return ""
+	}
+	cwd, _ := e["cwd"].(string)
+	var calls []launch
+	if claude {
+		if e["hook_event_name"] != "PreToolUse" || e["agent_id"] != nil || e["parent_thread_id"] != nil || (e["tool_name"] != "Agent" && e["tool_name"] != "Task") {
+			return ""
+		}
+		input, _ := e["tool_input"].(object)
+		calls = []launch{classify(input["prompt"], input["subagent_type"])}
+	} else {
+		tool, _ := e["toolCall"].(object)
+		if e["hookEventName"] != "PreToolUse" || tool["name"] != "invoke_subagent" {
+			return ""
+		}
+		args, _ := tool["args"].(object)
+		agents, _ := args["Subagents"].([]any)
+		for _, a := range agents {
+			entry, _ := a.(object)
+			calls = append(calls, classify(entry["Prompt"], entry["TypeName"], entry["Role"]))
+		}
+	}
+	return admission(cwd, calls)
+}
+
+type launch struct {
+	prompt         string
+	writer, verify bool
+}
+
+func classify(value any, classes ...any) launch {
+	prompt, _ := value.(string)
+	first, _, _ := strings.Cut(prompt, "\n")
+	first = strings.TrimSuffix(first, "\r")
+	c := launch{prompt: prompt, writer: first == "ODD role: odd-worker", verify: first == "ODD role: odd-verify"}
+	for _, name := range classes {
+		switch name {
+		case "odd-worker":
+			c.writer = true
+		case "odd-verify":
+			c.verify = true
+		}
+	}
+	return c
+}
+
+func admission(cwd string, calls []launch) string {
+	var root *os.Root
+	if filepath.IsAbs(cwd) {
+		root, _ = os.OpenRoot(cwd)
+		if root != nil {
+			defer root.Close()
+		}
+	}
+	parallel := len(calls) > 1
+	claims := map[string]int{}
+	needsSpec := false
+	for i, c := range calls {
+		parallel = parallel && c.writer && !c.verify
+		if c.writer {
+			paths := surfaces(root, c.prompt)
+			if len(paths) == 0 {
+				return "List narrow repository-relative paths or globs under ## Allowed edit surfaces, one per line."
+			}
+			for prefix := range paths {
+				if owner, ok := claims[prefix]; ok && owner != i {
+					return "Give parallel ODD workers disjoint edit surfaces."
+				}
+				claims[prefix] = i
+			}
+			needsSpec = needsSpec || !hasTask(root, c.prompt)
+		}
+		if c.verify {
+			if !risk.MatchString(c.prompt) && !hasTask(root, c.prompt) {
+				return "Verify inline unless the task names an existing Spec or declares Risk: item 1-6."
+			}
+			if root != nil && missingCommit(cwd, c.prompt) {
+				return "Missing input: check the baseline or candidate commit in the project repository."
+			}
+		}
+	}
+	if !disjoint(claims) {
+		return "Give parallel ODD workers disjoint edit surfaces."
+	}
+	if needsSpec && !parallel {
+		return "Work inline or name an existing task: Spec: odd/tasks/feature.md, T1."
+	}
+	return ""
+}
