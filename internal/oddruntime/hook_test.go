@@ -119,6 +119,9 @@ func TestVerifierInputs(t *testing.T) {
 	for _, tt := range []struct{ name, handoff, want string }{
 		{"Baseline", "Risk: item 1\nBaseline: abc1234", missing},
 		{"Candidate", "Risk: item 1\nCandidate: abc1234", missing},
+		{"digits", "Risk: item 1\nCandidate: 8274931", missing},
+		{"numeric baseline", "Risk: item 1\nBaseline: 1234567", missing},
+		{"letters", "Risk: item 1\nCandidate: abcdefa", missing},
 		{"inline", "Risk: item 2. Candidate: abcdef0123456789abcdef0123456789abcdef01.", missing},
 		{"valid baseline", "Risk: item 1\n" + baseline, `{}`},
 		{"second label", "Risk: item 1\n" + baseline + " Candidate: abc1234", missing},

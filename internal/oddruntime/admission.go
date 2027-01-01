@@ -119,9 +119,7 @@ var commit = regexp.MustCompile("(?im)\\b(?:baseline|base|candidate)\\b(?:[ \\t]
 func missingCommit(cwd, prompt string) bool {
 	var ids strings.Builder
 	for _, m := range commit.FindAllStringSubmatch(prompt, -1) {
-		if strings.ContainsAny(m[1], "0123456789") && strings.ContainsAny(m[1], "abcdefABCDEF") {
-			ids.WriteString(m[1] + "^{commit}\n")
-		}
+		ids.WriteString(m[1] + "^{commit}\n")
 	}
 	if ids.Len() == 0 {
 		return false
