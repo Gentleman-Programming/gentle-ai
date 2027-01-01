@@ -1,15 +1,22 @@
 package reviewtransaction
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
 )
 
-func TestReviewerDispatch(t *testing.T) {
+func dispatchRepo(t *testing.T) string {
+	t.Helper()
 	repo := initSnapshotRepo(t)
 	writeSnapshotFile(t, repo, "candidate.go", "package candidate\n")
 	gitSnapshot(t, repo, "add", "candidate.go")
+	return repo
+}
+
+func TestReviewerDispatch(t *testing.T) {
+	repo := dispatchRepo(t)
 	store := compactAtomicStartStore(t, repo, "dispatch")
 	request := compactAtomicStartFixture(t, repo, "dispatch")
 	request.State.RuntimeAgent = "pi"
@@ -25,9 +32,22 @@ func TestReviewerDispatch(t *testing.T) {
 		t.Fatal("accepted portable unissued authority")
 	}
 	capture := compactLensCaptureRequest(t, store, start.Record.State, 0)
+	allow := func(context.Context, string) error { return nil }
+	deny := func(context.Context, string) error {
+		if lock, err := acquireLocalStoreLock(store.lockPath); !errors.Is(err, ErrConcurrentUpdate) {
+			if lock != nil {
+				lock.release()
+			}
+			t.Fatalf("authorization outside store lock: %v", err)
+		}
+		return context.Canceled
+	}
+	if err := store.RecordReviewerDispatch(t.Context(), start.Record, &capture.ArtifactSubject, deny); err != context.Canceled {
+		t.Fatalf("denied dispatch: %v", err)
+	}
 	stale := capture.ArtifactSubject
 	stale.AuthorityRevision = "stale"
-	if err := store.RecordReviewerDispatch(t.Context(), start.Record, &stale); !errors.Is(err, ErrConcurrentUpdate) {
+	if err := store.RecordReviewerDispatch(t.Context(), start.Record, &stale, allow); !errors.Is(err, ErrConcurrentUpdate) {
 		t.Fatalf("stale dispatch: %v", err)
 	}
 	if got, err := store.Load(); err != nil || got.Revision != start.Record.Revision {
@@ -35,12 +55,17 @@ func TestReviewerDispatch(t *testing.T) {
 	}
 	done := make(chan error, 2)
 	for range 2 {
-		go func() { done <- store.RecordReviewerDispatch(t.Context(), start.Record, &capture.ArtifactSubject) }()
+		go func() {
+			done <- store.RecordReviewerDispatch(t.Context(), start.Record, &capture.ArtifactSubject, allow)
+		}()
 	}
 	for range 2 {
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
+	}
+	if err := store.RecordReviewerDispatch(t.Context(), start.Record, &capture.ArtifactSubject, deny); err != context.Canceled {
+		t.Fatalf("denied concurrent dispatch: %v", err)
 	}
 	replay, err := store.CreateOrReplayAtomicStart(t.Context(), request)
 	if err != nil || !replay.Replayed || replay.Record.State.ReviewerDispatch != ReviewerIssued {
@@ -53,15 +78,26 @@ func TestReviewerDispatch(t *testing.T) {
 			t.Fatalf("downgrade to %q: %v", mark, err)
 		}
 	}
+	transport, err := store.ExportTransport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := dispatchRepo(t)
+	gitSnapshot(t, destination, "commit", "-m", "deliver candidate")
+	imported, err := ImportCompactTransport(t.Context(), destination, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := compactAtomicStartStore(t, destination, "dispatch").RecordReviewerDispatch(t.Context(), imported, &capture.ArtifactSubject, nil); err != nil {
+		t.Fatalf("dispatch after import: %v", err)
+	}
 	if _, err := store.CaptureAdmittedReviewerResult(t.Context(), capture); err != nil {
 		t.Fatalf("original capture no longer binds: %v", err)
 	}
 }
 
 func TestReviewerDispatchHistoricalPiReplay(t *testing.T) {
-	repo := initSnapshotRepo(t)
-	writeSnapshotFile(t, repo, "candidate.go", "package candidate\n")
-	gitSnapshot(t, repo, "add", "candidate.go")
+	repo := dispatchRepo(t)
 	store := compactAtomicStartStore(t, repo, "old-pi")
 	request := compactAtomicStartFixture(t, repo, "old-pi")
 	request.State.RuntimeAgent = "pi"
@@ -77,7 +113,7 @@ func TestReviewerDispatchHistoricalPiReplay(t *testing.T) {
 		t.Fatalf("retroactive opt-in: %v", err)
 	}
 	subject := compactLensCaptureRequest(t, store, old, 0).ArtifactSubject
-	if err := store.RecordReviewerDispatch(t.Context(), replay.Record, &subject); err != nil {
+	if err := store.RecordReviewerDispatch(t.Context(), replay.Record, &subject, nil); err != nil {
 		t.Fatal(err)
 	}
 	if exported, err := store.ExportTransport(); err != nil || exported.Record.Revision != revision {

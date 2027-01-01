@@ -12,16 +12,9 @@ const (
 // RecordReviewerDispatch runs before releasing a task, never during a budget
 // probe. A nil subject denotes explicit export: another copy could issue a
 // task without updating this store, so consume the same proof before copying.
-func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed CompactRecord, subject *ArtifactSubject) error {
-	if observed.State.ReviewerDispatch == "" {
-		return nil
-	}
-	maintenance, err := store.acquireReadMaintenance(ctx)
-	if err != nil {
-		return err
-	}
-	if maintenance != nil {
-		defer maintenance.Release()
+func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed CompactRecord, subject *ArtifactSubject, authorize func(context.Context, string) error) error {
+	if observed.State.ReviewerDispatch != ReviewerUnissued {
+		return nil // Issued and historical tasks remain read-only.
 	}
 	lock, err := acquireCompactStartLock(ctx, store.lockPath)
 	if err != nil {
@@ -33,10 +26,13 @@ func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed C
 		return err
 	}
 	state := current.State
-	if current.HistoricalCompat || state.ReviewerDispatch == "" ||
+	if authorize == nil || current.HistoricalCompat || state.ReviewerDispatch == "" ||
 		!equalCompactAtomicStartBinding(state.InitialAtomicStart, observed.State.InitialAtomicStart) ||
 		state.CapturePhaseRevision != observed.State.CapturePhaseRevision {
 		return ErrConcurrentUpdate
+	}
+	if state.ReviewerDispatch == ReviewerIssued {
+		return authorize(ctx, store.repo) // A sibling issued while we waited.
 	}
 	if subject != nil {
 		order := subject.SelectedOrder
@@ -52,13 +48,7 @@ func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed C
 	if err != nil {
 		return err
 	}
-	if state.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef {
-		return ErrConcurrentUpdate
-	}
-	if state.ReviewerDispatch == ReviewerIssued {
-		return nil
-	}
-	if observed.State.ReviewerDispatch != ReviewerUnissued || current.Revision != observed.Revision {
+	if state.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef || current.Revision != observed.Revision {
 		return ErrConcurrentUpdate
 	}
 	// Export must not change the revision named by a recovery successor.
@@ -76,6 +66,9 @@ func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed C
 		return err
 	}
 	if err := lease.Validate(ctx); err != nil {
+		return err
+	}
+	if err := authorize(ctx, store.repo); err != nil {
 		return err
 	}
 	return writeAtomic(store.StatePath(), payload, 0o644)

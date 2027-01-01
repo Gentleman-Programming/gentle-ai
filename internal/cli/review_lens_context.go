@@ -269,22 +269,22 @@ func runReviewLensContext(args []string, help io.Writer, deps reviewLensContextD
 	if expired := reviewLensContextDeadline(ctx, ctx.Err()); expired != nil {
 		return nil, expired
 	}
-	if err := recordReviewDispatch(ctx, authority.Root, authority.Store, authority.Record, &authority.Subject); err != nil {
+	if err := recordReviewDispatch(ctx, authority.Store, authority.Record, &authority.Subject); err != nil {
 		return nil, err
 	}
 	return block, nil
 }
 
-func recordReviewDispatch(ctx context.Context, root string, store reviewtransaction.CompactStore, record reviewtransaction.CompactRecord, subject *reviewtransaction.ArtifactSubject) error {
-	if record.State.ReviewerDispatch == reviewtransaction.ReviewerUnissued {
-		if err := authorizeReviewAuthorityMutation(ctx, root); err != nil {
-			return err
-		}
-	}
-	if err := store.RecordReviewerDispatch(ctx, record, subject); err != nil {
+func recordReviewDispatch(ctx context.Context, store reviewtransaction.CompactStore, record reviewtransaction.CompactRecord, subject *reviewtransaction.ArtifactSubject) error {
+	var denied error
+	err := store.RecordReviewerDispatch(ctx, record, subject, func(ctx context.Context, root string) error {
+		denied = authorizeReviewAuthorityMutation(ctx, root)
+		return denied
+	})
+	if err != nil && denied == nil {
 		return reviewLensContextRefusal("lens_context_authority_unavailable", reviewLensContextRefreshAction)
 	}
-	return nil
+	return err
 }
 
 // reviewLensContextProbeOutcome is what a representability probe learned. The
@@ -529,7 +529,6 @@ var reviewLensContextStartRequestBudgetReason = reviewPreflightReason{
 // resolveReviewLensAuthority is the only place that turns an opaque repository
 // context and a lens name into native authority.
 type reviewLensAuthority struct {
-	Root         string
 	Record       reviewtransaction.CompactRecord
 	Store        reviewtransaction.CompactStore
 	Binding      reviewLensContextBinding
@@ -592,7 +591,7 @@ func resolveReviewLensAuthority(ctx context.Context, deps reviewLensContextDeps,
 	}
 
 	return reviewLensAuthority{
-		Root: root, Record: record, Store: store,
+		Record: record, Store: store,
 		Binding: reviewLensContextBinding{
 			Lineage: binding.LineageID, Target: binding.TargetIdentity, Lens: state.SelectedLenses[order], Order: order,
 			Revision: binding.Revision, RepositoryContext: repositoryContext, SubjectHash: subject.SubjectHash,

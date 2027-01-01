@@ -9,7 +9,26 @@ import (
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
+
+func TestLegacyExportWithUnreadableCompactState(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
+	addPristineLegacyAuthority(t, repo, "legacy")
+	compact := atomicCompactStartStore(t, repo, "legacy")
+	if err := os.MkdirAll(compact.StatePath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bundle.json")
+	if err := RunReviewBundleExport([]string{"--cwd", repo, "--lineage", "legacy", "--out", path}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if bundle, err := reviewtransaction.ParseChainBundle(readReviewOperationFile(t, path)); err != nil || bundle.LineageID != "legacy" {
+		t.Fatalf("legacy bundle: %q %v", bundle.LineageID, err)
+	}
+}
 
 func TestFirstDispatch(t *testing.T) {
 	for _, route := range []string{"materialize", "lens-context", "export", "opencode", "input", "disabled"} {
@@ -47,36 +66,29 @@ func TestFirstDispatch(t *testing.T) {
 			if route == "disabled" {
 				return
 			}
+			var err error
 			switch route {
 			case "materialize":
-				if err := RunReviewCaptureResult(materialize, &out); err != nil {
-					t.Fatal(err)
-				}
+				err = RunReviewCaptureResult(materialize, &out)
 			case "lens-context":
-				if err := RunReviewLensContext(lens, &out); err != nil {
-					t.Fatal(err)
-				}
+				err = RunReviewLensContext(lens, &out)
 			case "export":
-				if err := RunReviewBundleExport(export, &out); err != nil {
-					t.Fatal(err)
-				}
+				err = RunReviewBundleExport(export, &out)
 			case "input":
 				raw := admittedReviewerPayloadForTest(t, repo, before, started.SelectedLenses[0], 0)
-				if err := RunReviewCaptureResult(append(binding, "--agent", "pi", "--input", writeReviewCLIRawInput(t, raw)), &out); err != nil {
-					t.Fatal(err)
-				}
+				err = RunReviewCaptureResult(append(binding, "--agent", "pi", "--input", writeReviewCLIRawInput(t, raw)), &out)
 			case "opencode":
 				_, status := openCodeSealedStatus(t, repo, started.LineageID, model.AgentOpenCode)
 				input := openCodeSealedCollectInput(t, status)
 				relay := startOpenCodeTransportRelay(t, repo, openCodeTransportEnvelope{Schema: openCodeReviewTransportSchema, Operation: "start", Prompt: input.ProviderTask.Prompt})
 				defer relay.complete(openCodeTransportEnvelope{Schema: openCodeReviewTransportSchema, Operation: "complete", Nonce: relay.prompt.Nonce, Error: "failed"})
 			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			after, err := store.Load()
 			if err != nil || after.State.ReviewerDispatch != "issued" || after.Revision == before.Revision || after.State.CapturePhaseRevision != before.State.CapturePhaseRevision {
 				t.Fatalf("missing dispatch or changed phase: %s %v", after.Revision, err)
-			}
-			if route == "input" {
-				return
 			}
 			var again bytes.Buffer
 			if err := RunReviewCaptureResult(materialize, &again); err != nil || again.Len() == 0 {

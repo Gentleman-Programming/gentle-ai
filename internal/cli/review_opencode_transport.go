@@ -289,7 +289,7 @@ func runReviewOpenCodeTransportFrames(args []string, stdin io.Reader, stdout io.
 		return err
 	}
 	if session.binding.Role == "" {
-		if err := session.store.RecordReviewerDispatch(ctx, session.record, &session.lensRequest.Subject); err != nil {
+		if err := session.store.RecordReviewerDispatch(ctx, session.record, &session.lensRequest.Subject, authorizeReviewAuthorityMutation); err != nil {
 			return openCodeTransportAuthorityUnavailable(err)
 		}
 	}

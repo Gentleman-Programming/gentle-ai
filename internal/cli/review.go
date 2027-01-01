@@ -449,30 +449,30 @@ func RunReviewBundleExport(args []string, stdout io.Writer) error {
 		return errors.New("review-bundle-export requires --cwd, --lineage, and --out")
 	}
 	compact, compactErr := reviewtransaction.CompactAuthoritativeStore(context.Background(), *cwd, *lineage)
-	if compactErr != nil {
-		return fmt.Errorf("resolve compact review transport: %w", compactErr)
-	}
-	if record, loadErr := compact.Load(); !os.IsNotExist(loadErr) {
-		if loadErr != nil {
-			return fmt.Errorf("export compact review transport: %w", loadErr)
-		}
-		if record.State.ReviewerDispatch == reviewtransaction.ReviewerUnissued {
-			if err := recordReviewDispatch(context.Background(), *cwd, compact, record, nil); err != nil {
+	if compactErr == nil {
+		record, loadErr := compact.Load()
+		var transport reviewtransaction.CompactTransport
+		if loadErr == nil {
+			if err := recordReviewDispatch(context.Background(), compact, record, nil); err != nil {
 				return err
 			}
+			transport, loadErr = compact.ExportTransport()
 		}
-		transport, err := compact.ExportTransport()
-		if err != nil {
-			return fmt.Errorf("export compact review transport: %w", err)
+		if errors.Is(loadErr, reviewtransaction.ErrHistoricalCompatReadOnly) || loadErr != nil && record.State.ReviewerDispatch != "" {
+			// A v2-only historical lineage has no legacy chain; the fallback
+			// would surface an unrelated missing-chain error.
+			return fmt.Errorf("export compact review transport: %w", loadErr)
 		}
-		if err := reviewtransaction.WriteCompactTransportAtomic(*out, transport); err != nil {
-			return fmt.Errorf("write compact review transport: %w", err)
+		if loadErr == nil {
+			if err := reviewtransaction.WriteCompactTransportAtomic(*out, transport); err != nil {
+				return fmt.Errorf("write compact review transport: %w", err)
+			}
+			return encodeReviewJSON(stdout, ReviewBundleResult{
+				Schema: ReviewBundleSchema, Operation: "review/bundle-export", LineageID: transport.Record.State.LineageID,
+				BundleDigest: transport.BundleDigest, StoreRevision: transport.Record.Revision,
+				GenesisRevision: transport.Record.Revision, ChainIdentity: transport.Record.Revision, BundlePath: *out,
+			})
 		}
-		return encodeReviewJSON(stdout, ReviewBundleResult{
-			Schema: ReviewBundleSchema, Operation: "review/bundle-export", LineageID: transport.Record.State.LineageID,
-			BundleDigest: transport.BundleDigest, StoreRevision: transport.Record.Revision,
-			GenesisRevision: transport.Record.Revision, ChainIdentity: transport.Record.Revision, BundlePath: *out,
-		})
 	}
 	store, err := reviewtransaction.AuthoritativeStore(context.Background(), *cwd, *lineage)
 	if err != nil {

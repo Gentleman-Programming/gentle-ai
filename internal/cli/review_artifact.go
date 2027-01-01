@@ -241,8 +241,7 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 			return fmt.Errorf("resolve review repository root: %w", err)
 		}
 	}
-	// Preflight never mutates; materialization checks first-dispatch authority
-	// only after the provider has validated the full task.
+	// Materialization authorizes its first dispatch after validating the task.
 	if !*preflight && !*materialize {
 		if err := authorizeReviewAuthorityMutation(ctx, root); err != nil {
 			return err
@@ -313,14 +312,20 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 		if request.Binding.Lineage != state.LineageID || request.Binding.Target != state.InitialSnapshot.Identity || request.Binding.Revision != state.CapturePhaseRevision || request.Binding.Lens != *lens || request.Binding.Order != *order || request.Subject != currentSubject {
 			return reviewPreflightRefusal(reviewPreflightCaptureBindingMismatchReason, errors.New("provider reviewer invocation no longer matches the current reviewing authority")) // refusal:by-design world-action: only a fresh negotiated collection binding may invoke a provider runtime
 		}
-		if *materialize && subjectHashProvided && *subjectHash != subject.SubjectHash {
-			return reviewPreflightRefusal(reviewPreflightCaptureBindingMismatchReason, errors.New("materialize subject hash does not match the provider-owned authority; refresh the binding with gentle-ai review status --cwd <repo> --contract <same-contract> --next-transition"))
+		if *materialize {
+			if subjectHashProvided && *subjectHash != subject.SubjectHash {
+				return reviewPreflightRefusal(reviewPreflightCaptureBindingMismatchReason, errors.New("materialize subject hash does not match the provider-owned authority; refresh the binding with gentle-ai review status --cwd <repo> --contract <same-contract> --next-transition"))
+			}
 		}
-		if err := recordReviewDispatch(ctx, root, store, record, &currentSubject); err != nil {
+		if err := recordReviewDispatch(ctx, store, record, &currentSubject); err != nil {
 			return err
 		}
 		if *materialize {
-			// The host relay submits through --input with this same binding.
+			// The host relay pipes these exact bytes verbatim into its fresh
+			// locked-down reviewer subprocess, so they leave here raw: no JSON
+			// envelope, no trailing newline, and no captured result.
+			// Submission returns through the existing --input path
+			// with this same binding.
 			if _, err := stdout.Write(request.Invocation.Prompt()); err != nil {
 				return fmt.Errorf("write materialized provider task: %w", err)
 			}
@@ -371,8 +376,8 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 		})
 	}
 	if !providerExecution && state.ReviewerDispatch == reviewtransaction.ReviewerUnissued {
-		if err := store.RecordReviewerDispatch(ctx, record, &currentSubject); err != nil {
-			return reviewLensContextRefusal("lens_context_authority_unavailable", reviewLensContextRefreshAction)
+		if err := recordReviewDispatch(ctx, store, record, &currentSubject); err != nil {
+			return err
 		}
 	}
 	captured, err := store.CaptureAdmittedReviewerResult(ctx, reviewtransaction.CompactAdmittedReviewerResultRequest{
