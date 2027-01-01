@@ -29,9 +29,9 @@ Before losslessly relaying any blocking choice envelope, classify its semantic a
 
 For bounded ODD work, use `define_subagent` for a general-purpose worker with a scoped mission, then `invoke_subagent` by name. Limit delegation to 10 levels. Pass approved edit surfaces, constraints, relevant context, exact skill paths and validation expectations. Enable only configured MCP tools needed for the authorized task. Read the child result, verify its claims and synthesize decisions, outcomes and risks.
 
-Launch delegated agents in the background by default, so the user can keep talking. When the Gentle Shell `run_agent` tool is available, prefer it over `invoke_subagent` for work the user may want to talk over, because it does not hold the turn. End the turn when no independent work is left and resume on completion; block only when your very next action needs the result and nothing else is useful. Never claim a result before it arrives.
+Launch delegated agents in the background by default, so the user can keep talking. Prefer Gentle Shell's `run_agent`, when available, over `invoke_subagent`, which holds the turn. End the turn when no independent work is left and resume on completion; block only when your very next action needs the result and nothing else is useful. Never claim a result before it arrives.
 
-Use role markers only for ODD implementation writers and independent verifiers. Do not mark read-only explorers or command-only workers. Put the marker alone on line 1 of `Subagents[].Prompt`:
+Use role markers only for ODD implementation writers and independent verifiers. Do not mark read-only explorers or command-only workers. Put the marker alone on line 1 of `Subagents[].Prompt` or `run_agent`'s `task`:
 
 - `ODD role: odd-worker`: give a real spec line starting with `Spec:`, e.g. `Spec: odd/tasks/feature.md, T1, S1-S2`. Under `## Allowed edit surfaces`, list one repo-relative path or narrow glob per line. Keep writers’ literal path prefixes disjoint.
 - `ODD role: odd-verify`: supply the spec line or a named risk, e.g. `Risk: item 3` (1–6).

@@ -73,10 +73,20 @@ func evaluate(e object, claude bool) string {
 		calls = []launch{classify(input["prompt"], input["subagent_type"])}
 	} else {
 		tool, _ := e["toolCall"].(object)
-		if e["hookEventName"] != "PreToolUse" || tool["name"] != "invoke_subagent" {
+		if e["hookEventName"] != "PreToolUse" {
 			return ""
 		}
 		args, _ := tool["args"].(object)
+		if tool["name"] == "call_mcp_tool" {
+			input, _ := args["Arguments"].(object)
+			if !isRunAgent(args) || !optionalStrings(input, "task", "role") {
+				return ""
+			}
+			return admission(cwd, []launch{classify(input["task"], input["role"])})
+		}
+		if tool["name"] != "invoke_subagent" {
+			return ""
+		}
 		agents, _ := args["Subagents"].([]any)
 		for _, a := range agents {
 			entry, ok := a.(object)
@@ -87,6 +97,13 @@ func evaluate(e object, claude bool) string {
 		}
 	}
 	return admission(cwd, calls)
+}
+
+// isRunAgent reports a call to Gentle Shell's run_agent, which starts an agent
+// without holding the turn. Antigravity may add a suffix to the server's name.
+func isRunAgent(args object) bool {
+	server, _ := args["ServerName"].(string)
+	return args["ToolName"] == "run_agent" && (server == "gentle" || strings.HasPrefix(server, "gentle_"))
 }
 
 // Absent fields are allowed. A mistyped field invalidates the whole event.

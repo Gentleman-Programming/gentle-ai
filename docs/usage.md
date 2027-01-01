@@ -104,7 +104,7 @@ Pipe one PreToolUse event to the hook. This example returns a Claude Code denial
 printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"odd-worker"}}' | gentle-ai odd hook --agent claude-code
 ```
 
-Use `--agent antigravity` for `invoke_subagent` events. The hook checks every entry in `toolCall.args.Subagents`. Both hosts use the event’s absolute `cwd` as the project root. A denial applies to the whole call. Otherwise the hook returns `{}`, **not** permission. Unrelated calls, Claude child events, malformed input and events over 1 MiB get no decision.
+Use `--agent antigravity` for `invoke_subagent` events and for Gentle Shell’s `run_agent`, which arrives as `call_mcp_tool`. The hook checks every entry in `toolCall.args.Subagents`, or the `task` of `run_agent`. Both hosts use the event’s absolute `cwd` as the project root. A denial applies to the whole call. Otherwise the hook returns `{}`, **not** permission. Unrelated calls, Claude child events, malformed input and events over 1 MiB get no decision.
 
 Identify the class by exact name (Claude `subagent_type`, Antigravity `TypeName` or `Role`) or start the prompt with `ODD role: odd-worker` or `ODD role: odd-verify`.
 

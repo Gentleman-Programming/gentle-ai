@@ -18,7 +18,7 @@ func TestInstalledGuidanceBackgroundDelegation(t *testing.T) {
 	const rule = "Launch delegated agents in the background by default"
 	want := map[model.AgentID][]string{
 		model.AgentClaudeCode:  {rule, "`run_in_background`"},
-		model.AgentAntigravity: {rule, "prefer it over `invoke_subagent`"},
+		model.AgentAntigravity: {rule, "Prefer Gentle Shell's `run_agent`"},
 	}
 	for _, agent := range catalog.AllAgents() {
 		t.Run(string(agent.ID), func(t *testing.T) {
