@@ -458,7 +458,10 @@ func replaceKiloNativeDelegationRoute(content string, agent model.AgentID) (stri
 	if count := strings.Count(content, openCodeInstalledAgentRoute); count != 1 {
 		return "", fmt.Errorf("OpenCode installed-agent route clause count = %d, want 1", count)
 	}
-	return strings.Replace(content, openCodeInstalledAgentRoute, kiloNativeDelegationRoute, 1), nil
+	// The rest of the route line describes handoffs to those installed agents.
+	before, after, _ := strings.Cut(content, openCodeInstalledAgentRoute)
+	handoff, _, _ := strings.Cut(after, "\n")
+	return before + kiloNativeDelegationRoute + after[len(handoff):], nil
 }
 
 // injectOrchestratorSection merges the orchestrator block into existing
