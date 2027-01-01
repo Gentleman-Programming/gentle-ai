@@ -47,6 +47,64 @@ func invalidatedRecoverySelfDerivationPredecessor(t *testing.T, lineage string) 
 	return repo, predecessor
 }
 
+func TestReviewRecoverPinsCheckedTarget(t *testing.T) {
+	reviewEnabledHome(t)
+	const lineage, successor = "checked-target", "checked-target-successor"
+	repo, predecessor := invalidatedRecoverySelfDerivationPredecessor(t, lineage)
+	checked := negotiatedReviewStatusForLineage(t, repo, lineage).TargetIdentity
+	writeReviewStartCandidate(t, repo, "docs/predecessor.md", "# changed after status\n", 0o644)
+	current := negotiatedReviewStatusForLineage(t, repo, lineage).TargetIdentity
+	if checked == "" || current == "" || checked == current {
+		t.Fatalf("expected distinct STATUS targets, got %q and %q", checked, current)
+	}
+	args := []string{"--cwd", repo, "--predecessor-lineage", lineage,
+		"--expected-predecessor-revision", predecessor.Revision,
+		"--successor-lineage", successor, "--disposition", "invalidated", "--expected-target-identity"}
+	before, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, lineage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := reviewtransaction.CompactAuthoritativeStore(context.Background(), repo, successor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mismatch = "--expected-target-identity does not match the recovery target; rerun gentle-ai review status with the same selectors and check the new target before retrying"
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   string
+	}{
+		{"stale", []string{checked}, mismatch},
+		{"empty", []string{""}, mismatch},
+		{"padded", []string{" " + current}, mismatch},
+		{"repeated", []string{checked, "--expected-target-identity", current}, "review recover repeats --expected-target-identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := RunReviewRecover(append(args, tc.values...), &out)
+			if err == nil || err.Error() != tc.want || out.Len() != 0 {
+				t.Errorf("recover: %v, stdout %q; want %q and no output", err, out.String(), tc.want)
+			}
+			after, err := before.Load()
+			if err != nil || after.Revision != predecessor.Revision {
+				t.Fatalf("predecessor revision = %q, %v; want %q", after.Revision, err, predecessor.Revision)
+			}
+			if _, err := os.Stat(store.StatePath()); !os.IsNotExist(err) {
+				t.Fatalf("expected no successor: %v", err)
+			}
+		})
+	}
+	var out bytes.Buffer
+	if err := RunReviewRecover(append(args, current), &out); err != nil {
+		t.Fatal(err)
+	}
+	var result ReviewRecoverResult
+	decodeStrictReviewJSON(t, out.Bytes(), &result)
+	if result.LineageID != successor || result.TargetIdentity != current {
+		t.Fatalf("unexpected successor: %+v", result)
+	}
+}
+
 // TestReviewRecoverSelfDerivesBindingForInvalidatedPredecessor is the
 // flagship positive proof of Duty 2: `review recover` with only
 // --predecessor-lineage, --expected-predecessor-revision, --successor-lineage

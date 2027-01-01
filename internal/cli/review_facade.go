@@ -1940,6 +1940,7 @@ func RunReviewRecover(args []string, stdout io.Writer) error {
 	cwd := flags.String("cwd", ".", "repository path")
 	predecessor := flags.String("predecessor-lineage", "", "explicit predecessor lineage")
 	expected := flags.String("expected-predecessor-revision", "", "exact predecessor revision")
+	expectedTarget := flags.String("expected-target-identity", "", "require the exact target_identity from review status (sha256: followed by 64 lowercase hex digits)")
 	successor := flags.String("successor-lineage", "", "identifier for the successor authority this creates; you choose a new one, it only has to differ from every existing lineage")
 	disposition := flags.String("disposition", "", "scope_changed, invalidated, or escalated")
 	reason := flags.String("reason", "", "recovery reason")
@@ -2082,6 +2083,10 @@ func RunReviewRecover(args []string, stdout io.Writer) error {
 	}
 	if err != nil {
 		return err
+	}
+	// Compare verbatim with the canonical snapshot before deriving any binding.
+	if reviewFlagWasProvided(flags, "expected-target-identity") && *expectedTarget != snapshot.Identity {
+		return errors.New("--expected-target-identity does not match the recovery target; rerun gentle-ai review status with the same selectors and check the new target before retrying")
 	}
 	if !*releaseScope && (baseDiff || overlay && base == "" || stagedScopeOverlay) &&
 		snapshot.BaseTree != predecessorRecord.State.InitialSnapshot.BaseTree {
@@ -2275,7 +2280,7 @@ func reviewRecoverSelectorTokens(flags *flag.FlagSet) []string {
 	tokens := []string{}
 	flags.Visit(func(value *flag.Flag) {
 		switch value.Name {
-		case "projection", "base-ref", "committed-only", "workspace-overlay", "release-scope", "untracked-scope", "expected-untracked-inventory":
+		case "projection", "base-ref", "committed-only", "workspace-overlay", "release-scope", "untracked-scope", "expected-untracked-inventory", "expected-target-identity":
 			tokens = append(tokens, "--"+value.Name+"="+value.Value.String())
 		case "intended-untracked":
 			for _, path := range *value.Value.(*reviewRepeatedPathFlag) {
@@ -2909,6 +2914,7 @@ func validateReviewTransitionSelectorFlagCounts(args []string, operation string)
 			"cwd":                           reviewIntegrationValueFlag,
 			"predecessor-lineage":           reviewIntegrationValueFlag,
 			"expected-predecessor-revision": reviewIntegrationValueFlag,
+			"expected-target-identity":      reviewIntegrationValueFlag,
 			"successor-lineage":             reviewIntegrationValueFlag,
 			"disposition":                   reviewIntegrationValueFlag,
 			"reason":                        reviewIntegrationValueFlag,
@@ -2928,7 +2934,7 @@ func validateReviewTransitionSelectorFlagCounts(args []string, operation string)
 			"h":                             reviewIntegrationBoolFlag,
 			"help":                          reviewIntegrationBoolFlag,
 		}
-		selectors = []string{"base-ref", "committed-only", "projection", "workspace-overlay"}
+		selectors = []string{"base-ref", "committed-only", "projection", "workspace-overlay", "expected-target-identity"}
 	}
 	counts := make(map[string]int, len(selectors))
 	selected := make(map[string]bool, len(selectors))

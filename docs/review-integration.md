@@ -188,6 +188,12 @@ inventory digest. Native RECOVER derives actor, reason, and the exact audit
 binding; consumers must not manufacture an external authorization collection.
 This does not supply missing runtime consent or authorize delivery.
 
+To recover only the target you checked, pass `--expected-target-identity` to
+`review recover` with the exact top-level STATUS `target_identity` (`sha256:`
+plus 64 lowercase hex digits). A blank or mismatched value stops recovery before
+it creates a successor. Rerun STATUS with the same selectors and check the new
+target before retrying. Omitting the flag leaves the target unpinned.
+
 STATUS preserves an explicit `--recovery-successor-lineage`; otherwise it derives
 one name from the existing worktree-and-target identity. It never searches for
 an available suffix. An occupied name, the predecessor's own name, or an already
