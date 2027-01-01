@@ -557,7 +557,11 @@ var gitPathspecArgvBudget = 26000
 // flags, tree-ish/pattern, "--"). batchLiteralPathspecs subtracts this from
 // gitPathspecArgvBudget instead of assuming the fixed prefix is negligible.
 func gitArgvPrefixLength(repo string, fixedArgs ...string) int {
-	length := len("--no-replace-objects") + 1 + len("-C") + 1 + len(repo) + 1
+	length := len("--no-replace-objects") + 1
+	for _, arg := range GitConfigIsolationArgs() {
+		length += len(arg) + 1
+	}
+	length += len("-C") + 1 + len(repo) + 1
 	for _, arg := range fixedArgs {
 		length += len(arg) + 1
 	}
@@ -653,7 +657,9 @@ var processSpawnLine = regexp.MustCompile(`(?i)` + processBoundaryPattern)
 func probeShebang(ctx context.Context, repo string, isolation []string, blob treeBlob) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, LocalGitCommandTimeout)
 	defer cancel()
-	command := gitCommandContext(ctx, "git", "--no-replace-objects", "-C", repo, "cat-file", "blob", blob.oid)
+	gitArgs := append([]string{"--no-replace-objects"}, GitConfigIsolationArgs()...)
+	gitArgs = append(gitArgs, "-C", repo, "cat-file", "blob", blob.oid)
+	command := gitCommandContext(ctx, "git", gitArgs...)
 	command.Cancel = nil
 	command.Env = sanitizedGitEnvironmentForRun(command.Environ(), isolation, true)
 	command.WaitDelay = gitCommandWaitDelay

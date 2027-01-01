@@ -1995,6 +1995,23 @@ func runGitCapturedRange(ctx context.Context, repo string, extraEnv []string, st
 	return runGitCapturedRangeWithTimeout(ctx, repo, extraEnv, stdin, outputOffset, outputLimit, isolateConfig, rejectStderr, rejectOverflow, 0, args...)
 }
 
+// GitConfigIsolationArgs returns Git global options that pin configuration
+// keys able to name a command (fsmonitor, hooks, credential helpers, and the
+// SSH command). Command-line -c entries take precedence over a candidate
+// repository's local .git/config, so those keys cannot run code during review
+// Git invocations (issue #6053). Callers that invoke Git directly against a
+// candidate repository prepend these options before the subcommand.
+// Patch-producing diff calls already pass --no-ext-diff, so a repo-local
+// diff.external driver cannot run there either.
+func GitConfigIsolationArgs() []string {
+	return []string{
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "credential.helper=",
+		"-c", "core.sshCommand=ssh",
+	}
+}
+
 // runGitCapturedRangeWithTimeout is runGitCapturedRange with an optional
 // override for the standard local/remote timeout selection (#3993): a
 // positive timeout replaces it, zero keeps the existing selection unchanged
@@ -2009,7 +2026,9 @@ func runGitCapturedRangeWithTimeout(ctx context.Context, repo string, extraEnv [
 	}
 	commandContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	command := gitCommandContext(commandContext, "git", append([]string{"--no-replace-objects", "-C", repo}, args...)...)
+	prefix := append([]string{"--no-replace-objects"}, GitConfigIsolationArgs()...)
+	prefix = append(prefix, "-C", repo)
+	command := gitCommandContext(commandContext, "git", append(prefix, args...)...)
 	command.Cancel = nil
 	command.WaitDelay = gitCommandWaitDelay
 	command.Env = sanitizedGitEnvironmentForRun(os.Environ(), extraEnv, isolateConfig)
