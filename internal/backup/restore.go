@@ -604,17 +604,17 @@ func recreateFileLink(entry ManifestEntry, roots []string) error {
 	if _, err := os.Lstat(entry.OriginalPath); !os.IsNotExist(err) {
 		return nil
 	}
-	target := entry.LinkTarget
-	if !filepath.IsAbs(target) {
-		// A relative link is read from its real directory.
-		dir, err := filepath.EvalSymlinks(filepath.Dir(entry.OriginalPath))
-		if err != nil {
-			return fmt.Errorf("resolve directory of %q: %w", entry.OriginalPath, err)
-		}
-		target = filepath.Join(dir, target)
+	// Only the operating system knows where the text leads (".." after another
+	// link, for example), so a probe link beside the original answers it.
+	probe := entry.OriginalPath + ".gentle-ai-probe"
+	if err := os.Symlink(entry.LinkTarget, probe); err != nil {
+		return fmt.Errorf("restore symlink %q -> %q: %w", entry.OriginalPath, entry.LinkTarget, err)
 	}
-	resolved, err := filepath.EvalSymlinks(target)
-	if err != nil || resolved != entry.ResolvedPath || !isPathUnderRoots(resolved, canonicalRoots(roots)) {
+	resolved, resolveErr := filepath.EvalSymlinks(probe)
+	if err := os.Remove(probe); err != nil {
+		return fmt.Errorf("remove probe link %q: %w", probe, err)
+	}
+	if resolveErr != nil || resolved != entry.ResolvedPath || !isPathUnderRoots(resolved, canonicalRoots(roots)) {
 		return nil
 	}
 	if err := os.Symlink(entry.LinkTarget, entry.OriginalPath); err != nil {

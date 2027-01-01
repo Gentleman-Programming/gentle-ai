@@ -242,6 +242,48 @@ func TestRestoreDoesNotCreateLinkToAnotherFile(t *testing.T) {
 	}
 }
 
+// ".." after a directory link is resolved by the system, not by cleaning the
+// text: cleaned, this link names the recorded file; followed, it leaves home.
+func TestRestoreDoesNotCreateLinkThatLeavesThroughAnotherLink(t *testing.T) {
+	home, link, target := linkedConfig(t)
+	manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(outside, "dotfiles"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	escaped := filepath.Join(outside, "dotfiles", "config.md")
+	if err := os.WriteFile(escaped, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "sub"), filepath.Join(home, "dirlink")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	separator := string(filepath.Separator)
+	manifest.Entries[0].LinkTarget = strings.Join([]string{"..", "dirlink", "..", "dotfiles", "config.md"}, separator)
+	restoreErr := (RestoreService{Roots: []string{home}}).Restore(manifest)
+	// Windows cleans ".." first, so there the link is the recorded one.
+	if resolved, err := filepath.EvalSymlinks(link); err == nil && resolved != target {
+		t.Fatalf("link leads to %q", resolved)
+	} else if err != nil && restoreErr == nil {
+		t.Fatal("Restore() succeeded without restoring the entry")
+	}
+	if got, err := os.ReadFile(escaped); err != nil || string(got) != "precious" {
+		t.Fatalf("outside = %q, %v", got, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(link), "*probe*")); len(left) != 0 {
+		t.Fatalf("probe left behind: %v", left)
+	}
+}
+
 // The archive reads the recorded file, so a link retargeted during the snapshot
 // cannot store another file's content under it.
 func TestSnapshotArchivesTheRecordedFile(t *testing.T) {
