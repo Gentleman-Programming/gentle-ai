@@ -507,14 +507,18 @@ func abandonCompactStore(ctx context.Context, repo string, request CompactAbando
 		if err != nil {
 			return CompactAbandonResult{}, err
 		}
+		// guard:population pristine-lineage-directory fail-closed: Only a real directory can move its contents into quarantine; a link would leave them behind.
 		if !info.IsDir() {
+			// refusal:by-design world-action: the operator must inspect the unexpected entry before deciding what can safely move
 			return CompactAbandonResult{}, errors.New("review abandon refused: pristine maintenance requires a lineage directory")
 		}
 		info, err = os.Lstat(filepath.Join(dir, compactStateFileName))
 		if err != nil {
 			return CompactAbandonResult{}, err
 		}
+		// guard:population pristine-state-file fail-closed: Only a regular file preserves the reviewed bytes when the directory moves.
 		if !info.Mode().IsRegular() {
+			// refusal:by-design world-action: no review command can safely replace an unexpected link or special file with authoritative bytes
 			return CompactAbandonResult{}, errors.New("review abandon refused: pristine maintenance requires a regular review-state.json")
 		}
 	}
@@ -526,8 +530,9 @@ func abandonCompactStore(ctx context.Context, repo string, request CompactAbando
 		return CompactAbandonResult{}, fmt.Errorf("%w: expected compact revision %q, current %q", ErrConcurrentUpdate, request.ExpectedRevision, plan.revision)
 	}
 	if schema == compactPristineMaintenanceSchema {
+		// guard:population pristine-abandon-plan too-loose: Only one untouched atomic start qualifies; uncertain work, additional artifacts or successors require human disposition.
 		if !plan.pristine || len(plan.steps) != 1 || !pristineMaintenanceProof(plan.steps[0].proof, plan.steps[0].residue) {
-			return CompactAbandonResult{}, errors.New("review abandon refused: maintenance requires one verifiably pristine reviewing lineage; use maintainer-authorized review abandon for other dispositions")
+			return CompactAbandonResult{}, errors.New("review abandon refused: maintenance requires one verifiably pristine reviewing lineage; run `gentle-ai review abandon` in the repository for maintainer authorization instructions")
 		}
 		plan.steps[0].proof.Schema = schema
 	} else {
@@ -641,9 +646,11 @@ func replayCommittedCompactAbandonment(base string, request CompactAbandonReques
 			continue
 		}
 		if schema == compactPristineMaintenanceSchema {
+			// guard:population pristine-abandon-replay fail-closed: Only one committed provider audit matching the original source, quarantine location and pristine proof can establish replay.
 			if matched != nil || record.Schema != CompactReclaimRecordSchema || record.LineageID != request.LineageID ||
 				record.SourcePath != filepath.Join(base, "v2", request.LineageID) || record.QuarantinePath != filepath.Join(quarantineRoot, entry.Name()) ||
 				record.ReclaimedAt.IsZero() || !pristineMaintenanceProof(*proof, record.Residue) {
+				// refusal:by-design operator-knowledge: only manual reconciliation can identify the original quarantine when audit records conflict
 				return CompactReclaimRecord{}, errors.New("review abandon refused: ambiguous pristine maintenance audit; inspect the quarantine records")
 			}
 			matched = &record
