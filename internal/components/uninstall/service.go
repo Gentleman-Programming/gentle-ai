@@ -1633,7 +1633,7 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 // dotfiles layout, issue #306) edits the regular file the link names and keeps
 // the link, provided that file is inside the home or workspace being cleaned.
 func (s *Service) applyOperation(op operation) (changed, removed bool, err error) {
-	if op.typeID != opRewriteFile || op.keepLinks {
+	if op.typeID != opRewriteFile || op.keepLinks || isOpenCodeSettings(op.path) {
 		return op.apply(op.path)
 	}
 	root := op.linkRoot
@@ -1650,6 +1650,13 @@ func (s *Service) applyOperation(op operation) (changed, removed bool, err error
 		return changed, removed, err
 	}
 	return op.apply(target)
+}
+
+// isOpenCodeSettings reports an OpenCode or Kilocode settings file, which must
+// be a regular file for uninstall as it must for install and sync.
+func isOpenCodeSettings(path string) bool {
+	name := filepath.Base(path)
+	return name == "opencode.json" || name == "opencode.jsonc"
 }
 
 // removeEmptied handles a config file that held only managed content. The file

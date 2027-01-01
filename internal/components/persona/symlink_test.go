@@ -71,3 +71,23 @@ func TestInjectRefusesSymlinkedWholeFilePrompt(t *testing.T) {
 		})
 	}
 }
+
+// An output style is written whole, so a link to shared text must be refused.
+func TestInjectRefusesSymlinkedOutputStyle(t *testing.T) {
+	home, _, target, adapter := linkedPrompt(t, model.AgentClaudeCode)
+	if err := os.Remove(adapter.SystemPromptFile(home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(adapter.OutputStyleDir(home), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(adapter.OutputStyleDir(home), "gentleman.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Inject(home, adapter, model.PersonaGentleman); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("Inject() error = %v; want refusal", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "# mine\n" {
+		t.Fatalf("target = %q, %v; want it unchanged", got, err)
+	}
+}

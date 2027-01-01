@@ -139,3 +139,21 @@ func TestUninstallKeepsExcludedAntigravityLegacyLink(t *testing.T) {
 		t.Fatalf("target changed: %q, %v", got, err)
 	}
 }
+
+// OpenCode and Kilocode settings must be regular files for every command.
+func TestUninstallRefusesLinkedOpenCodeSettings(t *testing.T) {
+	for _, name := range []string{"opencode.json", "opencode.jsonc"} {
+		home := t.TempDir()
+		target := filepath.Join(home, "dotfiles", "settings.json")
+		link := filepath.Join(home, ".config", "opencode", name)
+		const content = `{"permission":{"bash":"ask"}}`
+		linkedFile(t, target, link, content)
+		_, _, err := (&Service{homeDir: home}).applyOperation(rewriteJSONFile(link, jsonPath{"permission"}))
+		if err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("%s: error = %v; want refusal", name, err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != content {
+			t.Fatalf("%s: target changed: %q, %v", name, got, err)
+		}
+	}
+}

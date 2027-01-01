@@ -598,3 +598,27 @@ func TestInjectAtPathPreservesBOMSettings(t *testing.T) {
 		})
 	}
 }
+
+// A visual theme is written whole, so a link to other settings must be refused.
+func TestInjectVisualThemesRefusesSymlink(t *testing.T) {
+	home := t.TempDir()
+	adapter := claudeAdapter()
+	link := VisualThemePaths(home, adapter)[0]
+	target := filepath.Join(home, "settings.json")
+	const content = `{"mine":true}`
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := InjectVisualThemes(home, adapter); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("InjectVisualThemes() error = %v; want refusal", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != content {
+		t.Fatalf("target = %q, %v; want it unchanged", got, err)
+	}
+}

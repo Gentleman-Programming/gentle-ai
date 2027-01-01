@@ -135,3 +135,162 @@ func TestRestoreRefusesLinkTheBackupDidNotRecord(t *testing.T) {
 		}
 	}
 }
+
+// linkedConfig creates home/.agent/config.md -> ../dotfiles/config.md.
+func linkedConfig(t *testing.T) (home, link, target string) {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, target = filepath.Join(home, ".agent", "config.md"), filepath.Join(home, "dotfiles", "config.md")
+	for _, dir := range []string{filepath.Dir(link), filepath.Dir(target)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(target, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "dotfiles", "config.md"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	return home, link, target
+}
+
+// A link replaced by a regular file is no longer what the backup recorded.
+func TestRestoreRefusesRegularFileThatReplacedRecordedLink(t *testing.T) {
+	home, link, target := linkedConfig(t)
+	manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{link: "precious", target: "after"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = (RestoreService{Roots: []string{home}}).Restore(manifest)
+	if err == nil || !strings.Contains(err.Error(), "does not record") {
+		t.Fatalf("Restore() error = %v; want refusal", err)
+	}
+	for path, want := range map[string]string{link: "precious", target: "after"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}
+
+// Rolling back an uninstall that removed a link must bring the link back, not
+// leave a regular copy beside the file it named.
+func TestRestoreRecreatesRemovedLink(t *testing.T) {
+	home, link, target := linkedConfig(t)
+	manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("after"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (RestoreService{Roots: []string{home}}).Restore(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != filepath.Join("..", "dotfiles", "config.md") {
+		t.Fatalf("link = %q, %v; want the recorded text", got, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "before" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+}
+
+// A manifest whose link text does not lead to its recorded file creates nothing.
+func TestRestoreDoesNotCreateLinkToAnotherFile(t *testing.T) {
+	home, link, _ := linkedConfig(t)
+	manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := manifest.Entries[0].ResolvedPath
+	for _, claimed := range []string{recorded, resolved} {
+		manifest.Entries[0].LinkTarget, manifest.Entries[0].ResolvedPath = outside, claimed
+		if err := (RestoreService{Roots: []string{home}}).Restore(manifest); err == nil {
+			t.Fatalf("claimed %q: Restore() succeeded; want refusal", claimed)
+		}
+		if _, err := os.Lstat(link); !os.IsNotExist(err) {
+			t.Fatalf("claimed %q: link was created: %v", claimed, err)
+		}
+		if got, err := os.ReadFile(outside); err != nil || string(got) != "precious" {
+			t.Fatalf("outside = %q, %v", got, err)
+		}
+	}
+}
+
+// The archive reads the recorded file, so a link retargeted during the snapshot
+// cannot store another file's content under it.
+func TestSnapshotArchivesTheRecordedFile(t *testing.T) {
+	_, link, target := linkedConfig(t)
+	entry, archived, err := NewSnapshotter().buildEntry(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.ResolvedPath != target || archived.SourcePath != target {
+		t.Fatalf("recorded %q, archived %q; want both %q", entry.ResolvedPath, archived.SourcePath, target)
+	}
+}
+
+// Identical bytes behind another destination are not the same backup: it could
+// not restore the file the link names now.
+func TestChecksumDistinguishesLinkDestinations(t *testing.T) {
+	home, link, target := linkedConfig(t)
+	linked, err := ComputeChecksum([]string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{link})
+	if err != nil || manifest.Checksum != linked {
+		t.Fatalf("snapshot checksum = %q, %v; want %q so an unchanged link is a duplicate", manifest.Checksum, err, linked)
+	}
+	other := filepath.Join(home, "other.md")
+	if err := os.WriteFile(other, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{linked: target}
+	for _, next := range []string{"link to other", "regular file"} {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if next == "regular file" {
+			err = os.WriteFile(link, []byte("before"), 0o600)
+		} else {
+			err = os.Symlink(other, link)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ComputeChecksum([]string{link})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if previous, ok := seen[got]; ok {
+			t.Fatalf("%s has the checksum of %s", next, previous)
+		}
+		seen[got] = next
+	}
+}

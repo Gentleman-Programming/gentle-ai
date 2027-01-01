@@ -519,11 +519,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 	if adapter.Agent() != model.AgentOpenClaw && adapter.SupportsOutputStyles() {
 		stylePaths := plan.OutputStylePaths(adapter.OutputStyleDir(homeDir))
 		if selectedStyle && stylePaths.Write != "" {
-			styleTarget, err := filemerge.ResolveManagedPath(homeDir, stylePaths.Write)
-			if err != nil {
-				return InjectionResult{}, err
-			}
-			styleResult, err := filemerge.WriteFileAtomic(styleTarget, []byte(assets.MustRead(style.AssetPath)), 0o644)
+			styleResult, err := filemerge.WriteFileAtomic(stylePaths.Write, []byte(assets.MustRead(style.AssetPath)), 0o644)
 			if err != nil {
 				return InjectionResult{}, err
 			}

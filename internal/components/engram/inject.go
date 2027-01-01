@@ -855,13 +855,9 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		// present instead of silently overwriting it with the relative "engram".
 		// See: https://github.com/Gentleman-Programming/gentle-ai/issues (engram absolute path regression)
 		mcpPath := adapter.MCPConfigPath(configHomeDir, "engram")
-		mcpTarget, err := filemerge.ResolveManagedPath(configHomeDir, mcpPath)
-		if err != nil {
-			return InjectionResult{}, err
-		}
 		cmd := stableEngramCommandForMergedConfig(mcpPath, adapter.Agent())
-		content := buildSeparateMCPContent(mcpTarget, engramServerJSONWithCmd(cmd))
-		mcpWrite, err := filemerge.WriteFileAtomic(mcpTarget, content, 0o644)
+		content := buildSeparateMCPContent(mcpPath, engramServerJSONWithCmd(cmd))
+		mcpWrite, err := filemerge.WriteFileAtomic(mcpPath, content, 0o644)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -876,18 +872,18 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		if settingsPath == "" {
 			break
 		}
-		overlay := engramOverlayJSON(adapter.Agent(), stableEngramCommandForMergedConfig(settingsPath, adapter.Agent()))
-		if adapter.Agent() == model.AgentOpenCode {
-			var err error
-			overlay, err = openCodeEngramOverlay(settingsPath)
-			if err != nil {
-				return InjectionResult{}, err
-			}
-		}
 		settingsTarget := settingsPath
 		if adapter.Agent() != model.AgentOpenCode {
 			var err error
 			if settingsTarget, err = filemerge.ResolveManagedPath(configHomeDir, settingsPath); err != nil {
+				return InjectionResult{}, err
+			}
+		}
+		overlay := engramOverlayJSON(adapter.Agent(), stableEngramCommandForMergedConfig(settingsTarget, adapter.Agent()))
+		if adapter.Agent() == model.AgentOpenCode {
+			var err error
+			overlay, err = openCodeEngramOverlay(settingsPath)
+			if err != nil {
 				return InjectionResult{}, err
 			}
 		}
@@ -903,7 +899,6 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		if mcpPath == "" {
 			break
 		}
-		engramCommand := stableEngramCommandForMergedConfig(mcpPath, adapter.Agent())
 		if adapter.Agent() == model.AgentAntigravity {
 			// #797: Engram registration for Antigravity is plugin-owned only.
 			// The global ~/.gemini/config/mcp_config.json is shared with
@@ -923,6 +918,11 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			break
 		}
 
+		mcpTarget, err := filemerge.ResolveManagedPath(configHomeDir, mcpPath)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		engramCommand := stableEngramCommandForMergedConfig(mcpTarget, adapter.Agent())
 		var overlay []byte
 		if adapter.Agent() == model.AgentVSCodeCopilot {
 			overlay = vsCodeEngramOverlayJSON(engramCommand)
@@ -930,10 +930,6 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			overlay = engramOverlayJSON(adapter.Agent(), engramCommand)
 		}
 
-		mcpTarget, err := filemerge.ResolveManagedPath(configHomeDir, mcpPath)
-		if err != nil {
-			return InjectionResult{}, err
-		}
 		mcpWrite, err := mergeJSONFile(mcpPath, mcpTarget, overlay)
 		if err != nil {
 			return InjectionResult{}, err
@@ -953,7 +949,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		if readErr != nil {
 			return InjectionResult{}, readErr
 		}
-		engramCmd := stableEngramCommandForMergedConfig(configPath, adapter.Agent())
+		engramCmd := stableEngramCommandForMergedConfig(configTarget, adapter.Agent())
 		updated := filemerge.UpsertHermesEngramBlock(existing, engramCmd)
 		yamlWrite, writeErr := filemerge.WriteFileAtomic(configTarget, []byte(updated), 0o644)
 		if writeErr != nil {
@@ -1046,7 +1042,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		}
 
 		// Step 3 — [mcp_servers.engram] block (always last; strip+re-append at EOF).
-		engramCmd := stableEngramCommandForMergedConfig(configPath, adapter.Agent())
+		engramCmd := stableEngramCommandForMergedConfig(configTarget, adapter.Agent())
 		withMCP := filemerge.UpsertCodexEngramBlock(withCompact, engramCmd)
 
 		tomlWrite, err := filemerge.WriteFileAtomic(configTarget, []byte(withMCP), 0o644)

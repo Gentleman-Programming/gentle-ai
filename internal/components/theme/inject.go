@@ -181,11 +181,7 @@ func InjectVisualThemes(homeDir string, adapter agents.Adapter) (InjectionResult
 			return InjectionResult{}, fmt.Errorf("marshal visual theme %q: %w", filepath.Base(path), err)
 		}
 		content = append(content, '\n')
-		target, err := filemerge.ResolveManagedPath(homeDir, path)
-		if err != nil {
-			return InjectionResult{}, err
-		}
-		writeResult, err := filemerge.WriteFileAtomic(target, content, 0o644)
+		writeResult, err := filemerge.WriteFileAtomic(path, content, 0o644)
 		if err != nil {
 			return InjectionResult{}, err
 		}

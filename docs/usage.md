@@ -279,7 +279,7 @@ Install, sync, and uninstall support prompts and settings that are symlinks, as 
 - The link must resolve to an existing regular file inside your home directory, or inside the project for `--scope workspace`. Any other link is refused and its target is not changed.
 - The OpenCode and Kilocode settings file (`opencode.json` or `opencode.jsonc`) must still be a regular file.
 - Agents whose persona replaces the whole prompt file (for example Gemini CLI, Cursor, Qwen Code, and GitHub Copilot) still refuse a symlinked prompt, because writing through it could discard content other tools keep there.
-- Links to skill directories and to files Gentle AI owns entirely, such as the Codex Engram instruction files and the GGA configuration, are not covered.
+- Links to skill directories and to files Gentle AI owns entirely, such as output styles, visual themes, the Codex Engram instruction files and the GGA configuration, are not covered.
 - Use one prompt file per agent. If two agents link to the same file, each one rewrites the other's managed sections; sync prints a warning when it updates such a file.
 - When uninstall removes everything from a linked file, it leaves the file empty (`{}` for JSON) instead of breaking the link.
 

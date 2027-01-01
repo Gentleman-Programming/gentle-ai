@@ -441,6 +441,7 @@ func restoreCompressedEntry(entry ManifestEntry, tempDir string, roots []string)
 			SnapshotPath: filepath.Join(tempDir, filepath.FromSlash(entry.SnapshotPath)),
 			Existed:      true,
 			Mode:         entry.Mode,
+			LinkTarget:   entry.LinkTarget,
 			ResolvedPath: entry.ResolvedPath,
 		}
 		if err := restoreEntry(resolvedEntry, true, roots); err != nil {
@@ -570,20 +571,65 @@ func restoreEntry(entry ManifestEntry, trustedSnapshot bool, roots []string) err
 		return fmt.Errorf("create restore directory for %q: %w", entry.OriginalPath, err)
 	}
 
+	if err := recreateFileLink(entry, roots); err != nil {
+		return err
+	}
 	target, err := resolveRestoreTarget(entry.OriginalPath, roots)
 	if err != nil {
 		return fmt.Errorf("restore path %q: %w", entry.OriginalPath, err)
 	}
-	// A link made or retargeted after the snapshot names a file that was never
-	// backed up, so its content could not be recovered.
-	if target != entry.OriginalPath && target != entry.ResolvedPath {
-		return fmt.Errorf("restore path %q: refusing to follow symlink: it now names %q, which this backup does not record", entry.OriginalPath, target)
+	// A link made, retargeted or replaced after the snapshot leads to a file
+	// that was never backed up, so its content could not be recovered.
+	recorded := entry.OriginalPath
+	if entry.ResolvedPath != "" {
+		recorded = entry.ResolvedPath
+	}
+	if target != recorded {
+		return fmt.Errorf("restore path %q: refusing to write %q, which this backup does not record: it recorded %q", entry.OriginalPath, target, recorded)
 	}
 	if _, err := filemerge.WriteFileAtomicMode(target, content, os.FileMode(entry.Mode)); err != nil {
 		return fmt.Errorf("restore path %q: %w", entry.OriginalPath, err)
 	}
 
 	return nil
+}
+
+// recreateFileLink puts back a symlinked config file whose link was removed
+// after the snapshot, when its recorded text still leads to the recorded file
+// inside roots. Otherwise it changes nothing and restoreEntry refuses the entry.
+func recreateFileLink(entry ManifestEntry, roots []string) error {
+	if entry.ResolvedPath == "" || entry.LinkTarget == "" {
+		return nil
+	}
+	if _, err := os.Lstat(entry.OriginalPath); !os.IsNotExist(err) {
+		return nil
+	}
+	target := entry.LinkTarget
+	if !filepath.IsAbs(target) {
+		// A relative link is read from its real directory.
+		dir, err := filepath.EvalSymlinks(filepath.Dir(entry.OriginalPath))
+		if err != nil {
+			return fmt.Errorf("resolve directory of %q: %w", entry.OriginalPath, err)
+		}
+		target = filepath.Join(dir, target)
+	}
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil || resolved != entry.ResolvedPath || !isPathUnderRoots(resolved, canonicalRoots(roots)) {
+		return nil
+	}
+	if err := os.Symlink(entry.LinkTarget, entry.OriginalPath); err != nil {
+		return fmt.Errorf("restore symlink %q -> %q: %w", entry.OriginalPath, entry.LinkTarget, err)
+	}
+	return nil
+}
+
+// canonicalRoots resolves roots, to compare them with an already resolved path.
+func canonicalRoots(roots []string) []string {
+	canonical := make([]string, 0, len(roots))
+	for _, root := range roots {
+		canonical = append(canonical, canonicalPath(root))
+	}
+	return canonical
 }
 
 // resolveRestoreTarget follows a symlinked config file to the regular file it

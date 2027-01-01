@@ -1186,6 +1186,54 @@ func TestSharedMergeKeepsBaseWriterBehaviorForSymlinkedSettings(t *testing.T) {
 	}
 }
 
+// A link retargeted between the command lookup and the merge must not carry one
+// file's Engram command into another file.
+func TestInjectReadsCommandAndSettingsFromOneLinkTarget(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := geminiAdapter()
+	settings := adapter.SettingsPath(home)
+	first, second := filepath.Join(home, "first.json"), filepath.Join(home, "second.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{first, second} {
+		content := fmt.Sprintf(`{"mcpServers":{"engram":{"command":%q}}}`, "/opt/"+filepath.Base(path)+"/engram")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(first, settings); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	read := osReadFile
+	t.Cleanup(func() { osReadFile = read })
+	retargeted := false
+	osReadFile = func(path string) ([]byte, error) {
+		data, err := read(path)
+		if !retargeted && (path == settings || path == first) {
+			retargeted = true
+			if err := errors.Join(os.Remove(settings), os.Symlink(second, settings)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return data, err
+	}
+	// The prompt is not under test; only the settings merge is.
+	_, _ = Inject(home, adapter)
+	if !retargeted {
+		t.Fatal("settings were never read")
+	}
+	for _, path := range []string{first, second} {
+		got, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(got), "/opt/"+filepath.Base(path)+"/engram") {
+			t.Fatalf("%s = %s, %v; want its own command", path, got, err)
+		}
+	}
+}
+
 func TestEngramSelectedSettingsRefuseSymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "user.jsonc")

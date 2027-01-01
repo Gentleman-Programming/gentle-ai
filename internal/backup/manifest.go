@@ -130,12 +130,14 @@ type ManifestEntry struct {
 	Kind         PathKind `json:"kind,omitempty"`
 
 	// LinkTarget is the recorded symlink target. Only set when Kind
-	// is PathKindSymlinkDirectory. Restore validates that it is a safe
+	// is PathKindSymlinkDirectory or ResolvedPath is set. For a directory
+	// link, restore validates that it is a safe
 	// relative path (no leading '/', no '..' segments that escape).
 	LinkTarget string `json:"link_target,omitempty"`
 
 	// ResolvedPath is the regular file a symlinked OriginalPath named when it
-	// was snapshotted. Restore writes through a link only to this file.
+	// was snapshotted, and LinkTarget is then the link's own text. Restore
+	// writes only to this file, recreating a link that was removed.
 	ResolvedPath string `json:"resolved_path,omitempty"`
 }
 
