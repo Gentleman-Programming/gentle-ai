@@ -40,7 +40,7 @@ type progress struct {
 func digest(s string) string          { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 func str(o object, key string) string { s, _ := o[key].(string); return s }
 
-func reminders(e object, claude bool) object {
+func reminders(e object, claude, gpui bool) object {
 	event, session := str(e, "hookEventName"), str(e, "conversationId")
 	call, _ := e["toolCall"].(object)
 	id, name := str(call, "id"), str(call, "name")
@@ -70,6 +70,9 @@ func reminders(e object, claude bool) object {
 		return object{}
 	}
 	key := digest(fmt.Sprintf("%t:%s", claude, session))
+	if gpui {
+		key = digest("gpui:" + session)
+	}
 	msg := withProgress(key, !post && invocation == 0, func(p *progress) string {
 		prompt := ""
 		if s := str(e, "prompt_id"); s != "" {
@@ -84,10 +87,22 @@ func reminders(e object, claude bool) object {
 			}
 			if claude {
 				p.trackTasks(name, e, response)
+			} else if gpui && name == "update_steps" {
+				args, _ := call["args"].(object)
+				steps, _ := args["steps"].([]any)
+				p.ListOpen, p.Updated = false, true
+				for _, item := range steps {
+					step, _ := item.(object)
+					// GPUI only considers the literal status "done" complete.
+					if str(step, "status") != "done" {
+						p.ListOpen = true
+						break
+					}
+				}
 			}
 			return p.lookup(name, claude, e["tool_response"], 0)
 		}
-		return p.boundary(prompt, invocation, claude, str(e, "artifactDirectoryPath"))
+		return p.boundary(prompt, invocation, claude || gpui, str(e, "artifactDirectoryPath"))
 	})
 	if msg == "" {
 		return object{}
@@ -98,7 +113,7 @@ func reminders(e object, claude bool) object {
 	return object{"injectSteps": []object{{"systemMessage": object{"systemMessage": msg}}}}
 }
 
-func (p *progress) boundary(prompt string, invocation int64, claude bool, dir string) string {
+func (p *progress) boundary(prompt string, invocation int64, nativeTodo bool, dir string) string {
 	if (prompt != "" && prompt == p.Prompt) || (invocation > 0 && invocation <= p.Invocation) {
 		return ""
 	}
@@ -110,7 +125,7 @@ func (p *progress) boundary(prompt string, invocation int64, claude bool, dir st
 	} else if msg := p.budget(); msg != "" {
 		notices = append(notices, msg)
 	}
-	if !claude {
+	if !nativeTodo {
 		p.observeArtifact(dir)
 	}
 	// Only a boundary proves no later call in this turn reconciled the plan.

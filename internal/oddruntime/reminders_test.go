@@ -122,6 +122,39 @@ func TestClaudeTodo(t *testing.T) {
 	}
 }
 
+func TestAntigravityGPUIPlan(t *testing.T) {
+	isolated(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte("- [ ] private-stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, gpui := range []bool{true, false} {
+		args := []string{"hook", "--agent", "antigravity"}
+		if gpui {
+			args = append(args, "--gpui")
+		}
+		event := func(fields, want string) {
+			t.Helper()
+			in := fmt.Sprintf(`{"conversationId":"private-session","artifactDirectoryPath":%q,%s}`, dir, fields)
+			var out strings.Builder
+			if err := Run(args, strings.NewReader(in), &out); err != nil || out.String() != want+"\n" {
+				t.Fatalf("gpui=%t, %s: %v, got %q; want %s", gpui, fields, err, out.String(), want)
+			}
+		}
+		for i := range 15 {
+			want := `{}`
+			if gpui && i == 5 || !gpui && i == 4 {
+				want = `{"injectSteps":[{"systemMessage":{"systemMessage":"` + todoMsg + `"}}]}`
+			}
+			event(fmt.Sprintf(`"hookEventName":"PreInvocation","invocationNum":%d`, i), want)
+			event(fmt.Sprintf(`"hookEventName":"PostToolUse","toolCall":{"id":"private-%d","name":"run_command"}`, i), `{}`)
+			if status := map[int]string{0: "pending", 5: "in_progress", 9: "done"}[i]; status != "" {
+				event(fmt.Sprintf(`"hookEventName":"PostToolUse","toolCall":{"id":"step-%d","name":"update_steps","args":{"steps":[{"title":"private-task","status":%q}]}}`, i, status), `{}`)
+			}
+		}
+	}
+}
+
 func TestAntigravityReminders(t *testing.T) {
 	isolated(t)
 	dir := t.TempDir()

@@ -131,6 +131,8 @@ The adapter receives `{}` (no decision), `{"decision":"deny","reason":"…"}` or
 
 ### Native exploration and todo reminders
 
+Gentle Shell GPUI sets `GENTLE_AI_TODO_HOST=gpui` only when generating its isolated agent configuration. Claude Code uses `TodoWrite`. GPUI's Antigravity plugin runs `gentle-ai odd hook --agent antigravity --gpui`: successful `update_steps` calls replace the plan, and only `done` closes a step. An empty list clears it. Reminders use that panel state, never `task.md`. The hook stores no step text and does not draw the panel. Standalone installs use the rules below.
+
 The hook adds context, never starts a worker or blocks Stop. For example, the fourth successful lookup in one request prompts the assistant to use one configured explorer. A plan with pending or active work gets one reminder after four **tool-active turns** without an update. Five calls in one turn still count as one. Updating the plan resets the reminder; finishing it silences it.
 
 | Host | Request and delivery | Observable work |

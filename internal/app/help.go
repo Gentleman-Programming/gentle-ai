@@ -25,6 +25,8 @@ COMMANDS
                Read one host hook event from stdin; reassess active work at most once
   %s
                Check ODD delegation or return a reminder for one native hook event from stdin
+  odd hook --agent antigravity --gpui
+               Track the contained Gentle Shell panel's update_steps instead of task.md
   codegraph init --cwd <project-root>
                Initialize a project's CodeGraph index; codegraph [init] --help shows local help
   skill-registry refresh [--force] [--quiet] [--no-gitignore] [--cwd <project>]

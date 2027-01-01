@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
@@ -45,7 +46,11 @@ func managedODDAsset(path string, data []byte) bool {
 			return false
 		}
 		handlers := cfg["gentle-ai-odd"].PreInvocation
-		return len(handlers) == 1 && ownsODDCommand(model.AgentAntigravity, handlers[0].Command) && bytes.Equal(data, oddHooksJSON(handlers[0].Command))
+		if len(handlers) != 1 {
+			return false
+		}
+		cmd := handlers[0].Command
+		return ownsODDCommand(model.AgentAntigravity, strings.TrimSuffix(cmd, " --gpui")) && bytes.Equal(data, oddHooksJSON(cmd))
 	}
 	return false
 }
@@ -92,6 +97,9 @@ func InstallAntigravityODD(home string) (Result, error) {
 	cmd, err := oddCommand(model.AgentAntigravity)
 	if err != nil {
 		return Result{}, err
+	}
+	if os.Getenv("GENTLE_AI_TODO_HOST") == "gpui" {
+		cmd += " --gpui"
 	}
 	var result Result
 	for i, data := range [][]byte{oddHooksJSON(cmd), []byte(oddManifest)} {

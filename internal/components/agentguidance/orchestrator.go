@@ -3,6 +3,7 @@ package agentguidance
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -203,6 +204,15 @@ func renderOrchestrator(agent model.AgentID, source ReviewContractSource, capabi
 	content, err := assets.Read(path)
 	if err != nil {
 		return "", fmt.Errorf("render orchestrator for %q: %w", agent, err)
+	}
+
+	if os.Getenv("GENTLE_AI_TODO_HOST") == "gpui" {
+		switch agent {
+		case model.AgentAntigravity:
+			content = strings.Replace(content, "the visible `task.md`", "the panel with `update_steps`", 1)
+		case model.AgentClaudeCode:
+			content = strings.Replace(content, "TaskCreate/TaskUpdate or TodoWrite", "TodoWrite", 1)
+		}
 	}
 
 	if path == "generic/orchestrator.md" {

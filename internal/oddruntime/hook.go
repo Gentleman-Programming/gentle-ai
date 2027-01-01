@@ -20,19 +20,22 @@ type object = map[string]any
 
 // Run emits native denials or reminders, never permission to run.
 func Run(args []string, in io.Reader, out io.Writer) error {
+	if len(args) == 4 && args[0] == "hook" && args[1] == "--agent" && args[2] == string(model.AgentAntigravity) && args[3] == "--gpui" {
+		return nativeHook(false, true, decode(in), out)
+	}
 	if len(args) == 3 && args[0] == "hook" && args[1] == "--agent" {
 		switch model.AgentID(args[2]) {
 		case model.AgentOpenCode:
 			return json.NewEncoder(out).Encode(openCode(decode(in)))
 		case model.AgentClaudeCode, model.AgentAntigravity:
-			return nativeHook(args[2] == string(model.AgentClaudeCode), decode(in), out)
+			return nativeHook(args[2] == string(model.AgentClaudeCode), false, decode(in), out)
 		}
 	}
 	return errors.New("usage: gentle-ai " + HookUsage)
 }
 
-func nativeHook(claude bool, e object, out io.Writer) error {
-	result := reminders(e, claude)
+func nativeHook(claude, gpui bool, e object, out io.Writer) error {
+	result := reminders(e, claude, gpui)
 	if reason := evaluate(e, claude); reason != "" {
 		if claude {
 			result["hookSpecificOutput"] = object{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}

@@ -139,6 +139,36 @@ func TestODDHooks(t *testing.T) {
 	}
 }
 
+func TestODDHooksGPUI(t *testing.T) {
+	home := installTestHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GENTLE_AI_TODO_HOST", "gpui")
+	t.Chdir(t.TempDir())
+	sel := model.Selection{Agents: []model.AgentID{model.AgentClaudeCode, model.AgentAntigravity}}
+	runInstallInjectionSteps(t, newTestInstallRuntime(t, home, sel))
+	claude := readTextFile(t, filepath.Join(home, ".claude", "CLAUDE.md"))
+	if !strings.Contains(claude, "with TodoWrite at each transition") || strings.Contains(claude, "TaskCreate/TaskUpdate or TodoWrite") {
+		t.Error("Claude should use only the panel's TodoWrite tool")
+	}
+	config := filepath.Join(home, ".gemini", "config")
+	rules, err := filepath.Glob(filepath.Join(config, "rules", "gentle-ai-*-orchestrator*.md"))
+	if err != nil || len(rules) == 0 {
+		t.Fatalf("missing Antigravity guidance: %v", err)
+	}
+	body := readTextFile(t, rules[0])
+	if !strings.Contains(body, "update_steps") || strings.Contains(body, "task.md") {
+		t.Error("Antigravity should update the panel, not the standalone artifact")
+	}
+	hooks := filepath.Join(config, "plugins", "gentle-ai-odd", "hooks.json")
+	if strings.Count(readTextFile(t, hooks), "odd hook --agent antigravity --gpui") != 3 {
+		t.Error("the contained plugin does not select GPUI progress")
+	}
+	if changed := runSyncInjectionSteps(t, home, sel); slices.Contains(changed, hooks) {
+		t.Fatal("sync rewrote GPUI hooks")
+	}
+}
+
 func TestODDAntigravityPreservesEditedPlugin(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".gemini", "config", "plugins", "gentle-ai-odd", "hooks.json")
