@@ -62,7 +62,8 @@ func reminders(e object, claude, gpui bool) object {
 		return object{}
 	}
 	response, _ := e["tool_response"].(object)
-	if strings.TrimSpace(session) == "" || e["error"] != nil || response["is_error"] == true || response["error"] != nil || response["success"] == false {
+	// agy sends an empty error string on successful calls.
+	if strings.TrimSpace(session) == "" || (e["error"] != nil && (claude || e["error"] != "")) || response["is_error"] == true || response["error"] != nil || response["success"] == false {
 		return object{}
 	}
 	post := event == "PostToolUse"
