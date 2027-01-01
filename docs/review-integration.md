@@ -379,10 +379,8 @@ Terminal review state is informational and never authorizes a commit. Commit, pu
 
 ## Inspect an empty incomplete directory
 
-Inspect with `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only a sole empty incomplete compact directory without aliases or lock contention qualifies.
-In `gentle-ai.review-maintenance/v1`, `operation: review.reclaim` reports eligibility only. The opaque `binding` identifies this directory in this worktree; it does not authorize or execute maintenance.
-Inspection leaves the directory visible and occupied. It grants no reuse or approval.
-Any file disqualifies the directory. On `none` or failure, stop without retry or fallback.
+Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only an isolated, empty compact directory without aliases or lock contention qualifies. On `none` or failure, stop without retry or fallback.
+In `gentle-ai.review-maintenance/v1`, `review.reclaim` reports eligibility only. Its opaque `binding` identifies the directory and worktree. Inspection leaves the directory visible and occupied; it grants no execution, reuse or approval.
 
 ## Quarantine a stale, untouched review
 

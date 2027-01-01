@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 type CompactMaintenanceResult struct {
@@ -42,13 +43,12 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 		return result, ctx.Err()
 	}
 	locks := map[string]*os.File{store: nil, maintenance: nil}
-	checked := []AuthorityLockEvidence{}
 	for _, path := range []string{store, maintenance} {
 		before, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			continue
 		}
-		// guard:population maintenance-lock-file fail-closed: never open an unsafe or non-regular lock.
+		// guard:population maintenance-lock-file fail-closed: reject unsafe or non-regular paths before open; verify the handle before probing.
 		if err != nil || rarPathUnsafe(path, before) || !before.Mode().IsRegular() {
 			return result, ctx.Err()
 		}
@@ -64,22 +64,19 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 		// guard:population maintenance-lock-state fail-closed: locks may be absent; every existing lock must be released.
 		if lock, _ := inventoryOpenLock(AuthorityVersionCompact, "", path, file); lock.Status != AuthorityLockReleased {
 			return result, ctx.Err()
-		} else if path == store {
-			checked = append(checked, lock)
 		}
 	}
 	directory := maintenanceDirectory(dir, true)
-	// guard:population maintenance-residue-directory fail-closed: require an identifiable, empty directory, never a partial file or alias.
-	if directory == "" {
+	// guard:population maintenance-residue-directory fail-closed: require an identifiable empty directory and no prepared batch before listing.
+	if directory == "" || ensureNoPreparedCompactBatchReconciliation(base) != nil {
 		return result, ctx.Err()
 	}
-	report, err := inventoryAuthority(ctx, id.RepositoryRoot, checked)
-	// guard:population isolated-incomplete-residue fail-closed: require exactly one entry in a complete inventory without diagnostics.
-	if err != nil || !report.Complete || len(report.Diagnostics) != 0 || len(report.Entries) != 1 {
-		return result, ctx.Err()
-	}
-	// guard:population maintenance-residue-entry fail-closed: only the requested compact path in incomplete state is eligible.
-	if entry := report.Entries[0]; entry.Version != AuthorityVersionCompact || entry.Path != dir || entry.Status != AuthorityStatusIncomplete {
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	residue := slices.DeleteFunc(entries, func(e os.DirEntry) bool { return e.Name() == "LOCK" && e.Type().IsRegular() })
+	listedLock := len(residue) != len(entries)
+	// guard:population isolated-incomplete-residue fail-closed: require exactly the empty lineage directory and the store lock if observed.
+	if err != nil || listedLock != (locks[store] != nil) ||
+		len(residue) != 1 || residue[0].Name() != lineage || !residue[0].IsDir() {
 		return result, ctx.Err()
 	}
 	worktree := maintenanceDirectory(id.RepositoryRoot, false)
@@ -135,6 +132,10 @@ func maintenanceDirectory(path string, empty bool) string {
 	}
 	// guard:population maintenance-empty-directory fail-closed: only immediate EOF proves emptiness; any entry or read error disqualifies it.
 	if _, err := file.Readdirnames(1); err != io.EOF {
+		return ""
+	}
+	// guard:population maintenance-state-absent fail-closed: require a missing state file, not just an empty listing or a denied lookup.
+	if _, err := os.Lstat(filepath.Join(path, compactStateFileName)); !os.IsNotExist(err) {
 		return ""
 	}
 	return fmt.Sprintf("%s:%d", key, info.ModTime().UnixNano())

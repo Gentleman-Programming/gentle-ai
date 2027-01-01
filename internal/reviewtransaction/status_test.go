@@ -185,9 +185,7 @@ func TestInventoryAuthorityDistinguishesReleasedBusyAndMalformedLockTruth(t *tes
 
 func TestCompactMaintenanceRejectsChangedLock(t *testing.T) {
 	store := compactAtomicStartStore(t, initSnapshotRepo(t), "interrupted")
-	if err := os.MkdirAll(store.Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	inspectNoError(t, os.MkdirAll(store.Dir, 0o755))
 	for _, path := range []string{store.lockPath, store.maintenanceLockPath} {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			writeReclaimFixtureFile(t, path, "")
@@ -195,9 +193,7 @@ func TestCompactMaintenanceRejectsChangedLock(t *testing.T) {
 			t.Cleanup(func() { probeExistingStoreLock = previous })
 			probeExistingStoreLock = func(file *os.File) (bool, error) {
 				if file.Name() == path {
-					if err := os.Rename(path, filepath.Join(store.repo, "old-"+filepath.Base(path))); err != nil {
-						t.Fatal(err)
-					}
+					inspectNoError(t, os.Rename(path, filepath.Join(store.repo, "old-"+filepath.Base(path))))
 					writeReclaimFixtureFile(t, path, "\n")
 				}
 				return previous(file)
