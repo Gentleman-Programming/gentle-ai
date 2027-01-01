@@ -134,6 +134,9 @@ type operation struct {
 	keepLinks bool
 	// recorded is the backup entry for path, set once the backup is taken.
 	recorded *backup.ManifestEntry
+	// direct lists the files apply may change beyond path. Each must be as the
+	// backup recorded it.
+	direct []string
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -804,7 +807,11 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 
 	for _, op := range p.operations {
 		op.recorded = recorded[filepath.Clean(op.path)]
-		changed, removed, err := s.applyOperation(op)
+		err := s.checkDirectEdits(recorded, op.direct...)
+		var changed, removed bool
+		if err == nil {
+			changed, removed, err = s.applyOperation(op)
+		}
 		if op.report != nil {
 			op.report(&result)
 		}
@@ -1688,18 +1695,22 @@ func (s *Service) checkDirectEdits(recorded map[string]*backup.ManifestEntry, pa
 	return nil
 }
 
-// checkRecorded refuses a target the backup does not hold, so an edit could not
-// be undone: the path led to another file when the backup was taken, or it was
-// a link to nothing, of which the backup keeps no content. A path that no
-// longer exists has nothing to edit.
+// checkRecorded refuses a target whose content the backup does not hold, so an
+// edit could not be undone: the path was a link to another file when the backup
+// was taken, even if the link is gone now, or it was a link to nothing or to a
+// directory.
 func (op operation) checkRecorded(target string) error {
 	if op.recorded == nil {
 		return nil
 	}
-	if _, err := os.Lstat(target); os.IsNotExist(err) {
-		return nil
+	info, err := os.Lstat(target)
+	if os.IsNotExist(err) && op.recorded.ResolvedPath == "" {
+		return nil // nothing to edit
 	}
-	if !op.recorded.Existed && op.recorded.Kind == backup.PathKindUnknown {
+	if op.recorded.Kind != backup.PathKindRegularFile {
+		if err != nil || !info.Mode().IsRegular() {
+			return nil // the edit itself reports what it cannot read
+		}
 		return fmt.Errorf("refusing to edit %q: %q changed after the backup, which recorded no content for it; run uninstall again", target, op.path)
 	}
 	want := op.path

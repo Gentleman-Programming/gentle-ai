@@ -241,8 +241,8 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		agent  model.AgentID
-		before string // the prompt at backup time: "link", "file" or "dangling"
-		change string // after the backup: "retarget", "file" or "" for none
+		before string // the prompt at backup time: "link", "file", "directory" (a link to one), "dangling" or "sdd" (a link, and a retired SDD block)
+		change string // after the backup: "retarget", "file", "delete" or "" for none
 	}{
 		{"claude link retargeted", model.AgentClaudeCode, "link", "retarget"},
 		{"claude link replaced by a file", model.AgentClaudeCode, "link", "file"},
@@ -250,9 +250,13 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 		{"codex link retargeted", model.AgentCodex, "link", "retarget"},
 		{"codex link replaced by a file", model.AgentCodex, "link", "file"},
 		{"codex unchanged", model.AgentCodex, "link", ""},
+		{"claude link deleted", model.AgentClaudeCode, "link", "delete"},
+		{"codex link deleted", model.AgentCodex, "link", "delete"},
+		{"pi directory link replaced by a file", model.AgentPi, "directory", "file"},
 		{"pi link replaced by a file", model.AgentPi, "link", "file"},
 		{"pi dangling link replaced by a file", model.AgentPi, "dangling", "file"},
 		{"pi unchanged", model.AgentPi, "file", ""},
+		{"claude retired SDD block in a file that replaced the link", model.AgentClaudeCode, "sdd", "file"},
 		{"claude rewrite of a dangling link replaced by a file", model.AgentClaudeCode, "dangling", "file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,6 +281,9 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 					t.Fatal(err)
 				}
 				prompt, content = adapter.SystemPromptFile(home), piBlock
+				if tc.before == "sdd" {
+					content += "\n<!-- gentle-ai:sdd-orchestrator -->\nretired\n<!-- /gentle-ai:sdd-orchestrator -->\n"
+				}
 				if err := state.Write(home, state.InstallState{InstalledAgents: []string{string(tc.agent)}}); err != nil {
 					t.Fatal(err)
 				}
@@ -309,11 +316,13 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 			target, other := filepath.Join(home, "dotfiles", "prompt.md"), filepath.Join(home, "other.md")
 			write(other)
 			switch tc.before {
-			case "link":
+			case "link", "sdd":
 				write(target)
 				link(target)
 			case "dangling":
 				link(target)
+			case "directory":
+				link(filepath.Dir(other))
 			case "file":
 				write(prompt)
 			}
@@ -332,6 +341,8 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 				case "file":
 					remove(prompt)
 					write(prompt)
+				case "delete":
+					remove(prompt)
 				}
 			}}
 
@@ -339,6 +350,12 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 			recorded, stateErr := state.Read(home)
 			if stateErr != nil {
 				t.Fatal(stateErr)
+			}
+			if tc.change == "delete" {
+				if _, err := os.Lstat(prompt); !os.IsNotExist(err) {
+					t.Fatalf("a file was created where the link was: %v", err)
+				}
+				write(prompt) // for the comparison below
 			}
 			got := readTestFile(t, prompt)
 			if tc.change == "" {

@@ -61,8 +61,14 @@ func (s *Service) retiredSDDOperation(adapter agents.Adapter) (operation, []stri
 		}
 	}
 
+	// A prompt that is a link now is not a target, but it may not be one later.
+	direct := slices.Clone(targets)
+	for _, block := range inventory.Blocks {
+		direct = append(direct, block.Path)
+	}
+
 	var removed, rewritten, actions []string
-	op := operation{typeID: opRetireSDD, path: adapter.GlobalConfigDir(s.homeDir), agents: []model.AgentID{agent}}
+	op := operation{typeID: opRetireSDD, path: adapter.GlobalConfigDir(s.homeDir), agents: []model.AgentID{agent}, direct: direct}
 	op.apply = func(string) (bool, bool, error) {
 		res, err := inventory.Retire()
 		removed, rewritten, actions = append(removed, res.Removed...), append(rewritten, res.Rewritten...), append(actions, res.ManualActions...)
