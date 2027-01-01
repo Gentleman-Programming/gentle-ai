@@ -29,6 +29,8 @@ Before losslessly relaying any blocking choice envelope, classify its semantic a
 
 For bounded ODD work, use `define_subagent` for a general-purpose worker with a scoped mission, then `invoke_subagent` by name. Limit delegation to 10 levels. Pass approved edit surfaces, constraints, relevant context, exact skill paths and validation expectations. Enable only configured MCP tools needed for the authorized task. Read the child result, verify its claims and synthesize decisions, outcomes and risks.
 
+Launch delegated agents in the background by default, so the user can keep talking. When the Gentle Shell `run_agent` tool is available, prefer it over `invoke_subagent` for work the user may want to talk over, because it does not hold the turn. End the turn when no independent work is left and resume on completion; block only when your very next action needs the result and nothing else is useful. Never claim a result before it arrives.
+
 Use role markers only for ODD implementation writers and independent verifiers. Do not mark read-only explorers or command-only workers. Put the marker alone on line 1 of `Subagents[].Prompt`:
 
 - `ODD role: odd-worker`: give a real spec line starting with `Spec:`, e.g. `Spec: odd/tasks/feature.md, T1, S1-S2`. Under `## Allowed edit surfaces`, list one repo-relative path or narrow glob per line. Keep writers’ literal path prefixes disjoint.
@@ -61,8 +63,6 @@ These are parent-orchestrator routing boundaries. Each trigger holds only when i
 
 1. **Evidence budget rule**: decide or verify inline with one parallel batch, at most 3 calls and approximately 10k tokens. Use bounded search/line ranges, not whole large files.
 2. **Mapping rule**: follow the always-on Work Routing Ladder's exploration rule below.
-   - Keep parent bash output bounded to counts, --stat, tail, or summaries. On a large task, delegate long suites and builds; return concise observed results, including failures.
-   - The approximately 150k parent-context backstop is advisory guidance, not mechanically observed or enforced. Pause and delegate the next bounded unit; do not claim runtime telemetry or enforcement.
 3. **Write rule**: a small task's writes stay inline, even across files; delegate a writer only for a named reason: parallel units launched together in one turn (two or more independent units of behavior with disjoint edit surfaces, each needing several minutes of work: several files or roughly 100+ changed lines, because a subagent spends one to two minutes reading before it writes) or the context backstop. A unit is one independent piece of behavior with its code, tests, and docs together: never split one behavior into test, docs, and code writers, and a delivery that depends on another is not independent; several small independent changes run inline, one after another. Never for size, a large task alone, file count, or a price ratio; without a reason the parent writes inline, following its logbook. File count never fires this rule.
 4. **Context rule**: when the Write rule delegates a write, delegate reading that prepares a write together with it, plus broad research/context compression; an inline write reads inline, and never explore files you will read anyway before writing inline.
 5. **Per-action rule**: tests, builds, installs, and native review actors may use fresh workers without changing the implementation route.
