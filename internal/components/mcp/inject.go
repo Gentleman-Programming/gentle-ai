@@ -81,7 +81,11 @@ func injectTOMLFile(homeDir string, adapter agents.Adapter) (InjectionResult, er
 	}
 	configPath := adapter.MCPConfigPath(homeDir, "context7")
 
-	existingBytes, err := osReadFile(configPath)
+	target, err := filemerge.ResolveManagedPath(homeDir, configPath)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	existingBytes, err := osReadFile(target)
 	if err != nil {
 		return InjectionResult{}, fmt.Errorf("read TOML config %q: %w", configPath, err)
 	}
@@ -96,7 +100,7 @@ func injectTOMLFile(homeDir string, adapter agents.Adapter) (InjectionResult, er
 	existing := string(existingBytes)
 	updated := filemerge.UpsertCodexRemoteMCPServerBlock(existing, "context7", "https://mcp.context7.com/mcp")
 
-	writeResult, err := filemerge.WriteFileAtomic(configPath, []byte(updated), 0o644)
+	writeResult, err := filemerge.WriteFileAtomic(target, []byte(updated), 0o644)
 	if err != nil {
 		return InjectionResult{}, fmt.Errorf("write TOML config %q: %w", configPath, err)
 	}
@@ -111,7 +115,11 @@ func injectTOMLFile(homeDir string, adapter agents.Adapter) (InjectionResult, er
 func injectYAMLFile(homeDir string, adapter agents.Adapter) (InjectionResult, error) {
 	configPath := adapter.MCPConfigPath(homeDir, "context7")
 
-	raw, err := os.ReadFile(configPath)
+	target, err := filemerge.ResolveManagedPath(homeDir, configPath)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	raw, err := os.ReadFile(target)
 	var existingBytes []byte
 	switch {
 	case err == nil:
@@ -132,7 +140,7 @@ func injectYAMLFile(homeDir string, adapter agents.Adapter) (InjectionResult, er
 	existing := string(existingBytes)
 	updated := filemerge.UpsertHermesContext7Block(existing)
 
-	writeResult, err := filemerge.WriteFileAtomic(configPath, []byte(updated), 0o644)
+	writeResult, err := filemerge.WriteFileAtomic(target, []byte(updated), 0o644)
 	if err != nil {
 		return InjectionResult{}, fmt.Errorf("write YAML config %q: %w", configPath, err)
 	}
@@ -143,14 +151,18 @@ func injectYAMLFile(homeDir string, adapter agents.Adapter) (InjectionResult, er
 // injectSeparateFile writes a standalone JSON file per MCP server.
 func injectSeparateFile(homeDir string, adapter agents.Adapter) (InjectionResult, error) {
 	path := adapter.MCPConfigPath(homeDir, "context7")
-	base, err := osReadFile(path)
+	target, err := filemerge.ResolveManagedPath(homeDir, path)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	base, err := osReadFile(target)
 	if err != nil {
 		return InjectionResult{}, err
 	}
 	if entry, parseErr := filemerge.UnmarshalJSONObject(base); len(base) > 0 && (parseErr != nil || !isManagedContext7Entry(entry)) {
 		return InjectionResult{Files: []string{path}}, nil
 	}
-	writeResult, err := filemerge.WriteFileAtomic(path, DefaultContext7ServerJSON(), 0o644)
+	writeResult, err := filemerge.WriteFileAtomic(target, DefaultContext7ServerJSON(), 0o644)
 	if err != nil {
 		return InjectionResult{}, err
 	}
@@ -168,25 +180,37 @@ func injectMergeIntoSettings(homeDir string, adapter agents.Adapter, selectedSet
 		return InjectionResult{}, nil
 	}
 
-	overlay := DefaultContext7OverlayJSON()
-	if adapter.Agent() == model.AgentOpenCode || adapter.Agent() == model.AgentKilocode {
+	// Only OpenCode settings refuse links, so they are never resolved here.
+	if adapter.Agent() == model.AgentOpenCode {
 		return injectOpenCodeMergeIntoSettings(settingsPath, adapter.Agent())
 	}
-	if adapter.Agent() == model.AgentOpenClaw {
-		return injectOpenClawMergeIntoSettings(settingsPath)
-	}
-
-	settingsWrite, err := mergeJSONFile(settingsPath, overlay)
+	target, err := filemerge.ResolveManagedPath(homeDir, settingsPath)
 	if err != nil {
 		return InjectionResult{}, err
 	}
 
-	return InjectionResult{Changed: settingsWrite.Changed, Files: []string{settingsPath}}, nil
+	var result InjectionResult
+	switch adapter.Agent() {
+	case model.AgentKilocode:
+		result, err = injectOpenCodeMergeIntoSettings(target, adapter.Agent())
+	case model.AgentOpenClaw:
+		result, err = injectOpenClawMergeIntoSettings(target)
+	default:
+		var write filemerge.WriteResult
+		write, err = mergeJSONFile(target, DefaultContext7OverlayJSON())
+		result.Changed = write.Changed
+	}
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	// Report the configured path, not the file a link resolved to.
+	result.Files = []string{settingsPath}
+	return result, nil
 }
 
 // injectOpenCodeMergeIntoSettings serves OpenCode and its Kilocode fork. Only
 // OpenCode settings refuse symlinked, non-regular or locked files; Kilocode
-// keeps the shared writer behavior.
+// arrives with its link already resolved.
 func injectOpenCodeMergeIntoSettings(settingsPath string, agent model.AgentID) (InjectionResult, error) {
 	if agent == model.AgentOpenCode {
 		if err := filemerge.RefuseLockedSettingsFile(settingsPath); err != nil {
@@ -303,7 +327,7 @@ func injectClaudeUserConfig(homeDir string, adapter agents.Adapter) (InjectionRe
 	// Best-effort: the block is inert, so a settings.json that cannot be
 	// rewritten must not fail the injection that already succeeded above.
 	settingsPath := adapter.SettingsPath(homeDir)
-	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(settingsPath); cleanupErr == nil && settingsChanged {
+	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(homeDir, settingsPath); cleanupErr == nil && settingsChanged {
 		changed = true
 		files = append(files, settingsPath)
 	}
@@ -320,7 +344,11 @@ func injectClaudeUserConfig(homeDir string, adapter agents.Adapter) (InjectionRe
 // discovery (issue #2213).
 func injectClaudeWorkspaceMCPJSON(workspaceDir string, adapter agents.Adapter) (InjectionResult, error) {
 	mcpPath := filepath.Join(workspaceDir, ".mcp.json")
-	mcpWrite, err := mergeJSONFile(mcpPath, DefaultContext7OverlayJSON())
+	target, err := filemerge.ResolveManagedPath(workspaceDir, mcpPath)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	mcpWrite, err := mergeJSONFile(target, DefaultContext7OverlayJSON())
 	if err != nil {
 		return InjectionResult{}, fmt.Errorf("merge context7 into %q: %w", mcpPath, err)
 	}
@@ -329,7 +357,7 @@ func injectClaudeWorkspaceMCPJSON(workspaceDir string, adapter agents.Adapter) (
 	files := []string{mcpPath}
 	// Best-effort cleanup of the inert settings.json block the legacy path wrote.
 	settingsPath := adapter.SettingsPath(workspaceDir)
-	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(settingsPath); cleanupErr == nil && settingsChanged {
+	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(workspaceDir, settingsPath); cleanupErr == nil && settingsChanged {
 		changed = true
 		files = append(files, settingsPath)
 	}
@@ -355,19 +383,23 @@ func isManagedContext7Entry(entry any) bool {
 
 // removeInertSettingsMCPServers removes an inert, managed-only settings block.
 // Unparsable settings and customized entries are left untouched.
-func removeInertSettingsMCPServers(settingsPath string) (bool, error) {
+func removeInertSettingsMCPServers(root, settingsPath string) (bool, error) {
 	if settingsPath == "" {
 		return false, nil
 	}
-	raw, err := osReadFile(settingsPath)
+	target, err := filemerge.ResolveManagedPath(root, settingsPath)
 	if err != nil {
 		return false, err
 	}
-	root, err := filemerge.UnmarshalJSONObject(raw)
+	raw, err := osReadFile(target)
+	if err != nil {
+		return false, err
+	}
+	settings, err := filemerge.UnmarshalJSONObject(raw)
 	if err != nil {
 		return false, nil
 	}
-	servers, ok := root["mcpServers"].(map[string]any)
+	servers, ok := settings["mcpServers"].(map[string]any)
 	if !ok || len(servers) != 1 {
 		return false, nil
 	}
@@ -375,14 +407,14 @@ func removeInertSettingsMCPServers(settingsPath string) (bool, error) {
 	if !ok || !isManagedContext7Entry(entry) {
 		return false, nil
 	}
-	delete(root, "mcpServers")
+	delete(settings, "mcpServers")
 
-	encoded, err := json.MarshalIndent(root, "", "  ")
+	encoded, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return false, fmt.Errorf("marshal cleaned settings json: %w", err)
 	}
 
-	writeResult, err := filemerge.WriteFileAtomic(settingsPath, append(encoded, '\n'), filemerge.ExistingFileMode(settingsPath, 0o644))
+	writeResult, err := filemerge.WriteFileAtomic(target, append(encoded, '\n'), filemerge.ExistingFileMode(target, 0o644))
 	if err != nil {
 		return false, err
 	}
@@ -409,7 +441,11 @@ func injectMCPConfigFile(homeDir string, adapter agents.Adapter) (InjectionResul
 	}
 
 	// For mcp.json pattern, merge the server config as a named entry.
-	settingsWrite, err := mergeJSONFile(path, overlay)
+	target, err := filemerge.ResolveManagedPath(homeDir, path)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	settingsWrite, err := mergeJSONFile(target, overlay)
 	if err != nil {
 		return InjectionResult{}, err
 	}

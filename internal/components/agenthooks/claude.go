@@ -29,7 +29,11 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 		return Result{}, nil
 	}
 	var data []byte
-	info, err := os.Lstat(path)
+	target, err := filemerge.ResolveManagedPath(homeDir, path)
+	if err != nil {
+		return Result{}, err
+	}
+	info, err := os.Lstat(target)
 	if err != nil && !os.IsNotExist(err) {
 		return Result{}, err
 	}
@@ -37,7 +41,7 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 		if !info.Mode().IsRegular() {
 			return Result{}, fmt.Errorf("hook settings %q is not a regular file", path)
 		}
-		if data, err = os.ReadFile(path); err != nil {
+		if data, err = os.ReadFile(target); err != nil {
 			return Result{}, err
 		}
 	}
@@ -135,7 +139,7 @@ func installClaudeHooks(homeDir string, adapter agents.Adapter, global bool) (Re
 	if err != nil {
 		return Result{}, fmt.Errorf("rewrite Claude settings %q: %w", path, err)
 	}
-	wr, err := filemerge.WriteFileAtomic(path, out, 0644)
+	wr, err := filemerge.WriteFileAtomic(target, out, 0644)
 	if err != nil {
 		return Result{}, err
 	}

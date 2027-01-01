@@ -352,9 +352,9 @@ func TestInjectAtPathRefusesSymlinkWithoutChangingLinkOrTarget(t *testing.T) {
 	}
 }
 
-// The selected-settings refusal is OpenCode-only; other agents keep the base
-// writer behavior for a dotfiles-managed (symlinked) settings file.
-func TestInjectNonOpenCodeSymlinkedSettingsKeepBaseWriterBehavior(t *testing.T) {
+// The selected-settings refusal is OpenCode-only; other agents follow a
+// dotfiles-managed (symlinked) settings file inside home (#306).
+func TestInjectNonOpenCodeSymlinkedSettingsFollowLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := claudeAdapter()
 	settings := adapter.SettingsPath(home)
@@ -374,14 +374,14 @@ func TestInjectNonOpenCodeSymlinkedSettingsKeepBaseWriterBehavior(t *testing.T) 
 	}
 
 	result, err := Inject(home, adapter)
-	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
-		t.Fatalf("Inject() = %#v, %v; want base writer symlink error, not the OpenCode refusal", result, err)
+	if err != nil || !result.Changed || len(result.Files) != 1 || result.Files[0] != settings {
+		t.Fatalf("Inject() = %#v, %v; want %q changed", result, err, settings)
 	}
 	if link, err := os.Readlink(settings); err != nil || link != target {
 		t.Fatalf("settings symlink changed: %q, %v", link, err)
 	}
-	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, before) {
-		t.Fatalf("target bytes = %q, %v; want %q", got, err, before)
+	if got, err := os.ReadFile(target); err != nil || bytes.Equal(got, before) {
+		t.Fatalf("target not updated: %q, %v", got, err)
 	}
 }
 

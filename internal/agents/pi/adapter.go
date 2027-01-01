@@ -346,7 +346,11 @@ func (a *Adapter) PrepareInstall(profile system.PlatformProfile, homeDir string,
 	}
 	if !reflect.DeepEqual(settings["packages"], packages) {
 		settings["packages"] = packages
-		if _, err := writePiJSONObject(path, settings); err != nil {
+		target, err := filemerge.ResolveManagedPath(homeDir, path)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := writePiJSONObject(target, settings); err != nil {
 			return nil, err
 		}
 	}
@@ -545,6 +549,8 @@ func (a *Adapter) ProvisionEngramMCP(homeDir string) (bool, []string, error) {
 	// (package-manager.ts:2033), not under GlobalConfigDir's ~/.pi root.
 	npmPackagePath := filepath.Join(AgentConfigPath(homeDir), piNPMDirectory, piNPMPackageFile)
 
+	mcpPath := a.MCPConfigPath(homeDir, "")
+
 	var paths []string
 	for _, step := range []struct {
 		path  string
@@ -552,9 +558,15 @@ func (a *Adapter) ProvisionEngramMCP(homeDir string) (bool, []string, error) {
 	}{
 		{settingsPath, prunePiSettingsFile},
 		{npmPackagePath, prunePiNPMPackageFile},
-		{a.MCPConfigPath(homeDir, ""), migratePiMCPAdapterServers},
+		{mcpPath, func(target string) (filemerge.WriteResult, error) {
+			return migratePiMCPAdapterServers(target, filepath.Join(filepath.Dir(mcpPath), piMCPAdapterConfigFile))
+		}},
 	} {
-		write, err := step.apply(step.path)
+		target, err := filemerge.ResolveManagedPath(homeDir, step.path)
+		if err != nil {
+			return false, nil, err
+		}
+		write, err := step.apply(target)
 		if err != nil {
 			return false, nil, err
 		}
@@ -608,13 +620,13 @@ func prunePiNPMPackageFile(path string) (filemerge.WriteResult, error) {
 }
 
 // migratePiMCPAdapterServers copies into the mcp.json at path every server of
-// a sibling mcp-adapter.json that mcp.json lacks, preserving every other key.
+// the legacyPath mcp-adapter.json that mcp.json lacks, preserving every other key.
 // It never adds a server of its own: Pi Engram is native-only (gentle-engram),
 // so an engram entry appears only when the user kept one in mcp-adapter.json.
 // With nothing to migrate it reads and writes nothing, so mcp.json is created
 // only to hold migrated servers.
-func migratePiMCPAdapterServers(path string) (filemerge.WriteResult, error) {
-	legacy, legacyExists, err := readExistingPiJSONObject(filepath.Join(filepath.Dir(path), piMCPAdapterConfigFile))
+func migratePiMCPAdapterServers(path, legacyPath string) (filemerge.WriteResult, error) {
+	legacy, legacyExists, err := readExistingPiJSONObject(legacyPath)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}

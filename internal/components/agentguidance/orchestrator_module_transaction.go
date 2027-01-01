@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/mutationjournal"
 )
 
@@ -44,19 +45,34 @@ func commitOrchestratorCoreAt(configDir, corePath string, merge guidanceMerge, m
 	return commitObservedOrchestratorCoreAt(configDir, corePath, merge, modules, func() error { return nil })
 }
 
+// commitLinkedOrchestratorCoreAt is commitOrchestratorCoreAt for a core that may
+// be a symlink to a regular file inside root. The transaction captures,
+// compares, publishes and restores the resolved file, so the link survives; the
+// modules stay under configDir.
+func commitLinkedOrchestratorCoreAt(root, configDir, corePath string, merge guidanceMerge, modules []orchestratorModule) (Result, error) {
+	target, err := filemerge.ResolveManagedPath(root, corePath)
+	if err != nil {
+		return Result{}, err
+	}
+	return commitPreparedOrchestratorCoreAt(configDir, corePath, target, merge, func() (*orchestratorModuleInstall, error) {
+		return prepareOrchestratorModuleInstall(configDir, modules)
+	}, func() error { return nil })
+}
+
 // commitObservedOrchestratorCoreAt calls published right after the core write
 // and before finalize; an error from it is handled like a core write that
 // failed after publication, so tests can drive the rollback.
 func commitObservedOrchestratorCoreAt(configDir, corePath string, merge guidanceMerge, modules []orchestratorModule, published func() error) (Result, error) {
-	return commitPreparedOrchestratorCoreAt(configDir, corePath, merge, func() (*orchestratorModuleInstall, error) {
+	return commitPreparedOrchestratorCoreAt(configDir, corePath, corePath, merge, func() (*orchestratorModuleInstall, error) {
 		return prepareOrchestratorModuleInstall(configDir, modules)
 	}, published)
 }
 
 // commitPreparedOrchestratorCoreAt is the transaction itself. prepare plans the
 // module side once the core is captured: an install, or the removal that
-// retires the pilot behind a monolithic core.
-func commitPreparedOrchestratorCoreAt(configDir, corePath string, merge guidanceMerge, prepare func() (*orchestratorModuleInstall, error), published func() error) (Result, error) {
+// retires the pilot behind a monolithic core. coreTarget is the file corePath
+// resolves to: corePath itself unless the caller resolved a link.
+func commitPreparedOrchestratorCoreAt(configDir, corePath, coreTarget string, merge guidanceMerge, prepare func() (*orchestratorModuleInstall, error), published func() error) (Result, error) {
 	if !filepath.IsAbs(configDir) {
 		return Result{}, fmt.Errorf("orchestrator core config directory %q is not absolute", configDir)
 	}
@@ -64,10 +80,13 @@ func commitPreparedOrchestratorCoreAt(configDir, corePath string, merge guidance
 		return Result{}, fmt.Errorf("orchestrator core path %q is outside config directory %q", corePath, configDir)
 	}
 	core := mutationjournal.New(configDir)
-	if err := core.Capture(corePath); err != nil {
+	if coreTarget != corePath {
+		core = mutationjournal.New(filepath.Dir(coreTarget))
+	}
+	if err := core.Capture(coreTarget); err != nil {
 		return Result{}, fmt.Errorf("capture orchestrator core: %w", err)
 	}
-	before := core.OwnedFile(corePath, "", false, false).Before
+	before := core.OwnedFile(coreTarget, "", false, false).Before
 	existing := ""
 	if before != nil {
 		existing = *before
@@ -98,7 +117,7 @@ func commitPreparedOrchestratorCoreAt(configDir, corePath string, merge guidance
 	if err := install.stage(); err != nil {
 		return rollback(err)
 	}
-	if _, err := core.WriteWithMode(corePath, []byte(merged), 0o644); err != nil {
+	if _, err := core.WriteWithMode(coreTarget, []byte(merged), 0o644); err != nil {
 		return rollback(fmt.Errorf("publish orchestrator core: %w", err))
 	}
 	if err := published(); err != nil {

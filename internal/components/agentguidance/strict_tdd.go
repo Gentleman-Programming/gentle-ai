@@ -87,7 +87,11 @@ func InjectStrictTDDWithOptions(targetDir string, agent model.AgentID, enabled b
 	if path == "" {
 		return Result{}, nil
 	}
-	current, err := os.ReadFile(path)
+	target, err := filemerge.ResolveManagedPath(targetDir, path)
+	if err != nil {
+		return Result{}, err
+	}
+	current, err := os.ReadFile(target)
 	if err != nil && !os.IsNotExist(err) {
 		return Result{}, err
 	}
@@ -122,7 +126,7 @@ func InjectStrictTDDWithOptions(targetDir string, agent model.AgentID, enabled b
 	if updated == string(current) {
 		return Result{}, nil
 	}
-	written, err := filemerge.WriteFileAtomic(path, []byte(updated), 0o644)
+	written, err := filemerge.WriteFileAtomic(target, []byte(updated), 0o644)
 	if err != nil {
 		return Result{}, err
 	}

@@ -1693,7 +1693,7 @@ func TestMergeJSONFilePreservesExistingModeOnRewrite(t *testing.T) {
 	}
 }
 
-func TestKilocodeSymlinkedContext7SettingsKeepBaseWriterBehavior(t *testing.T) {
+func TestKilocodeSymlinkedContext7SettingsFollowLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := kilocodeAdapter()
 	settings := adapter.SettingsPath(home)
@@ -1712,14 +1712,14 @@ func TestKilocodeSymlinkedContext7SettingsKeepBaseWriterBehavior(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	_, err := Inject(home, home, adapter)
-	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
-		t.Fatalf("Inject(kilocode) error = %v; want base writer symlink error, not the OpenCode refusal", err)
+	result, err := Inject(home, home, adapter)
+	if err != nil || !result.Changed || len(result.Files) != 1 || result.Files[0] != settings {
+		t.Fatalf("Inject(kilocode) = %+v, %v; want %q changed", result, err, settings)
 	}
 	if link, err := os.Readlink(settings); err != nil || link != target {
 		t.Fatalf("settings symlink changed: %q, %v", link, err)
 	}
-	if got, err := os.ReadFile(target); err != nil || string(got) != string(original) {
-		t.Fatalf("settings target changed: %q, %v", got, err)
+	if got, err := os.ReadFile(target); err != nil || !strings.Contains(string(got), "context7") {
+		t.Fatalf("settings target not updated: %q, %v", got, err)
 	}
 }

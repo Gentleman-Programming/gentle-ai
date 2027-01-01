@@ -123,13 +123,26 @@ func agentOverlay(id model.AgentID) []byte {
 }
 
 func Inject(homeDir string, adapter agents.Adapter) (InjectionResult, error) {
-	return InjectAtPath(TargetPath(homeDir, adapter), adapter)
+	settingsPath := TargetPath(homeDir, adapter)
+	if settingsPath == "" || adapter.Agent() == model.AgentOpenCode {
+		return InjectAtPath(settingsPath, adapter)
+	}
+	target, err := filemerge.ResolveManagedPath(homeDir, settingsPath)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	result, err := InjectAtPath(target, adapter)
+	// Report the configured path, not the file a link resolved to.
+	if len(result.Files) > 0 {
+		result.Files = []string{settingsPath}
+	}
+	return result, err
 }
 
 // InjectAtPath writes the permission overlay to the caller-selected settings
 // path while preserving each adapter's permission capability check. Only the
 // OpenCode selected settings refuse symlinked, non-regular or locked files;
-// other agents keep the shared writer behavior.
+// other agents use Inject, which follows links inside homeDir.
 func InjectAtPath(settingsPath string, adapter agents.Adapter) (InjectionResult, error) {
 	if settingsPath == "" {
 		return InjectionResult{}, nil

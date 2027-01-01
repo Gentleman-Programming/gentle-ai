@@ -1,0 +1,79 @@
+package uninstall
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func linkedFile(t *testing.T, target, link, content string) {
+	t.Helper()
+	for _, dir := range []string{filepath.Dir(target), filepath.Dir(link)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+// Issue #306: uninstall cleans the file behind a symlinked config and keeps the
+// link usable even when nothing but managed content was in it.
+func TestUninstallRewritesThroughSymlink(t *testing.T) {
+	const section = "<!-- gentle-ai:persona -->\nmanaged\n<!-- /gentle-ai:persona -->\n"
+	markdown := func(path string) operation {
+		return rewriteMarkdownFile(path, func(content string) (string, bool) { return removeMarkdownSections(content, "persona") })
+	}
+	settings := func(path string) operation { return rewriteJSONFile(path, jsonPath{"outputStyle"}) }
+	for _, tc := range []struct {
+		name, content, want string
+		op                  func(string) operation
+	}{
+		{"keeps.md", "# mine\n\n" + section, "# mine", markdown},
+		{"empties.md", section, "", markdown},
+		{"empties.json", `{"outputStyle":"Neutral"}`, "{}", settings},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			target := filepath.Join(home, "dotfiles", tc.name)
+			link := filepath.Join(home, ".claude", tc.name)
+			linkedFile(t, target, link, tc.content)
+			svc := &Service{homeDir: home, workspaceDir: t.TempDir()}
+			changed, removed, err := svc.applyOperation(tc.op(link))
+			if err != nil || !changed || removed {
+				t.Fatalf("apply = %v, %v, %v; want changed and not removed", changed, removed, err)
+			}
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Fatalf("link = %q, %v", got, err)
+			}
+			if got, err := os.ReadFile(target); err != nil || strings.TrimSpace(string(got)) != tc.want {
+				t.Fatalf("target = %q, %v; want %q", got, err, tc.want)
+			}
+			if info, err := os.Stat(target); err != nil || filepath.Separator == '/' && info.Mode().Perm() != 0o600 {
+				t.Fatalf("target mode = %v, %v; want 0600", info, err)
+			}
+		})
+	}
+}
+
+// A link committed to a project must not reach the user's home files.
+func TestUninstallRefusesWorkspaceSymlinkIntoHome(t *testing.T) {
+	home := t.TempDir()
+	workspace := filepath.Join(home, "work", "repo")
+	target := filepath.Join(home, ".private.json")
+	link := filepath.Join(workspace, ".mcp.json")
+	const content = `{"outputStyle":"Neutral"}`
+	linkedFile(t, target, link, content)
+	svc := &Service{homeDir: home, workspaceDir: workspace}
+	if _, _, err := svc.applyOperation(rewriteJSONFile(link, jsonPath{"outputStyle"})); err == nil || !strings.Contains(err.Error(), "is outside") {
+		t.Fatalf("error = %v; want containment refusal", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != content {
+		t.Fatalf("target changed: %q, %v", got, err)
+	}
+}

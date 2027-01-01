@@ -105,7 +105,11 @@ func Inject(homeDir string, adapter agents.Adapter) (InjectionResult, error) {
 		return ensureSettingsFile(settingsPath)
 	}
 
-	return injectSettings(settingsPath, themeOverlayJSON)
+	target, err := filemerge.ResolveManagedPath(homeDir, settingsPath)
+	if err != nil {
+		return InjectionResult{}, err
+	}
+	return injectSettings(settingsPath, target, themeOverlayJSON)
 }
 
 // ensureSettingsFile honors the sync contract that an adapter's settings file
@@ -122,13 +126,13 @@ func ensureSettingsFile(settingsPath string) (InjectionResult, error) {
 		return InjectionResult{}, fmt.Errorf("stat settings file %q: %w", settingsPath, err)
 	}
 
-	return injectSettings(settingsPath, noThemeOverlayJSON)
+	return injectSettings(settingsPath, settingsPath, noThemeOverlayJSON)
 }
 
 // InjectAtPath writes the theme to a caller-selected settings file. OpenCode
 // callers pass the effective JSON/JSONC path and get a refusal for symlinked,
-// non-regular or locked files; other adapters use Inject and keep the shared
-// writer behavior.
+// non-regular or locked files; other adapters use Inject, which follows links
+// inside homeDir.
 func InjectAtPath(settingsPath string) (InjectionResult, error) {
 	if settingsPath == "" {
 		return InjectionResult{}, nil
@@ -136,15 +140,17 @@ func InjectAtPath(settingsPath string) (InjectionResult, error) {
 	if err := filemerge.RefuseLockedSettingsFile(settingsPath); err != nil {
 		return InjectionResult{}, err
 	}
-	return injectSettings(settingsPath, themeOverlayJSON)
+	return injectSettings(settingsPath, settingsPath, themeOverlayJSON)
 }
 
-func injectSettings(settingsPath string, overlay []byte) (InjectionResult, error) {
+// injectSettings merges overlay into target, the file settingsPath resolves to,
+// and reports settingsPath.
+func injectSettings(settingsPath, target string, overlay []byte) (InjectionResult, error) {
 	if settingsPath == "" {
 		return InjectionResult{}, nil
 	}
 
-	writeResult, err := mergeJSONFile(settingsPath, overlay)
+	writeResult, err := mergeJSONFile(target, overlay)
 	if err != nil {
 		return InjectionResult{}, err
 	}
@@ -175,7 +181,11 @@ func InjectVisualThemes(homeDir string, adapter agents.Adapter) (InjectionResult
 			return InjectionResult{}, fmt.Errorf("marshal visual theme %q: %w", filepath.Base(path), err)
 		}
 		content = append(content, '\n')
-		writeResult, err := filemerge.WriteFileAtomic(path, content, 0o644)
+		target, err := filemerge.ResolveManagedPath(homeDir, path)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		writeResult, err := filemerge.WriteFileAtomic(target, content, 0o644)
 		if err != nil {
 			return InjectionResult{}, err
 		}

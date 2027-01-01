@@ -788,7 +788,7 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	}
 
 	for _, op := range p.operations {
-		changed, removed, err := op.apply(op.path)
+		changed, removed, err := s.applyOperation(op)
 		if op.report != nil {
 			op.report(&result)
 		}
@@ -1625,6 +1625,47 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 
 // rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
 // text, whose line endings may be mixed, so mutate must not normalize them.
+// applyOperation runs op. A rewrite of a symlinked config file (a stow or
+// dotfiles layout, issue #306) edits the regular file the link names and keeps
+// the link, provided that file is inside the home or workspace being cleaned.
+func (s *Service) applyOperation(op operation) (changed, removed bool, err error) {
+	if op.typeID != opRewriteFile {
+		return op.apply(op.path)
+	}
+	root := s.homeDir
+	if s.workspaceDir != "" && pathInside(s.workspaceDir, op.path) && !pathInside(s.workspaceDir, s.homeDir) {
+		root = s.workspaceDir
+	}
+	target, err := filemerge.ResolveManagedPath(root, op.path)
+	if err != nil {
+		return false, false, err
+	}
+	if target == op.path {
+		return op.apply(op.path)
+	}
+	mode := filemerge.ExistingFileMode(target, 0o644)
+	changed, removed, err = op.apply(target)
+	if err != nil || !removed {
+		return changed, removed, err
+	}
+	// The cleaned file held only managed content. Deleting it would leave the
+	// user's link dangling, so leave an empty document behind it instead.
+	empty := ""
+	if ext := filepath.Ext(target); ext == ".json" || ext == ".jsonc" {
+		empty = "{}\n"
+	}
+	if _, err := filemerge.WriteFileAtomicMode(target, []byte(empty), mode); err != nil {
+		return true, false, fmt.Errorf("keep symlink target %q: %w", target, err)
+	}
+	return true, false, nil
+}
+
+// pathInside reports whether path is dir or lies lexically inside it.
+func pathInside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)) operation {
 	return operation{
 		typeID: opRewriteFile,

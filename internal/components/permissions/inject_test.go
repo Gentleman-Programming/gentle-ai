@@ -70,9 +70,9 @@ func TestSelectedPermissionsRefuseNestedCommentsAndLockedMode(t *testing.T) {
 	}
 }
 
-// The selected-settings refusal is OpenCode-only; other agents keep the base
-// writer behavior for a dotfiles-managed (symlinked) settings file.
-func TestNonOpenCodeSymlinkedPermissionsKeepBaseWriterBehavior(t *testing.T) {
+// The selected-settings refusal is OpenCode-only; other agents follow a
+// dotfiles-managed (symlinked) settings file inside home (#306).
+func TestNonOpenCodeSymlinkedPermissionsFollowLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := claudeAdapter()
 	settings := TargetPath(home, adapter)
@@ -91,15 +91,15 @@ func TestNonOpenCodeSymlinkedPermissionsKeepBaseWriterBehavior(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	_, err := Inject(home, adapter)
-	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
-		t.Fatalf("Inject() error = %v; want base writer symlink error, not the OpenCode refusal", err)
+	result, err := Inject(home, adapter)
+	if err != nil || !result.Changed || len(result.Files) != 1 || result.Files[0] != settings {
+		t.Fatalf("Inject() = %+v, %v; want %q changed", result, err, settings)
 	}
 	if link, err := os.Readlink(settings); err != nil || link != target {
 		t.Fatalf("settings symlink changed: %q, %v", link, err)
 	}
-	if got, err := os.ReadFile(target); err != nil || string(got) != string(original) {
-		t.Fatalf("settings target changed: %q, %v", got, err)
+	if got, err := os.ReadFile(target); err != nil || !strings.Contains(string(got), "defaultMode") {
+		t.Fatalf("settings target not updated: %q, %v", got, err)
 	}
 }
 

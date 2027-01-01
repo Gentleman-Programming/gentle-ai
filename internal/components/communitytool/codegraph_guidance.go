@@ -185,7 +185,11 @@ func HasManagedCodeGraphGuidance(homeDir string) bool {
 func CleanLegacyCodeGraphGuidance(homeDir string) (GuidanceInjectionResult, error) {
 	result := GuidanceInjectionResult{}
 	for _, path := range CodeGraphGuidancePaths(homeDir) {
-		existing, err := readTextFileOrEmpty(path)
+		target, err := filemerge.ResolveManagedPath(homeDir, path)
+		if err != nil {
+			return result, err
+		}
+		existing, err := readTextFileOrEmpty(target)
 		if err != nil {
 			return result, err
 		}
@@ -194,7 +198,7 @@ func CleanLegacyCodeGraphGuidance(homeDir string) (GuidanceInjectionResult, erro
 			continue
 		}
 
-		writeResult, err := filemerge.WriteFileAtomic(path, []byte(cleaned), 0o644)
+		writeResult, err := filemerge.WriteFileAtomic(target, []byte(cleaned), 0o644)
 		if err != nil {
 			return result, err
 		}
@@ -382,14 +386,18 @@ func injectCodeGraphGuidanceForAgent(homeDir string, adapter agents.Adapter) (st
 		return "", false, nil
 	}
 
-	existing, err := readTextFileOrEmpty(promptPath)
+	target, err := filemerge.ResolveManagedPath(homeDir, promptPath)
+	if err != nil {
+		return "", false, err
+	}
+	existing, err := readTextFileOrEmpty(target)
 	if err != nil {
 		return "", false, err
 	}
 	cleaned := stripLegacyCodeGraphGuidance(existing)
 	updated := filemerge.InjectMarkdownSection(cleaned, codeGraphGuidanceSectionID, CodeGraphGuidanceMarkdown())
 
-	writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+	writeResult, err := filemerge.WriteFileAtomic(target, []byte(updated), 0o644)
 	if err != nil {
 		return "", false, err
 	}
