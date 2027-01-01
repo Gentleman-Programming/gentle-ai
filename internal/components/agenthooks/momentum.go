@@ -25,10 +25,6 @@ func momentumSuffix(agent model.AgentID) string {
 	return " momentum hook --agent " + string(agent)
 }
 
-func installerCommand(agent model.AgentID, path string) string {
-	return hookCommand(path, managedPrefix, momentumSuffix(agent))
-}
-
 func hookCommand(path, prefix, suffix string) string {
 	// Never persist a test runner or go run's temporary executable.
 	name := filepath.Base(path)
