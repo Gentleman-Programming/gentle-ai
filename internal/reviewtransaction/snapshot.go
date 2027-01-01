@@ -1998,9 +1998,12 @@ func runGitCapturedRange(ctx context.Context, repo string, extraEnv []string, st
 // GitConfigIsolationArgs returns Git global options that pin configuration
 // keys able to name a command (fsmonitor, hooks, credential helpers, the SSH
 // command, and the askpass program) and disable transports that run one
-// (ext:: helpers and git://, whose core.gitProxy names a command). Command-line
-// -c entries take precedence over a candidate repository's local .git/config,
-// so those keys cannot run code during review Git invocations (issue #6053).
+// (ext:: helpers and git://, whose core.gitProxy names a command). The
+// protocol allowlist denies every transport name not explicitly listed, so a
+// candidate's remote.<name>.vcs or a url.<helper>::... insteadOf rewrite
+// cannot reach an arbitrary git-remote-<name> helper. Command-line -c entries
+// take precedence over a candidate repository's local .git/config, so those
+// keys cannot run code during review Git invocations (issue #6053).
 // Callers that invoke Git directly against a candidate repository prepend
 // these options before the subcommand. Patch-producing diff calls already pass
 // --no-ext-diff, so a repo-local diff.external driver cannot run there either.
@@ -2013,6 +2016,11 @@ func GitConfigIsolationArgs() []string {
 		"-c", "core.askPass=",
 		"-c", "protocol.ext.allow=never",
 		"-c", "protocol.git.allow=never",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.http.allow=always",
+		"-c", "protocol.https.allow=always",
+		"-c", "protocol.ssh.allow=always",
+		"-c", "protocol.file.allow=always",
 	}
 }
 

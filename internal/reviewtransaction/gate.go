@@ -508,7 +508,13 @@ func reviewRemoteURLAllowed(raw string) bool {
 	if value == "" {
 		return false
 	}
-	if strings.Contains(value, "::") {
+	// A helper transport is `name::address` and has no `://` before the `::`;
+	// a `::` inside an IPv6 host after `scheme://` is not a helper form.
+	if schemeEnd := strings.Index(value, "://"); schemeEnd >= 0 {
+		if strings.Contains(value[:schemeEnd], "::") {
+			return false
+		}
+	} else if strings.Contains(value, "::") {
 		return false
 	}
 	if strings.Contains(value, "://") {

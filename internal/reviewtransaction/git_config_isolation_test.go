@@ -221,6 +221,11 @@ func TestReviewGitInvocationsCarryConfigIsolation(t *testing.T) {
 		"-c", "core.askPass=",
 		"-c", "protocol.ext.allow=never",
 		"-c", "protocol.git.allow=never",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.http.allow=always",
+		"-c", "protocol.https.allow=always",
+		"-c", "protocol.ssh.allow=always",
+		"-c", "protocol.file.allow=always",
 	}
 	if got := GitConfigIsolationArgs(); !reflect.DeepEqual(got, wantPairs) {
 		t.Fatalf("GitConfigIsolationArgs() = %v, want %v", got, wantPairs)
@@ -267,5 +272,70 @@ func TestReviewGitInvocationsCarryConfigIsolation(t *testing.T) {
 	}
 	if !sawCatFile {
 		t.Fatal("expected the direct cat-file probe to be exercised")
+	}
+}
+
+// TestReviewRemoteURLAllowedIPv6Hosts checks the helper:: transport check does
+// not reject valid IPv6 remote URLs, while helper prefixes before `://` stay
+// rejected.
+func TestReviewRemoteURLAllowedIPv6Hosts(t *testing.T) {
+	for _, raw := range []string{
+		"ssh://git@[::1]/repo.git",
+		"https://[2001:db8::1]/repo.git",
+	} {
+		if !reviewRemoteURLAllowed(raw) {
+			t.Errorf("reviewRemoteURLAllowed(%q) = false, want true", raw)
+		}
+	}
+	for _, raw := range []string{
+		"ext::ssh://git@example.com/repo.git",
+		"reviewprobe::any",
+		"git://example.com/repo.git",
+	} {
+		if reviewRemoteURLAllowed(raw) {
+			t.Errorf("reviewRemoteURLAllowed(%q) = true, want false", raw)
+		}
+	}
+}
+
+// TestReviewRemoteQueriesBlockRemoteVCSHelper guards the remote.<name>.vcs and
+// url.<helper>::... insteadOf helper paths: protocol.allow=never with an
+// explicit allowlist must block arbitrary git-remote-<name> helpers even when
+// the configured URL itself passes reviewRemoteURLAllowed.
+func TestReviewRemoteQueriesBlockRemoteVCSHelper(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real git commands")
+	}
+	for _, mode := range []string{"remoteVCS", "insteadOf"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := initSnapshotRepo(t)
+			scratch := t.TempDir()
+			marker := filepath.Join(scratch, mode+".marker")
+			binDir := filepath.Join(scratch, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatalf("MkdirAll(bin): %v", err)
+			}
+			writeCandidateConfigCommandScript(t, binDir, "git-remote-reviewprobe", marker, "0")
+			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			gitSnapshot(t, repo, "remote", "add", "origin", "https://example.invalid/repo.git")
+			if mode == "remoteVCS" {
+				gitSnapshot(t, repo, "config", "--local", "remote.origin.vcs", "reviewprobe")
+			} else {
+				gitSnapshot(t, repo, "config", "--local", "url.reviewprobe::any.insteadOf", "https://example.invalid/")
+			}
+			if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err == nil {
+				t.Fatal("resolveAuthoritativePublicationBase() succeeded with a candidate helper transport")
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Fatal("candidate remote helper ran during review remote query")
+			}
+			// Negative control: without the isolation args the same config runs the helper.
+			unpinned := exec.Command("git", "ls-remote", "--upload-pack=git-upload-pack", "origin", "HEAD")
+			unpinned.Dir = repo
+			_ = unpinned.Run()
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("unpinned git ls-remote did not run the helper: %v", err)
+			}
+		})
 	}
 }
