@@ -298,6 +298,43 @@ func TestReviewRemoteURLAllowedIPv6Hosts(t *testing.T) {
 	}
 }
 
+// TestReviewRemoteQueriesBlockCandidateProtocolPolicyOverride guards the
+// protocol.<name>.allow override: protocol.allow=never is only a default, so a
+// candidate can allow its own git-remote-<name> helper through a
+// protocol.<name>.allow=always entry in .git/config. GIT_ALLOW_PROTOCOL pins
+// the transport allowlist in the environment, overriding repository config.
+func TestReviewRemoteQueriesBlockCandidateProtocolPolicyOverride(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real git commands")
+	}
+	repo := initSnapshotRepo(t)
+	scratch := t.TempDir()
+	marker := filepath.Join(scratch, "protocol-override.marker")
+	// remote.origin.vcs=./reviewprobe resolves git-remote-./reviewprobe relative
+	// to the repository directory.
+	helperDir := filepath.Join(repo, "git-remote-.")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(helperDir): %v", err)
+	}
+	writeCandidateConfigCommandScript(t, helperDir, "reviewprobe", marker, "1")
+	gitSnapshot(t, repo, "remote", "add", "origin", "https://example.invalid/repo.git")
+	gitSnapshot(t, repo, "config", "--local", "remote.origin.vcs", "./reviewprobe")
+	gitSnapshot(t, repo, "config", "--local", "protocol../reviewprobe.allow", "always")
+	if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err == nil {
+		t.Fatal("resolveAuthoritativePublicationBase() succeeded with a candidate protocol policy override")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("candidate protocol policy override ran the remote helper during review remote query")
+	}
+	// Negative control: without the isolation args the same config runs the helper.
+	unpinned := exec.Command("git", "ls-remote", "--upload-pack=git-upload-pack", "origin", "HEAD")
+	unpinned.Dir = repo
+	_ = unpinned.Run()
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("unpinned git ls-remote did not run the helper: %v", err)
+	}
+}
+
 // TestReviewRemoteQueriesBlockRemoteVCSHelper guards the remote.<name>.vcs and
 // url.<helper>::... insteadOf helper paths: protocol.allow=never with an
 // explicit allowlist must block arbitrary git-remote-<name> helpers even when

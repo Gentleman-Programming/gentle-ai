@@ -2186,6 +2186,7 @@ func sanitizedGitEnvironment(environment, extra []string) []string {
 
 func sanitizedGitEnvironmentForRun(environment, extra []string, isolateConfig bool) []string {
 	unsafe := map[string]struct{}{
+		"GIT_ALLOW_PROTOCOL":               {},
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES": {},
 		"GIT_CEILING_DIRECTORIES":          {},
 		"GIT_COMMON_DIR":                   {},
@@ -2230,6 +2231,10 @@ func sanitizedGitEnvironmentForRun(environment, extra []string, isolateConfig bo
 		}
 	}
 	result = append(result, "LC_ALL=C")
+	// GIT_ALLOW_PROTOCOL overrides any protocol.<name>.allow in the candidate's
+	// .git/config, so a remote.<name>.vcs helper cannot allow itself back in
+	// past the protocol.allow=never default in GitConfigIsolationArgs.
+	result = append(result, "GIT_ALLOW_PROTOCOL=https:http:ssh:file")
 	result = append(result, extra...)
 	return result
 }
