@@ -61,6 +61,38 @@ func TestClaudeBudget(t *testing.T) {
 	read(9, `"tool_response":"x"`, `{}`)
 }
 
+func TestParallelDiscoveries(t *testing.T) {
+	isolated(t)
+	claudeEvent(t, prompt, "{}")
+	start := make(chan struct{})
+	results := make(chan string, 4)
+	for i := range 4 {
+		go func() {
+			event := `{"session_id":"private-session",` + fmt.Sprintf(post, i, "Read") + `"tool_response":"ok"}`
+			var out strings.Builder
+			<-start
+			if err := Run([]string{"hook", "--agent", "claude-code"}, strings.NewReader(event), &out); err != nil {
+				t.Error(err)
+			}
+			results <- out.String()
+		}()
+	}
+	close(start)
+	notices := 0
+	for range 4 {
+		switch got := <-results; got {
+		case "{}\n":
+		case `{"hookSpecificOutput":{"additionalContext":"` + budgetMsg + `","hookEventName":"PostToolUse"}}` + "\n":
+			notices++
+		default:
+			t.Errorf("unexpected response: %q", got)
+		}
+	}
+	if notices != 1 {
+		t.Errorf("four concurrent reads produced %d notices, want one", notices)
+	}
+}
+
 func TestClaudeTodo(t *testing.T) {
 	for _, tt := range []struct{ name, create, update, done string }{
 		{"list", `"tool_name":"TodoWrite","tool_input":{"todos":[{"status":"pending"}]}`, `"tool_name":"TodoWrite","tool_input":{"todos":[{"status":"in_progress"}]}`, `"tool_name":"TodoWrite","tool_input":{"todos":[]}`},

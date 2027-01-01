@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/filecoord"
@@ -304,7 +306,15 @@ func withProgress(key string, start bool, advance func(*progress) string) string
 	}
 	slot := key[:3]
 	path := filepath.Join(dir, slot)
-	lease, err := filecoord.Acquire(context.Background(), path, dir)
+	// A single assistant turn can launch several discovery calls together.
+	// Serialize their short updates without holding the host on a stuck writer.
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	lease, err := filecoord.Acquire(ctx, path, dir)
+	for errors.Is(err, filecoord.ErrBusy) && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+		lease, err = filecoord.Acquire(ctx, path, dir)
+	}
 	if err != nil {
 		return ""
 	}
