@@ -458,6 +458,7 @@ func RunReviewBundleExport(args []string, stdout io.Writer) error {
 			}
 			transport, loadErr = compact.ExportTransport()
 		}
+		// guard:population reviewer-dispatch-export-fallback fail-closed: Legacy fallback may cover unreadable compact state, but not historical compatibility refusals or errors on a known tracked record.
 		if errors.Is(loadErr, reviewtransaction.ErrHistoricalCompatReadOnly) || loadErr != nil && record.State.ReviewerDispatch != "" {
 			// A v2-only historical lineage has no legacy chain; the fallback
 			// would surface an unrelated missing-chain error.

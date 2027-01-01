@@ -375,6 +375,7 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 			Note: reviewFullyDegradedCausalAdmissionNote(admitted.Admission),
 		})
 	}
+	// guard:population reviewer-dispatch-input too-loose: Admitted raw input must consume an unissued mark before capture; preflight and rejected input do not count.
 	if !providerExecution && state.ReviewerDispatch == reviewtransaction.ReviewerUnissued {
 		if err := recordReviewDispatch(ctx, store, record, &currentSubject); err != nil {
 			return err

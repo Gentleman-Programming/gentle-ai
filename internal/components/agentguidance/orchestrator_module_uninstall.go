@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
@@ -70,7 +71,11 @@ func retireGlobalModules(homeDir string, agent model.AgentID, contract ReviewCon
 		return Result{}, err
 	}
 	merge := func(existing string) string { return injectOrchestratorSection(existing, monolith) }
-	return commitPreparedOrchestratorCoreAt(configDir, corePath, merge, func() (*orchestratorModuleInstall, error) {
+	target, err := filemerge.ResolveManagedPath(homeDir, corePath)
+	if err != nil {
+		return Result{}, err
+	}
+	return commitPreparedOrchestratorCoreAt(configDir, corePath, target, merge, func() (*orchestratorModuleInstall, error) {
 		return prepareOrchestratorModuleRemoval(configDir)
 	}, func() error { return nil })
 }

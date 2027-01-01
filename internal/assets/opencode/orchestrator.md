@@ -45,7 +45,7 @@ Core principle: **does this inflate the parent context without need?** If yes, u
 | Focused test and suite of the change being made | ✅ once each | — |
 | High-risk change, or long suites, builds, installs, or native review actions of a large task | — | ✅ independent verifier or fresh per-action worker |
 
-Route read-only mapping to the installed `gentle-ai-explore` agent, implementation or command execution to the installed `gentle-ai-worker` agent, and read-only technical verification to the installed `gentle-ai-verify` agent.
+Route read-only mapping to the installed `gentle-ai-explore` agent, implementation or command execution to the installed `gentle-ai-worker` agent, and read-only technical verification to the installed `gentle-ai-verify` agent. Start each implementation prompt with the exact first line `ODD role: odd-worker`. Every writer, including parallel writers, needs a standalone spec line such as `Spec: odd/tasks/search.md, T2, S1-S3` and authorized paths or narrow globs, one per line under `## Allowed edit surfaces`. Do not mark command-only workers or explorers. For `gentle-ai-verify`, provide the spec line or a high-risk item such as `Risk: item 3`.
 
 Keep each delegated writer bounded, with a short synthesized handoff.
 

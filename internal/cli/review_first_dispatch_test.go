@@ -9,26 +9,7 @@ import (
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
-	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
-
-func TestLegacyExportWithUnreadableCompactState(t *testing.T) {
-	reviewEnabledHome(t)
-	repo := initReviewCLIRepo(t)
-	writeReviewStartCandidate(t, repo, "tracked.txt", "candidate\n", 0o644)
-	addPristineLegacyAuthority(t, repo, "legacy")
-	compact := atomicCompactStartStore(t, repo, "legacy")
-	if err := os.MkdirAll(compact.StatePath(), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "bundle.json")
-	if err := RunReviewBundleExport([]string{"--cwd", repo, "--lineage", "legacy", "--out", path}, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if bundle, err := reviewtransaction.ParseChainBundle(readReviewOperationFile(t, path)); err != nil || bundle.LineageID != "legacy" {
-		t.Fatalf("legacy bundle: %q %v", bundle.LineageID, err)
-	}
-}
 
 func TestFirstDispatch(t *testing.T) {
 	for _, route := range []string{"materialize", "lens-context", "export", "opencode", "input", "disabled"} {

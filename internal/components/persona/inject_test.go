@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,9 +201,9 @@ func TestPersonaSelectedSettingsRefusesLockedModeBeforePromptMutation(t *testing
 	}
 }
 
-// The selected-settings refusal is OpenCode-only; other agents keep the base
-// writer behavior for a dotfiles-managed (symlinked) settings file.
-func TestPersonaNonOpenCodeSymlinkedSettingsKeepBaseBehavior(t *testing.T) {
+// The selected-settings refusal is OpenCode-only; other agents follow a
+// dotfiles-managed (symlinked) settings file inside home (#306).
+func TestPersonaNonOpenCodeSymlinkedSettingsFollowLink(t *testing.T) {
 	for _, tc := range []struct {
 		name, content string
 		persona       model.PersonaID
@@ -228,15 +229,15 @@ func TestPersonaNonOpenCodeSymlinkedSettingsKeepBaseBehavior(t *testing.T) {
 				t.Skipf("symlinks unavailable: %v", err)
 			}
 
-			_, err := Inject(home, adapter, tc.persona)
-			if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
-				t.Fatalf("Inject() error = %v; want base writer symlink error, not the OpenCode refusal", err)
+			result, err := Inject(home, adapter, tc.persona)
+			if err != nil || !slices.Contains(result.Files, settings) {
+				t.Fatalf("Inject() = %+v, %v; want %q written", result, err, settings)
 			}
 			if link, err := os.Readlink(settings); err != nil || link != target {
 				t.Fatalf("settings symlink changed: %q, %v", link, err)
 			}
-			if got, err := os.ReadFile(target); err != nil || string(got) != tc.content {
-				t.Fatalf("settings target changed: %q, %v", got, err)
+			if got, err := os.ReadFile(target); err != nil || !strings.Contains(string(got), `"theme": "user"`) || !strings.Contains(string(got), "outputStyle") {
+				t.Fatalf("settings target not updated: %q, %v", got, err)
 			}
 		})
 	}

@@ -385,11 +385,13 @@ Terminal review state is informational and never authorizes a commit. Commit, pu
 
 ## Mark an empty incomplete directory without moving it
 
-Inspect with `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only a sole empty incomplete compact directory without aliases or lock contention qualifies.
-For `operation: review.reclaim` in `gentle-ai.review-maintenance/v1`, repeat once in the same worktree with `--binding EXACT`. Any file disqualifies the directory.
+Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only an isolated, empty compact directory without aliases or lock contention qualifies. On `none` or failure, stop without retry or fallback.
+In `gentle-ai.review-maintenance/v1`, `review.reclaim` reports eligibility only. Its opaque `binding` identifies the directory and worktree. Inspection leaves the directory visible and occupied; it grants no execution, reuse or approval.
+
+For `operation: review.reclaim`, repeat once in the same worktree with `--binding EXACT`. Any file disqualifies the directory.
 Only exit zero with a committed record matching `logical-committed.json` under `quarantine/` confirms marking. The source remains visible and occupied. No reuse or approval is authorized.
 
-Before final creation, a refusal can leave prepared evidence. Once creation is attempted, failure means publication is uncertain: even a complete file alone proves nothing. On `none`, missing evidence or failure, stop without retry or fallback.
+Before final creation, a refusal can leave prepared evidence. Once creation is attempted, failure means publication is uncertain: even a complete file alone proves nothing. If evidence is missing, stop without retry or fallback.
 
 ## Quarantine a stale, untouched review
 

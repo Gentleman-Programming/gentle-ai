@@ -989,6 +989,7 @@ func (state CompactState) Validate() error {
 			return fmt.Errorf("compact initial atomic START binding does not match state at %s", field) // refusal:by-design world-action: contradictory persisted atomic authority requires code or storage repair
 		}
 	}
+	// guard:population reviewer-dispatch-state too-loose: Empty means unknown; only atomic Pi records without recovery may carry unissued or issued.
 	if state.ReviewerDispatch != "" && (state.InitialAtomicStart == nil || state.RuntimeAgent != "pi" || state.Recovery != nil ||
 		(state.ReviewerDispatch != ReviewerUnissued && state.ReviewerDispatch != ReviewerIssued)) {
 		return ErrInvalidSuccessor

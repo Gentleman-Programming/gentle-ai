@@ -47,6 +47,19 @@ func invalidatedRecoverySelfDerivationPredecessor(t *testing.T, lineage string) 
 	return repo, predecessor
 }
 
+func TestReviewRecoverUnpinnedHelpValues(t *testing.T) {
+	for _, args := range [][]string{
+		{"--actor", "--help"},
+		{"--reason", "-h"},
+		{"--expected-predecessor-revision", "-h"},
+	} {
+		var out bytes.Buffer
+		if err := RunReviewRecover(args, &out); err != nil || out.Len() != 0 {
+			t.Errorf("recover %q: %v, stdout %q; want silent success", args, err, out.String())
+		}
+	}
+}
+
 func TestReviewRecoverPinsCheckedTarget(t *testing.T) {
 	reviewEnabledHome(t)
 	const lineage, successor = "checked-target", "checked-target-successor"
@@ -76,6 +89,8 @@ func TestReviewRecoverPinsCheckedTarget(t *testing.T) {
 	}{
 		{"stale", []string{checked}, mismatch},
 		{"empty", []string{""}, mismatch},
+		{"long help value", []string{"--help"}, mismatch},
+		{"short help value", []string{"-h"}, mismatch},
 		{"padded", []string{" " + current}, mismatch},
 		{"repeated", []string{checked, "--expected-target-identity", current}, "review recover repeats --expected-target-identity"},
 	} {
@@ -93,6 +108,12 @@ func TestReviewRecoverPinsCheckedTarget(t *testing.T) {
 				t.Fatalf("expected no successor: %v", err)
 			}
 		})
+	}
+	for _, help := range []string{"--help", "-h"} {
+		var out bytes.Buffer
+		if err := RunReviewRecover(append(args, current, help), &out); err != nil || !bytes.HasPrefix(out.Bytes(), []byte("Usage: gentle-ai review recover [flags]\n")) {
+			t.Fatalf("recover %s: %v, stdout %q; want usage", help, err, out.String())
+		}
 	}
 	var out bytes.Buffer
 	if err := RunReviewRecover(append(args, current), &out); err != nil {

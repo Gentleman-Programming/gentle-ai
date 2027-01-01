@@ -2692,9 +2692,7 @@ func RenderSyncReport(result SyncResult) string {
 	fmt.Fprintf(&b, "Sync actions executed: %d files changed\n", result.FilesChanged)
 
 	if len(result.ChangedFiles) > 0 {
-		for _, path := range result.ChangedFiles {
-			fmt.Fprintf(&b, "  - %s\n", path)
-		}
+		renderSyncChangedFiles(&b, result.ChangedFiles)
 	}
 
 	if !result.Verify.Ready {
@@ -2706,6 +2704,37 @@ func RenderSyncReport(result SyncResult) string {
 	renderSyncManualActions(&b, result.ManualActions)
 
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// renderSyncChangedFiles lists changed files and names the real file behind each
+// symlink, because that file may live in a dotfiles repository. Two config
+// paths that reach one file through a link overwrite each other's managed
+// sections, so that layout is called out.
+func renderSyncChangedFiles(b *strings.Builder, paths []string) {
+	byFile := map[string][]string{}
+	linked := map[string]bool{}
+	var files []string
+	for _, path := range paths {
+		file, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			file = path
+		}
+		if info, statErr := os.Lstat(path); err == nil && statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			linked[file] = true
+			fmt.Fprintf(b, "  - %s (symlink; updated %s)\n", path, file)
+		} else {
+			fmt.Fprintf(b, "  - %s\n", path)
+		}
+		if byFile[file] == nil {
+			files = append(files, file)
+		}
+		byFile[file] = append(byFile[file], path)
+	}
+	for _, file := range files {
+		if linked[file] && len(byFile[file]) > 1 {
+			fmt.Fprintf(b, "Warning: %s are the same file (%s), so the managed instructions of the last agent synced replace the others. Use one file per agent.\n", strings.Join(byFile[file], ", "), file)
+		}
+	}
 }
 
 func renderSyncSkippedAgents(b *strings.Builder, skipped []SyncSkippedAgent) {

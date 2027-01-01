@@ -1345,6 +1345,7 @@ func (store CompactStore) CreateOrReplayAtomicStart(ctx context.Context, request
 	conflict := func(field string) (CompactAtomicStartResult, error) {
 		return CompactAtomicStartResult{}, &CompactAtomicStartConflictError{LineageID: store.lineageID, Field: field}
 	}
+	// guard:population reviewer-dispatch-request too-loose: Neither new atomic START requests nor replay requests may supply a dispatch mark.
 	if request.State.ReviewerDispatch != "" {
 		return conflict("reviewer_dispatch")
 	}
@@ -1426,6 +1427,7 @@ func (store CompactStore) CreateOrReplayAtomicStart(ctx context.Context, request
 	if err := ctx.Err(); err != nil {
 		return CompactAtomicStartResult{}, err
 	}
+	// guard:population reviewer-dispatch-genesis too-loose: Only fresh atomic Pi starts with selected lenses begin unissued; replay never upgrades historical records.
 	if state.RuntimeAgent == "pi" && len(state.SelectedLenses) > 0 {
 		state.ReviewerDispatch = ReviewerUnissued
 	}
@@ -1612,6 +1614,7 @@ func (store CompactStore) replaceContextGuarded(ctx context.Context, expectedRev
 		}
 	}
 	if current == nil {
+		// guard:population reviewer-dispatch-ordinary-start too-loose: Ordinary genesis requires a reviewing START with no dispatch mark, even for Pi.
 		if operation != "review/start" || next.State != StateReviewing || next.ReviewerDispatch != "" {
 			return "", fmt.Errorf("%w: compact authority must start in reviewing state", ErrInvalidSuccessor)
 		}
@@ -1734,6 +1737,7 @@ func validateCompactSuccessor(previousRevision string, previous, next CompactSta
 	if !equalCompactAtomicStartBinding(previous.InitialAtomicStart, next.InitialAtomicStart) {
 		return fmt.Errorf("%w: compact initial atomic START binding is immutable", ErrInvalidSuccessor)
 	}
+	// guard:population reviewer-dispatch-successor too-loose: Ordinary successors must preserve frozen review inputs and the exact dispatch mark, including absence.
 	if previous.LineageID != next.LineageID || previous.Generation != next.Generation ||
 		!snapshotsEqual(previous.InitialSnapshot, next.InitialSnapshot) || !equalStrings(previous.GenesisPaths, next.GenesisPaths) ||
 		previous.PolicyHash != next.PolicyHash || !reflect.DeepEqual(previous.FrozenPolicyContent, next.FrozenPolicyContent) ||
@@ -2514,6 +2518,7 @@ func (store CompactStore) ExportTransport() (CompactTransport, error) {
 		// checksum failure would mask the cause.
 		return CompactTransport{}, fmt.Errorf("%w: lineage %q cannot be exported as compact transport", ErrHistoricalCompatReadOnly, record.State.LineageID)
 	}
+	// guard:population reviewer-dispatch-export too-loose: Only issued or untracked exportable records may leave the store; unissued proof is local.
 	if record.State.ReviewerDispatch == ReviewerUnissued {
 		return CompactTransport{}, ErrInvalidSuccessor
 	}
@@ -2536,6 +2541,7 @@ func ParseCompactTransport(payload []byte) (CompactTransport, error) {
 	if transport.Schema != CompactTransportSchema || transport.BundleDigest != compactTransportDigest(transport) {
 		return CompactTransport{}, errors.New("compact review transport checksum mismatch")
 	}
+	// guard:population reviewer-dispatch-transport too-loose: Even a checksummed bundle may carry only issued or absent dispatch state, never unissued proof.
 	if transport.Record.State.ReviewerDispatch == ReviewerUnissued {
 		return CompactTransport{}, ErrInvalidSuccessor
 	}

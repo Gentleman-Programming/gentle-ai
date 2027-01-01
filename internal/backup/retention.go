@@ -20,7 +20,9 @@ const DefaultRetentionCount = 5
 //  1. Filter to paths that exist and are regular files; skip others silently.
 //  2. Sort filtered paths lexicographically (deterministic ordering).
 //  3. For each path, compute SHA-256 of its contents.
-//  4. Concatenate all "path:hexhash\n" pairs into a single string.
+//  4. Concatenate all "path:hexhash\n" pairs into a single string. A symlink
+//     contributes "path -> resolved file" as its path, so a backup is not a
+//     duplicate of one that recorded another destination.
 //  5. SHA-256 the concatenated result and return the hex-encoded digest.
 //
 // If paths is empty or all paths are missing/non-regular, ComputeChecksum
@@ -30,13 +32,51 @@ const DefaultRetentionCount = 5
 // paths (e.g., different home directories) will produce different checksums.
 // This is intentional: dedup is per-machine, not cross-machine.
 func ComputeChecksum(paths []string) (string, error) {
+	sources := make([]checksumSource, 0, len(paths))
+	for _, path := range paths {
+		source := checksumSource{path: path}
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			// A dangling link stays unresolved and is skipped as missing below.
+			if resolved, err := filepath.EvalSymlinks(path); err == nil {
+				source.resolved = resolved
+			}
+		}
+		sources = append(sources, source)
+	}
+	return computeChecksum(sources)
+}
+
+// checksumSource is a configured path and, when it is a symlink, the file it
+// resolved to.
+type checksumSource struct {
+	path     string
+	resolved string
+}
+
+// content returns the file to read.
+func (s checksumSource) content() string {
+	if s.resolved != "" {
+		return s.resolved
+	}
+	return s.path
+}
+
+func (s checksumSource) identity() string {
+	if s.resolved != "" {
+		return s.path + " -> " + s.resolved
+	}
+	return s.path
+}
+
+func computeChecksum(sources []checksumSource) (string, error) {
 	type entry struct {
 		path string
 		hash string
 	}
 
 	var entries []entry
-	for _, p := range paths {
+	for _, source := range sources {
+		p := source.content()
 		info, err := os.Stat(p)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -54,7 +94,7 @@ func ComputeChecksum(paths []string) (string, error) {
 		}
 
 		sum := sha256.Sum256(data)
-		entries = append(entries, entry{path: p, hash: fmt.Sprintf("%x", sum)})
+		entries = append(entries, entry{path: source.identity(), hash: fmt.Sprintf("%x", sum)})
 	}
 
 	if len(entries) == 0 {
