@@ -32,6 +32,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 	store, maintenance := filepath.Join(base, "v2", "LOCK"), compactMaintenanceLockPath(base)
 	quarantine := filepath.Join(base, "quarantine")
 	current := func() string {
+		// guard:population maintenance-quarantine-root fail-closed: inspect only a canonical quarantine location while the request is live.
 		if ctx.Err() != nil || ensureCanonicalReviewQuarantineRoot(base, quarantine) != nil {
 			return ""
 		}
@@ -39,30 +40,36 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 			if _, err := os.Lstat(path); os.IsNotExist(err) {
 				continue
 			}
+			// guard:population maintenance-lock-file fail-closed: an existing lock must identify a safe regular file with one link.
 			if maintenanceObject(path, false, false) == "" {
 				return ""
 			}
+			// guard:population maintenance-lock-state fail-closed: a reported lock must be released, not held or indeterminate.
 			if l, exists := inventoryLock(AuthorityVersionCompact, "", path); exists && l.Status != AuthorityLockReleased {
 				return ""
 			}
 		}
 		directory := maintenanceObject(dir, true, true)
+		// guard:population maintenance-residue-directory fail-closed: require an identifiable, empty directory, never a partial file or alias.
 		if directory == "" {
 			return ""
 		}
 		report, err := InventoryAuthority(ctx, id.RepositoryRoot)
-		// guard:population isolated-incomplete-residue fail-closed: Diagnostics can hide another entry.
+		// guard:population isolated-incomplete-residue fail-closed: require exactly one entry in a complete inventory without diagnostics.
 		if err != nil || !report.Complete || len(report.Diagnostics) != 0 || len(report.Entries) != 1 {
 			return ""
 		}
 		entry := report.Entries[0]
+		// guard:population maintenance-residue-entry fail-closed: only the requested compact path in incomplete state is eligible.
 		if entry.Version != AuthorityVersionCompact || entry.Path != dir || entry.Status != AuthorityStatusIncomplete {
 			return ""
 		}
+		// guard:population maintenance-inventory-lock fail-closed: an inventoried store lock must be released.
 		if len(report.Locks) > 0 && report.Locks[0].Status != AuthorityLockReleased {
 			return ""
 		}
 		worktree := maintenanceObject(id.RepositoryRoot, true, false)
+		// guard:population maintenance-stable-target fail-closed: require a known worktree, valid lease and the same empty directory on reinspection.
 		if worktree == "" || lease.Validate(ctx) != nil || maintenanceObject(dir, true, true) != directory {
 			return ""
 		}
@@ -76,6 +83,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 	}
 	exact := current()
 	marker := filepath.Join(quarantine, lineage+"-logical-"+exact)
+	// guard:population maintenance-fresh-offer fail-closed: offer only a live, identified target whose marker is provably absent.
 	if _, err := os.Lstat(marker); !os.IsNotExist(err) || exact == "" || ctx.Err() != nil {
 		return result, ctx.Err()
 	}
@@ -85,6 +93,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage string, authorize fun
 
 func maintenanceObject(path string, directory, empty bool) string {
 	before, err := os.Lstat(path)
+	// guard:population maintenance-object-kind fail-closed: accept only safe directories or regular files of the requested kind.
 	if err != nil || rarPathUnsafe(path, before) || (directory && !before.IsDir()) || (!directory && !before.Mode().IsRegular()) {
 		return ""
 	}
@@ -94,6 +103,7 @@ func maintenanceObject(path string, directory, empty bool) string {
 	}
 	defer file.Close()
 	info, err := file.Stat()
+	// guard:population maintenance-opened-identity fail-closed: the opened handle must identify the object inspected before opening.
 	if err != nil || !os.SameFile(info, before) {
 		return ""
 	}
@@ -101,6 +111,7 @@ func maintenanceObject(path string, directory, empty bool) string {
 	if !empty || key == "" {
 		return key
 	}
+	// guard:population maintenance-empty-directory fail-closed: only immediate EOF proves emptiness; any entry or read error disqualifies it.
 	if _, err := file.Readdirnames(1); err != io.EOF {
 		return ""
 	}
