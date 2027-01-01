@@ -104,10 +104,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 			if err != nil || !pristineMaintenanceProof(plan.steps[0].proof, residue) || maintenanceObject(statePath, false, false) != stateFile {
 				return ""
 			}
-			// Decoding alone cannot distinguish conflicting duplicate fields.
-			_, canonical, encodeErr := makeCompactRecord(*plan.pristine)
-			actual, readErr := readCompactRecordPayload(statePath)
-			if encodeErr != nil || readErr != nil || !bytes.Equal(actual, canonical) {
+			if !canonicalUnissuedReview(statePath, *plan.pristine) {
 				return ""
 			}
 			payload, err := json.Marshal(replacement)

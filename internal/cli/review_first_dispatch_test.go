@@ -30,8 +30,18 @@ func TestLegacyExportWithUnreadableCompactState(t *testing.T) {
 	}
 }
 
+func contradictReviewDispatch(t *testing.T, path string) {
+	t.Helper()
+	raw := readReviewOperationFile(t, path)
+	key := []byte(`"reviewer_dispatch": "unissued"`)
+	if bytes.Count(raw, key) != 1 {
+		t.Fatal("expected one unissued dispatch field")
+	}
+	mustWriteFile(t, path, bytes.Replace(raw, key, []byte(`"reviewer_dispatch": "issued", "reviewer_dispatch": "unissued"`), 1))
+}
+
 func TestFirstDispatch(t *testing.T) {
-	for _, route := range []string{"materialize", "lens-context", "export", "opencode", "input", "disabled"} {
+	for _, route := range []string{"materialize", "lens-context", "export", "opencode", "input", "disabled", "conflict"} {
 		t.Run(route, func(t *testing.T) {
 			reviewEnabledHome(t)
 			t.Setenv(reviewPiHostRelayContractEnvironment, reviewPiHostRelayContract)
@@ -51,19 +61,25 @@ func TestFirstDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if route == "disabled" {
-				disableReviewForClone(t, repo)
+			if got, err := store.Load(); err != nil || got.Revision != before.Revision {
+				t.Fatalf("probe changed authority: %s %v", got.Revision, err)
+			}
+			if route == "disabled" || route == "conflict" {
+				if route == "disabled" {
+					disableReviewForClone(t, repo)
+				} else {
+					contradictReviewDispatch(t, store.StatePath())
+				}
+				original := readReviewOperationFile(t, store.StatePath())
 				if RunReviewCaptureResult(materialize, &out) == nil || RunReviewLensContext(lens, &out) == nil || RunReviewBundleExport(export, &out) == nil || out.Len() != 0 {
-					t.Fatal("frozen store released a task or bundle")
+					t.Fatal("refused dispatch released a task or bundle")
 				}
 				if _, err := os.Stat(path); !os.IsNotExist(err) {
-					t.Fatalf("frozen export: %v", err)
+					t.Fatalf("refused export: %v", err)
 				}
-			}
-			if got, err := store.Load(); err != nil || got.Revision != before.Revision {
-				t.Fatalf("probe or refusal changed authority: %s %v", got.Revision, err)
-			}
-			if route == "disabled" {
+				if !bytes.Equal(original, readReviewOperationFile(t, store.StatePath())) {
+					t.Fatal("refused dispatch rewrote authority")
+				}
 				return
 			}
 			var err error

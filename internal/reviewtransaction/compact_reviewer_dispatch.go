@@ -1,6 +1,9 @@
 package reviewtransaction
 
-import "context"
+import (
+	"bytes"
+	"context"
+)
 
 type ReviewerDispatch string
 
@@ -8,6 +11,17 @@ const (
 	ReviewerUnissued ReviewerDispatch = "unissued"
 	ReviewerIssued   ReviewerDispatch = "issued"
 )
+
+// Only the provider's original bytes prove that dispatch is still pending.
+// Decoding alone cannot distinguish conflicting duplicate fields.
+func canonicalUnissuedReview(path string, state CompactState) bool {
+	if state.ReviewerDispatch != ReviewerUnissued {
+		return false
+	}
+	_, canonical, encodeErr := makeCompactRecord(state)
+	actual, readErr := readCompactRecordPayload(path)
+	return encodeErr == nil && readErr == nil && bytes.Equal(actual, canonical)
+}
 
 // RecordReviewerDispatch runs before releasing a task, never during a budget
 // probe. A nil subject denotes explicit export: another copy could issue a
@@ -48,7 +62,8 @@ func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed C
 	if err != nil {
 		return err
 	}
-	if state.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef || current.Revision != observed.Revision {
+	if state.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef || current.Revision != observed.Revision ||
+		!canonicalUnissuedReview(store.StatePath(), state) {
 		return ErrConcurrentUpdate
 	}
 	// Export must not change the revision named by a recovery successor.

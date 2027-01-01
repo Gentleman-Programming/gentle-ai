@@ -61,7 +61,7 @@ The OpenCode relay resolves `rctx3` only; given `rctx2`, it refuses and names th
 
 The first reviewer task changes the store revision, **not** the collect binding. Go records dispatch before printing a task (`capture-result --materialize` or `lens-context`) or invoking a reviewer, even through another runtime. Each lens keeps its original collect tokens for submission. Preflight and STATUS do not record dispatch.
 
-Submitting a result directly or exporting a bundle also counts: a copy could issue a task independently. With RDD disabled, operations requiring that first write refuse. A failed delivery after the write still counts; dispatch proves neither a result nor approval. Older reviews remain untracked. Use the updated provider for tracked reviews; older binaries reject the new field.
+Submitting a result directly or exporting a bundle also counts: a copy could issue a task independently. With RDD disabled, operations requiring that first write refuse. A failed delivery after the write still counts; dispatch proves neither a result nor approval. Contradictory dispatch fields cannot authorize the first write or automatic abandonment. Older reviews remain untracked. Use the updated provider for tracked reviews; older binaries reject the new field.
 
 ### Opaque repository-context refusals
 

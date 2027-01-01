@@ -154,8 +154,7 @@ func TestReviewMaintenanceAbandon(t *testing.T) {
 			case "extra":
 				mustWriteFile(t, filepath.Join(store.Dir, "extra"), []byte("keep"))
 			case "conflict":
-				raw := readReviewOperationFile(t, store.StatePath())
-				mustWriteFile(t, store.StatePath(), bytes.Replace(raw, []byte(`"reviewer_dispatch": "unissued"`), []byte(`"reviewer_dispatch": "issued", "reviewer_dispatch": "unissued"`), 1))
+				contradictReviewDispatch(t, store.StatePath())
 			case "scope":
 				writeReviewStartCandidate(t, repo, "other.go", "package other\n", 0644)
 			case "execute":
