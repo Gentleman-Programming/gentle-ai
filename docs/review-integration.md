@@ -371,6 +371,18 @@ They never allow, approve, block, commit, push, or open a pull request. Delivery
 
 Terminal review state is informational and never authorizes a commit. Commit, push, PR, release, and archive follow ordinary repository policy and require their own explicit authorization. For a selected repository B, any authorized delivery action runs in B only.
 
+## Quarantine a stale, untouched review
+
+With RDD enabled, read `lineage_id` and `revision` from the same `entries[]` row of `gentle-ai review status --cwd <repo>`. From the owning worktree, run:
+
+```sh
+gentle-ai review abandon --technical --cwd <repo> --lineage <id> --expected-revision <revision>
+```
+
+The provider must verify the frozen evidence and rebuild a different live target. Only a single untouched reviewing lineage qualifies. A successful response records `pristine_maintenance` and the quarantine path, never approval. Repeating the exact request returns the committed audit only if there is one matching record. If multiple audits match, replay refuses without changing them.
+
+Do not supply an actor, reason or maintainer binding. On refusal, keep the review and report the reason; never automatically fall back to manual abandonment. Explicit maintainer disposition still uses the separate binding printed by `gentle-ai review abandon` without flags.
+
 ## Compatibility
 
 The v1 contract and historical artifacts remain published compatibility surfaces. They may be inspected with explicit, manual compatibility operations, but they are not an ordinary v2 lifecycle, cannot resurrect a burned transaction, and do not authorize delivery.
