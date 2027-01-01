@@ -44,7 +44,7 @@ func (s Snapshotter) Create(snapshotDir string, paths []string) (Manifest, error
 
 	// Collect archive entries and build manifest entries in one pass.
 	var archiveEntries []ArchiveEntry
-	var existingPaths []string
+	var checksumSources []checksumSource
 
 	for _, path := range paths {
 		entry, archiveEntry, err := s.buildEntry(path)
@@ -57,7 +57,7 @@ func (s Snapshotter) Create(snapshotDir string, paths []string) (Manifest, error
 		if entry.Existed && entry.SnapshotPath != "" {
 			manifest.FileCount++
 			archiveEntries = append(archiveEntries, archiveEntry)
-			existingPaths = append(existingPaths, archiveEntry.SourcePath)
+			checksumSources = append(checksumSources, checksumSource{path: entry.OriginalPath, resolved: entry.ResolvedPath})
 		}
 	}
 
@@ -76,11 +76,11 @@ func (s Snapshotter) Create(snapshotDir string, paths []string) (Manifest, error
 	// When there are no files, use the SHA-256 of the empty string as a stable
 	// sentinel so consecutive zero-file backups are correctly detected as duplicates.
 	var checksum string
-	if len(existingPaths) == 0 {
+	if len(checksumSources) == 0 {
 		checksum = emptyFilesChecksum
 	} else {
 		var csErr error
-		checksum, csErr = ComputeChecksum(existingPaths)
+		checksum, csErr = computeChecksum(checksumSources)
 		if csErr != nil {
 			// Non-fatal: skip checksum rather than failing the entire backup.
 			log.Printf("backup: compute checksum: %v", csErr)
@@ -157,8 +157,24 @@ func (s Snapshotter) buildEntry(sourcePath string) (ManifestEntry, ArchiveEntry,
 		// Fall through to regular-file classification below.
 		// Replace `info` so the archive-entry builder uses the
 		// resolved target's mode rather than the symlink's Lstat mode.
+		// The link is resolved once: mode, content and checksum all come
+		// from that file, even if the link is retargeted meanwhile.
 		if statErr == nil {
 			info = targetInfo
+			if targetInfo.Mode().IsRegular() {
+				if entry.ResolvedPath, err = filepath.EvalSymlinks(cleanSource); err == nil {
+					info, err = os.Lstat(entry.ResolvedPath)
+				}
+				if err != nil {
+					return ManifestEntry{}, ArchiveEntry{}, fmt.Errorf("resolve symlink %q: %w", cleanSource, err)
+				}
+				// The link text, the destination and the content must describe
+				// the same link, or a restore could not put it back.
+				if current, err := os.Readlink(cleanSource); err != nil || current != target {
+					return ManifestEntry{}, ArchiveEntry{}, fmt.Errorf("symlink %q changed while it was being backed up; run the command again", cleanSource)
+				}
+				entry.LinkTarget = target
+			}
 		} else {
 			// Dangling symlink: record as unknown (Existed=false).
 			// We don't archive it; restore leaves it as the user wrote it.
@@ -184,7 +200,7 @@ func (s Snapshotter) buildEntry(sourcePath string) (ManifestEntry, ArchiveEntry,
 
 	archiveEntry := ArchiveEntry{
 		RelPath:    relPath,
-		SourcePath: cleanSource,
+		SourcePath: checksumSource{path: cleanSource, resolved: entry.ResolvedPath}.content(),
 		Mode:       info.Mode(),
 	}
 
