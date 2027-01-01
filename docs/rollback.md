@@ -85,7 +85,7 @@ For CLI restore of a backup written to an external `CODEX_HOME`, keep `CODEX_HOM
 - If `existed=true`: restores the file from the snapshot to its original path
 - If `existed=false`: removes the file (reverting files created during install)
 - Each restored regular file is written atomically (temporary file, then rename), so its contents are never left half-written
-- A symlinked configuration file is restored through its link when the link resolves to a regular file inside an allowed root; the link itself is kept
+- A symlinked configuration file is restored through its link when it still names the file the backup recorded; the link itself is kept. A link created or pointed elsewhere after the backup is refused, because its file was never backed up
 - A restore as a whole is not atomic: if one entry fails, the remaining entries are still restored and every failure is reported. A manifest entry whose path is outside the allowed roots ends the restore at that entry
 - Works with both compressed (tar.gz) and legacy (plain file) backups
 

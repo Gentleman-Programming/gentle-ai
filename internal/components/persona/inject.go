@@ -470,10 +470,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		if adapter.Agent() == model.AgentOpenCode && selectedSettingsPath != "" {
 			settingsPath = selectedSettingsPath
 		}
-		settingsTarget, err := managedSettingsTarget(homeDir, settingsPath, adapter.Agent())
-		if err != nil {
-			return InjectionResult{}, err
-		}
+		settingsTarget := managedSettingsTarget(homeDir, settingsPath, adapter.Agent())
 		if settingsPath != "" {
 			if isGentlemanConversationPersona(persona) {
 				if !syncManaged {
@@ -481,7 +478,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 					if adapter.Agent() == model.AgentKilocode {
 						overlay, managedAgentNames = kilocodeAgentOverlayJSON, nil
 					}
-					agentResult, err := mergeJSONFile(settingsTarget, overlay, adapter.Agent() == model.AgentOpenCode, managedAgentNames...)
+					agentResult, err := mergeJSONFile(settingsPath, settingsTarget, overlay, adapter.Agent() == model.AgentOpenCode, managedAgentNames...)
 					if err != nil {
 						return InjectionResult{}, err
 					}
@@ -538,12 +535,9 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		if adapter.Agent() == model.AgentOpenCode && selectedSettingsPath != "" {
 			settingsPath = selectedSettingsPath
 		}
-		settingsTarget, err := managedSettingsTarget(homeDir, settingsPath, adapter.Agent())
-		if err != nil {
-			return InjectionResult{}, err
-		}
+		settingsTarget := managedSettingsTarget(homeDir, settingsPath, adapter.Agent())
 		if selectedStyle && settingsPath != "" {
-			settingsResult, err := mergeJSONFile(settingsTarget, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
+			settingsResult, err := mergeJSONFile(settingsPath, settingsTarget, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -577,11 +571,11 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 
 // managedSettingsTarget follows a dotfiles-managed settings link. OpenCode
 // settings keep refusing links: their writers own that decision.
-func managedSettingsTarget(homeDir, settingsPath string, agent model.AgentID) (string, error) {
+func managedSettingsTarget(homeDir, settingsPath string, agent model.AgentID) string {
 	if settingsPath == "" || agent == model.AgentOpenCode {
-		return settingsPath, nil
+		return settingsPath
 	}
-	return filemerge.ResolveManagedPath(homeDir, settingsPath)
+	return filemerge.ManagedTarget(homeDir, settingsPath)
 }
 
 func validateOpenClawWorkspacePath(workspaceDir string, adapter agents.Adapter) error {
@@ -761,11 +755,12 @@ func gentlemanPersonaContent(agent model.AgentID) string {
 	}
 }
 
-// mergeJSONFile merges overlay into the settings at path. OpenCode settings
+// mergeJSONFile merges overlay into target, the file the configured settings
+// path resolves to; path alone selects the document format. OpenCode settings
 // keep comments outside touched values and refuse lossy rewrites; every other
 // agent keeps the shared merge, which normalizes the document to strict JSON.
-func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames ...string) (filemerge.WriteResult, error) {
-	baseJSON, err := osReadFile(path)
+func mergeJSONFile(path, target string, overlay []byte, openCode bool, managedAgentNames ...string) (filemerge.WriteResult, error) {
+	baseJSON, err := osReadFile(target)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -780,7 +775,7 @@ func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames
 		if err != nil {
 			return filemerge.WriteResult{}, err
 		}
-		return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+		return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 	}
 	if len(managedAgentNames) > 0 {
 		cleaned, cleanErr := filemerge.RemoveJSONAgentTools(baseJSON, managedAgentNames...)
@@ -807,7 +802,7 @@ func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames
 		return filemerge.WriteResult{}, err
 	}
 
-	return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+	return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 }
 
 func removeJSONAgentTools(path string, names ...string) (filemerge.WriteResult, error) {

@@ -2624,10 +2624,7 @@ func stripLegacyTriggerRulesFromPrompt(root, promptPath string) (agentguidance.R
 		return agentguidance.Result{}, nil
 	}
 
-	target, err := filemerge.ResolveManagedPath(root, promptPath)
-	if err != nil {
-		return agentguidance.Result{}, err
-	}
+	target := filemerge.ManagedTarget(root, promptPath)
 	existing, err := os.ReadFile(target)
 	if err != nil {
 		if os.IsNotExist(err) {

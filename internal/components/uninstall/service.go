@@ -129,6 +129,9 @@ type operation struct {
 	path   string
 	// linkRoot bounds where a symlink at path may lead; empty means the home.
 	linkRoot string
+	// keepLinks leaves a symlink at path to apply, which skips it: the backup
+	// plan excluded its target.
+	keepLinks bool
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -1451,6 +1454,7 @@ func guardAntigravityLegacyOperations(root string, ops []operation, targets []st
 	guarded := make([]operation, 0, len(ops))
 	for _, op := range ops {
 		apply := op.apply
+		op.keepLinks = true
 		op.apply = func(path string) (bool, bool, error) {
 			real, err := isRealPathBelow(root, path)
 			if !real || err != nil {
@@ -1629,33 +1633,41 @@ func engramOperations(adapter agents.Adapter, homeDir string) []operation {
 // dotfiles layout, issue #306) edits the regular file the link names and keeps
 // the link, provided that file is inside the home or workspace being cleaned.
 func (s *Service) applyOperation(op operation) (changed, removed bool, err error) {
-	if op.typeID != opRewriteFile {
+	if op.typeID != opRewriteFile || op.keepLinks {
 		return op.apply(op.path)
 	}
 	root := op.linkRoot
 	if root == "" {
 		root = s.homeDir
 	}
-	target, err := filemerge.ResolveManagedPath(root, op.path)
-	if err != nil {
-		return false, false, err
-	}
-	if target == op.path {
-		return op.apply(op.path)
-	}
-	mode := filemerge.ExistingFileMode(target, 0o644)
-	changed, removed, err = op.apply(target)
-	if err != nil || !removed {
+	target, resolveErr := filemerge.ResolveManagedPath(root, op.path)
+	if resolveErr != nil {
+		// Operations with nothing to remove stay no-ops on a refused link.
+		if changed, removed, err = op.apply(op.path); err != nil {
+			err = resolveErr
+		}
 		return changed, removed, err
 	}
-	// The cleaned file held only managed content. Deleting it would leave the
-	// user's link dangling, so leave an empty document behind it instead.
+	return op.apply(target)
+}
+
+// removeEmptied handles a config file that held only managed content. The file
+// is removed, unless target was reached through a symlink at configured:
+// deleting it would leave the user's link dangling, so it becomes an empty
+// document of the configured format in one atomic write.
+func removeEmptied(configured, target string) (changed, removed bool, err error) {
+	if target == configured {
+		if err := removeFileIfExists(target); err != nil {
+			return false, false, err
+		}
+		return true, true, nil
+	}
 	empty := ""
-	if ext := filepath.Ext(target); ext == ".json" || ext == ".jsonc" {
+	if ext := filepath.Ext(configured); ext == ".json" || ext == ".jsonc" {
 		empty = "{}\n"
 	}
-	if _, err := filemerge.WriteFileAtomicMode(target, []byte(empty), mode); err != nil {
-		return true, false, fmt.Errorf("keep symlink target %q: %w", target, err)
+	if _, err := filemerge.WriteFileAtomic(target, []byte(empty), 0o644); err != nil {
+		return false, false, err
 	}
 	return true, false, nil
 }
@@ -1670,6 +1682,7 @@ func inWorkspace(workspaceDir string, op operation) operation {
 // rewriteMarkdownFile writes what mutate returns as is: prompt files hold user
 // text, whose line endings may be mixed, so mutate must not normalize them.
 func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1683,10 +1696,7 @@ func rewriteMarkdownFile(path string, mutate func(content string) (string, bool)
 				return false, false, nil
 			}
 			if strings.TrimSpace(updated) == "" {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			_, err = filemerge.WriteFileAtomic(path, []byte(updated), 0o644)
 			if err != nil {
@@ -1756,6 +1766,7 @@ func cutLeadingEOL(s string) (string, bool) {
 }
 
 func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1775,10 +1786,7 @@ func rewriteJSONFile(path string, jsonPaths ...jsonPath) operation {
 				return false, false, nil
 			}
 			if jsonIsEmptyObject(updated) {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			// Preserve the file's existing mode: an uninstall rewrite must
 			// not widen permissions on a file the user or agent restricted.
@@ -1832,6 +1840,7 @@ func rewriteClaudeUserConfig(homeDir string, jsonPaths ...jsonPath) operation {
 }
 
 func rewriteSkillRegistryHook(path string, agent model.AgentID) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1852,10 +1861,7 @@ func rewriteSkillRegistryHook(path string, agent model.AgentID) operation {
 			}
 			// An emptied object that still holds JSONC comments is user text.
 			if jsonIsEmptyObject(updated) && json.Valid(updated) {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			_, err = filemerge.WriteFileAtomic(path, updated, 0o644)
 			if err != nil {
@@ -1984,6 +1990,7 @@ func removeSkillRegistryHook(raw []byte, agent model.AgentID) ([]byte, bool, err
 }
 
 func rewriteTOMLFile(path string, mutate func(content string) (string, bool)) operation {
+	configured := path
 	return operation{
 		typeID: opRewriteFile,
 		path:   path,
@@ -1999,10 +2006,7 @@ func rewriteTOMLFile(path string, mutate func(content string) (string, bool)) op
 			}
 			updated = restoreEOL(updated, eol)
 			if strings.TrimSpace(updated) == "" {
-				if err := removeFileIfExists(path); err != nil {
-					return false, false, err
-				}
-				return true, true, nil
+				return removeEmptied(configured, path)
 			}
 			_, err = filemerge.WriteFileAtomic(path, []byte(updated), 0o644)
 			if err != nil {
@@ -2398,10 +2402,11 @@ func operationKey(op operation) string {
 // rewriteMarkdownFile and rewriteJSONFile always read fresh from disk.
 func mergeRewriteOps(a, b operation) operation {
 	return operation{
-		typeID:   opRewriteFile,
-		path:     a.path,
-		linkRoot: a.linkRoot,
-		agents:   appendUniqueAgents(slices.Clone(a.agents), b.agents...),
+		typeID:    opRewriteFile,
+		path:      a.path,
+		linkRoot:  a.linkRoot,
+		keepLinks: a.keepLinks || b.keepLinks,
+		agents:    appendUniqueAgents(slices.Clone(a.agents), b.agents...),
 		apply: func(path string) (bool, bool, error) {
 			changed1, removed1, err1 := a.apply(path)
 			if err1 != nil {

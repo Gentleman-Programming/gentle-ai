@@ -75,6 +75,9 @@ func TestResolveManagedPathRefusesUnsafeTargets(t *testing.T) {
 			if got, err := ResolveManagedPath(root, link); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("ResolveManagedPath() = %q, %v; want error containing %q", got, err, tc.want)
 			}
+			if got := ManagedTarget(root, link); got != link {
+				t.Fatalf("ManagedTarget() = %q; want the refused link itself", got)
+			}
 		})
 	}
 }

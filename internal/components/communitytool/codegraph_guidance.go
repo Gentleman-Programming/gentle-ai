@@ -185,10 +185,7 @@ func HasManagedCodeGraphGuidance(homeDir string) bool {
 func CleanLegacyCodeGraphGuidance(homeDir string) (GuidanceInjectionResult, error) {
 	result := GuidanceInjectionResult{}
 	for _, path := range CodeGraphGuidancePaths(homeDir) {
-		target, err := filemerge.ResolveManagedPath(homeDir, path)
-		if err != nil {
-			return result, err
-		}
+		target := filemerge.ManagedTarget(homeDir, path)
 		existing, err := readTextFileOrEmpty(target)
 		if err != nil {
 			return result, err

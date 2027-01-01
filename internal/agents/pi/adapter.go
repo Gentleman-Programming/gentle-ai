@@ -336,20 +336,17 @@ func (a *Adapter) PrepareInstall(profile system.PlatformProfile, homeDir string,
 	commands = slices.DeleteFunc(commands, func(command []string) bool {
 		return slices.Contains(excluded, command[2])
 	})
-	settings, packages, source, err := a.readInstallSettings(homeDir)
+	// Resolve a linked settings file once, so what is read is what is rewritten.
+	target := filemerge.ManagedTarget(homeDir, a.SettingsPath(homeDir))
+	settings, packages, source, err := a.readInstallSettings(target)
 	if err != nil {
 		return nil, err
 	}
-	path := a.SettingsPath(homeDir)
 	if source == "" {
 		return commands, nil
 	}
 	if !reflect.DeepEqual(settings["packages"], packages) {
 		settings["packages"] = packages
-		target, err := filemerge.ResolveManagedPath(homeDir, path)
-		if err != nil {
-			return nil, err
-		}
 		if _, err := writePiJSONObject(target, settings); err != nil {
 			return nil, err
 		}
@@ -364,12 +361,11 @@ func (a *Adapter) PrepareInstall(profile system.PlatformProfile, homeDir string,
 
 // ValidateInstall checks settings without writes, for public install admission.
 func (a *Adapter) ValidateInstall(homeDir string) error {
-	_, _, _, err := a.readInstallSettings(homeDir)
+	_, _, _, err := a.readInstallSettings(a.SettingsPath(homeDir))
 	return err
 }
 
-func (a *Adapter) readInstallSettings(homeDir string) (map[string]any, []any, string, error) {
-	path := a.SettingsPath(homeDir)
+func (a *Adapter) readInstallSettings(path string) (map[string]any, []any, string, error) {
 	settings, exists, err := readExistingPiJSONObject(path)
 	if err != nil || !exists {
 		return nil, nil, "", err
@@ -562,11 +558,7 @@ func (a *Adapter) ProvisionEngramMCP(homeDir string) (bool, []string, error) {
 			return migratePiMCPAdapterServers(target, filepath.Join(filepath.Dir(mcpPath), piMCPAdapterConfigFile))
 		}},
 	} {
-		target, err := filemerge.ResolveManagedPath(homeDir, step.path)
-		if err != nil {
-			return false, nil, err
-		}
-		write, err := step.apply(target)
+		write, err := step.apply(filemerge.ManagedTarget(homeDir, step.path))
 		if err != nil {
 			return false, nil, err
 		}

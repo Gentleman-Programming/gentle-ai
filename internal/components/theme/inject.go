@@ -150,7 +150,7 @@ func injectSettings(settingsPath, target string, overlay []byte) (InjectionResul
 		return InjectionResult{}, nil
 	}
 
-	writeResult, err := mergeJSONFile(target, overlay)
+	writeResult, err := mergeJSONFile(settingsPath, target, overlay)
 	if err != nil {
 		return InjectionResult{}, err
 	}
@@ -209,10 +209,12 @@ func VisualThemePaths(homeDir string, adapter agents.Adapter) []string {
 	return []string{filepath.Join(root, "gentleman.json"), filepath.Join(root, "gentleman-cute.json")}
 }
 
-func mergeJSONFile(path string, overlay []byte) (filemerge.WriteResult, error) {
-	mode := filemerge.ExistingFileMode(path, 0o644)
+// mergeJSONFile merges overlay into target, the file path resolves to. The
+// configured path, not the link target, selects the document format.
+func mergeJSONFile(path, target string, overlay []byte) (filemerge.WriteResult, error) {
+	mode := filemerge.ExistingFileMode(target, 0o644)
 
-	baseJSON, err := osReadFile(path)
+	baseJSON, err := osReadFile(target)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -222,7 +224,7 @@ func mergeJSONFile(path string, overlay []byte) (filemerge.WriteResult, error) {
 		return filemerge.WriteResult{}, err
 	}
 
-	return filemerge.WriteFileAtomic(path, merged, mode)
+	return filemerge.WriteFileAtomic(target, merged, mode)
 }
 
 var osReadFile = func(path string) ([]byte, error) {

@@ -47,7 +47,7 @@ func TestContext7SelectedSettingsRefuseNestedCommentsAndLockedMode(t *testing.T)
 			if err := os.Chmod(path, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := injectOpenCodeMergeIntoSettings(path, model.AgentOpenCode)
+			_, err := injectOpenCodeMergeIntoSettings(path, path, model.AgentOpenCode)
 			if err == nil || !strings.Contains(err.Error(), "refuse") {
 				t.Fatalf("want actionable refusal, got %v", err)
 			}
@@ -77,7 +77,7 @@ func TestContext7SelectedSettingsPreservePrivateMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\"mcp\":{}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := injectOpenCodeMergeIntoSettings(path, model.AgentOpenCode); err != nil {
+	if _, err := injectOpenCodeMergeIntoSettings(path, path, model.AgentOpenCode); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -1680,7 +1680,7 @@ func TestMergeJSONFilePreservesExistingModeOnRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := mergeJSONFile(path, DefaultContext7OverlayJSON()); err != nil {
+	if _, err := mergeJSONFile(path, path, DefaultContext7OverlayJSON()); err != nil {
 		t.Fatalf("mergeJSONFile() error = %v", err)
 	}
 

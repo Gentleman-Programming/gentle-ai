@@ -891,7 +891,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 				return InjectionResult{}, err
 			}
 		}
-		settingsWrite, err := mergeJSONFile(settingsTarget, overlay)
+		settingsWrite, err := mergeJSONFile(settingsPath, settingsTarget, overlay)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -934,7 +934,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		if err != nil {
 			return InjectionResult{}, err
 		}
-		mcpWrite, err := mergeJSONFile(mcpTarget, overlay)
+		mcpWrite, err := mergeJSONFile(mcpPath, mcpTarget, overlay)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -1356,8 +1356,10 @@ func writeCodexInstructionFiles(homeDir string) (instructionsPath, compactPath s
 	return instructionsPath, compactPath, changed, files, nil
 }
 
-func mergeJSONFile(path string, overlay []byte) (filemerge.WriteResult, error) {
-	baseJSON, err := osReadFile(path)
+// mergeJSONFile merges overlay into target, the file path resolves to. The
+// configured path, not the link target, selects the document format.
+func mergeJSONFile(path, target string, overlay []byte) (filemerge.WriteResult, error) {
+	baseJSON, err := osReadFile(target)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -1367,7 +1369,7 @@ func mergeJSONFile(path string, overlay []byte) (filemerge.WriteResult, error) {
 		return filemerge.WriteResult{}, err
 	}
 
-	return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+	return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 }
 
 var osReadFile = func(path string) ([]byte, error) {

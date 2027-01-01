@@ -87,10 +87,7 @@ func InjectStrictTDDWithOptions(targetDir string, agent model.AgentID, enabled b
 	if path == "" {
 		return Result{}, nil
 	}
-	target, err := filemerge.ResolveManagedPath(targetDir, path)
-	if err != nil {
-		return Result{}, err
-	}
+	target := filemerge.ManagedTarget(targetDir, path)
 	current, err := os.ReadFile(target)
 	if err != nil && !os.IsNotExist(err) {
 		return Result{}, err

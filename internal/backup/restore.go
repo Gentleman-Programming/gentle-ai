@@ -441,6 +441,7 @@ func restoreCompressedEntry(entry ManifestEntry, tempDir string, roots []string)
 			SnapshotPath: filepath.Join(tempDir, filepath.FromSlash(entry.SnapshotPath)),
 			Existed:      true,
 			Mode:         entry.Mode,
+			ResolvedPath: entry.ResolvedPath,
 		}
 		if err := restoreEntry(resolvedEntry, true, roots); err != nil {
 			return err
@@ -573,6 +574,11 @@ func restoreEntry(entry ManifestEntry, trustedSnapshot bool, roots []string) err
 	if err != nil {
 		return fmt.Errorf("restore path %q: %w", entry.OriginalPath, err)
 	}
+	// A link made or retargeted after the snapshot names a file that was never
+	// backed up, so its content could not be recovered.
+	if target != entry.OriginalPath && target != entry.ResolvedPath {
+		return fmt.Errorf("restore path %q: refusing to follow symlink: it now names %q, which this backup does not record", entry.OriginalPath, target)
+	}
 	if _, err := filemerge.WriteFileAtomicMode(target, content, os.FileMode(entry.Mode)); err != nil {
 		return fmt.Errorf("restore path %q: %w", entry.OriginalPath, err)
 	}
@@ -600,7 +606,9 @@ func resolveRestoreTarget(path string, roots []string) (string, error) {
 // skipped: the files the run did change must still be restored. Any other path
 // outside roots means the manifest cannot be trusted and ends the restore.
 func isEscapingLink(path string, roots []string) bool {
-	if !filepath.IsAbs(path) || !isPathUnderRoots(filepath.Dir(path), roots) {
+	dir := filepath.Dir(path)
+	isRoot := slices.ContainsFunc(roots, func(root string) bool { return filepath.Clean(root) == dir })
+	if !filepath.IsAbs(path) || (!isRoot && !isPathUnderRoots(dir, roots)) {
 		return false
 	}
 	info, err := os.Lstat(path)

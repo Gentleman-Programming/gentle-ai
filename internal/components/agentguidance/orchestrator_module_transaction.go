@@ -41,15 +41,11 @@ import (
 // Result.Files reports retired modules too. Nothing here is atomic across
 // files or locked against concurrent writers, and the compare-and-swap
 // checks bytes only, not file modes.
-func commitOrchestratorCoreAt(configDir, corePath string, merge guidanceMerge, modules []orchestratorModule) (Result, error) {
-	return commitObservedOrchestratorCoreAt(configDir, corePath, merge, modules, func() error { return nil })
-}
-
-// commitLinkedOrchestratorCoreAt is commitOrchestratorCoreAt for a core that may
-// be a symlink to a regular file inside root. The transaction captures,
-// compares, publishes and restores the resolved file, so the link survives; the
-// modules stay under configDir.
-func commitLinkedOrchestratorCoreAt(root, configDir, corePath string, merge guidanceMerge, modules []orchestratorModule) (Result, error) {
+//
+// corePath may be a symlink to a regular file inside root. The transaction then
+// captures, compares, publishes and restores that file, so the link survives;
+// the modules stay under configDir.
+func commitOrchestratorCoreAt(root, configDir, corePath string, merge guidanceMerge, modules []orchestratorModule) (Result, error) {
 	target, err := filemerge.ResolveManagedPath(root, corePath)
 	if err != nil {
 		return Result{}, err
@@ -57,15 +53,6 @@ func commitLinkedOrchestratorCoreAt(root, configDir, corePath string, merge guid
 	return commitPreparedOrchestratorCoreAt(configDir, corePath, target, merge, func() (*orchestratorModuleInstall, error) {
 		return prepareOrchestratorModuleInstall(configDir, modules)
 	}, func() error { return nil })
-}
-
-// commitObservedOrchestratorCoreAt calls published right after the core write
-// and before finalize; an error from it is handled like a core write that
-// failed after publication, so tests can drive the rollback.
-func commitObservedOrchestratorCoreAt(configDir, corePath string, merge guidanceMerge, modules []orchestratorModule, published func() error) (Result, error) {
-	return commitPreparedOrchestratorCoreAt(configDir, corePath, corePath, merge, func() (*orchestratorModuleInstall, error) {
-		return prepareOrchestratorModuleInstall(configDir, modules)
-	}, published)
 }
 
 // commitPreparedOrchestratorCoreAt is the transaction itself. prepare plans the

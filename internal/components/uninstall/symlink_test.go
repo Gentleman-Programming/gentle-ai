@@ -39,11 +39,16 @@ func TestUninstallRewritesThroughSymlink(t *testing.T) {
 		{"keeps.md", "# mine\n\n" + section, "# mine", markdown},
 		{"empties.md", section, "", markdown},
 		{"empties.json", `{"outputStyle":"Neutral"}`, "{}", settings},
+		{"empties.json -> no extension", `{"outputStyle":"Neutral"}`, "{}", settings},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			target := filepath.Join(home, "dotfiles", tc.name)
-			link := filepath.Join(home, ".claude", tc.name)
+			name, _, bare := strings.Cut(tc.name, " -> ")
+			target := filepath.Join(home, "dotfiles", name)
+			if bare {
+				target = filepath.Join(home, "dotfiles", "settings")
+			}
+			link := filepath.Join(home, ".claude", name)
 			linkedFile(t, target, link, tc.content)
 			svc := &Service{homeDir: home, workspaceDir: t.TempDir()}
 			changed, removed, err := svc.applyOperation(tc.op(link))
@@ -104,6 +109,27 @@ func TestUninstallRefusesWorkspaceSymlinkIntoHome(t *testing.T) {
 	}
 	if _, err := svc.executePlan(plan, nil); err == nil || !strings.Contains(err.Error(), "is outside") {
 		t.Fatalf("error = %v; want containment refusal", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != content {
+		t.Fatalf("target changed: %q, %v", got, err)
+	}
+}
+
+// Legacy Antigravity cleanup excludes links from its backup, so it must not
+// edit their targets either.
+func TestUninstallKeepsExcludedAntigravityLegacyLink(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".gemini", "antigravity-cli")
+	target := filepath.Join(root, "private-settings.json")
+	link := filepath.Join(root, "mcp_config.json")
+	const content = `{"mcpServers":{"context7":{"serverUrl":"https://mcp.context7.com/mcp"}}}`
+	linkedFile(t, target, link, content)
+	ops, targets, err := guardAntigravityLegacyOperations(root, []operation{rewriteJSONFile(link, jsonPath{"mcpServers", "context7"})}, []string{link})
+	if err != nil || len(targets) != 0 {
+		t.Fatalf("targets = %v, %v; want the link excluded", targets, err)
+	}
+	if changed, _, err := (&Service{homeDir: home}).applyOperation(ops[0]); err != nil || changed {
+		t.Fatalf("changed = %v, %v; want a no-op", changed, err)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != content {
 		t.Fatalf("target changed: %q, %v", got, err)

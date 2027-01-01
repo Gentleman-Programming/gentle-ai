@@ -159,6 +159,11 @@ func (s Snapshotter) buildEntry(sourcePath string) (ManifestEntry, ArchiveEntry,
 		// resolved target's mode rather than the symlink's Lstat mode.
 		if statErr == nil {
 			info = targetInfo
+			if targetInfo.Mode().IsRegular() {
+				if entry.ResolvedPath, err = filepath.EvalSymlinks(cleanSource); err != nil {
+					return ManifestEntry{}, ArchiveEntry{}, fmt.Errorf("resolve symlink %q: %w", cleanSource, err)
+				}
+			}
 		} else {
 			// Dangling symlink: record as unknown (Existed=false).
 			// We don't archive it; restore leaves it as the user wrote it.

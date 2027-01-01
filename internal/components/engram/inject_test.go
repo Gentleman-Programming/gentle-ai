@@ -1149,7 +1149,7 @@ func TestEngramSelectedSettingsPreservePrivateMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\"mcp\":{}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mergeJSONFile(path, []byte(`{"mcp":{"engram":{"type":"local"}}}`)); err != nil {
+	if _, err := mergeJSONFile(path, path, []byte(`{"mcp":{"engram":{"type":"local"}}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
@@ -1174,7 +1174,7 @@ func TestSharedMergeKeepsBaseWriterBehaviorForSymlinkedSettings(t *testing.T) {
 	if err := os.Symlink(target, settings); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	_, err := mergeJSONFile(settings, []byte(`{"mcpServers":{"engram":{"command":"engram"}}}`))
+	_, err := mergeJSONFile(settings, settings, []byte(`{"mcpServers":{"engram":{"command":"engram"}}}`))
 	if err == nil || !strings.Contains(err.Error(), "refusing to read symlink") || strings.Contains(err.Error(), "select a regular settings file") {
 		t.Fatalf("mergeJSONFile() error = %v; want base writer symlink error, not the OpenCode refusal", err)
 	}

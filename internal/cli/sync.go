@@ -2708,31 +2708,31 @@ func RenderSyncReport(result SyncResult) string {
 
 // renderSyncChangedFiles lists changed files and names the real file behind each
 // symlink, because that file may live in a dotfiles repository. Two config
-// files linked to one target overwrite each other's managed sections, so that
-// layout is called out.
+// paths that reach one file through a link overwrite each other's managed
+// sections, so that layout is called out.
 func renderSyncChangedFiles(b *strings.Builder, paths []string) {
-	linked := map[string][]string{}
-	var targets []string
+	byFile := map[string][]string{}
+	linked := map[string]bool{}
+	var files []string
 	for _, path := range paths {
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			fmt.Fprintf(b, "  - %s\n", path)
-			continue
-		}
-		target, err := filepath.EvalSymlinks(path)
+		file, err := filepath.EvalSymlinks(path)
 		if err != nil {
+			file = path
+		}
+		if info, statErr := os.Lstat(path); err == nil && statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			linked[file] = true
+			fmt.Fprintf(b, "  - %s (symlink; updated %s)\n", path, file)
+		} else {
 			fmt.Fprintf(b, "  - %s\n", path)
-			continue
 		}
-		fmt.Fprintf(b, "  - %s (symlink; updated %s)\n", path, target)
-		if linked[target] == nil {
-			targets = append(targets, target)
+		if byFile[file] == nil {
+			files = append(files, file)
 		}
-		linked[target] = append(linked[target], path)
+		byFile[file] = append(byFile[file], path)
 	}
-	for _, target := range targets {
-		if len(linked[target]) > 1 {
-			fmt.Fprintf(b, "Warning: %s all link to %s, so the managed instructions of the last agent synced replace the others. Use one file per agent.\n", strings.Join(linked[target], ", "), target)
+	for _, file := range files {
+		if linked[file] && len(byFile[file]) > 1 {
+			fmt.Fprintf(b, "Warning: %s are the same file (%s), so the managed instructions of the last agent synced replace the others. Use one file per agent.\n", strings.Join(byFile[file], ", "), file)
 		}
 	}
 }

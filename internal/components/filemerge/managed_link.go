@@ -51,3 +51,15 @@ func ResolveManagedPath(root, path string) (string, error) {
 	}
 	return target, nil
 }
+
+// ManagedTarget is ResolveManagedPath for mutations that may turn out to be
+// no-ops. A refused link yields path itself: reads behave as they did before
+// links were supported, and if there is something to write WriteFileAtomic
+// refuses the link.
+func ManagedTarget(root, path string) string {
+	target, err := ResolveManagedPath(root, path)
+	if err != nil {
+		return path
+	}
+	return target
+}

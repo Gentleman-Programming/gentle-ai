@@ -96,13 +96,16 @@ func TestSyncReportWarnsWhenAgentsShareOneLinkedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	renderSyncChangedFiles(&b, []string{prompt, target})
+	renderSyncChangedFiles(&b, []string{prompt, filepath.Join(home, ".claude", "settings.json")})
 	if strings.Contains(b.String(), "Warning") {
-		t.Fatalf("one linked file warned:\n%s", b.String())
+		t.Fatalf("unrelated linked files warned:\n%s", b.String())
 	}
-	b.Reset()
-	renderSyncChangedFiles(&b, []string{prompt, other})
-	if !strings.Contains(b.String(), "Warning: "+prompt+", "+other+" all link to") {
-		t.Fatalf("shared file not reported:\n%s", b.String())
+	// Two links to one file, and a link to another agent's regular file.
+	for _, second := range []string{other, target} {
+		b.Reset()
+		renderSyncChangedFiles(&b, []string{prompt, second})
+		if !strings.Contains(b.String(), "Warning: "+prompt+", "+second+" are the same file") {
+			t.Fatalf("shared file not reported:\n%s", b.String())
+		}
 	}
 }

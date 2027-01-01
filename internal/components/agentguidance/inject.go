@@ -180,7 +180,7 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 	case deliveryJinjaModule:
 		return injectJinjaModule(targetDir, delivery, agent, merge)
 	case deliveryOrchestratorModules:
-		result, err := commitLinkedOrchestratorCoreAt(targetDir, filepath.Dir(delivery.paths[0]), delivery.paths[0], merge, modules)
+		result, err := commitOrchestratorCoreAt(targetDir, filepath.Dir(delivery.paths[0]), delivery.paths[0], merge, modules)
 		if err == nil || result.Changed || !keepsFullTextWithoutModules(targetDir, agent) {
 			return result, err
 		}

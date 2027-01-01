@@ -1534,3 +1534,24 @@ func TestInjectToleratesPatternMapRootDefault(t *testing.T) {
 		}
 	}
 }
+
+// The configured name selects the document format, not the link target's.
+func TestSymlinkedPermissionsKeepConfiguredFormat(t *testing.T) {
+	home := t.TempDir()
+	settings := TargetPath(home, claudeAdapter())
+	target := filepath.Join(home, "dotfiles", "settings.jsonc")
+	for _, dir := range []string{filepath.Dir(settings), filepath.Dir(target)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(target, []byte(`{"permissions":{/* mine */"deny":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, settings); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if result, err := Inject(home, claudeAdapter()); err != nil || !result.Changed {
+		t.Fatalf("Inject() = %+v, %v; want the settings.json rules", result, err)
+	}
+}

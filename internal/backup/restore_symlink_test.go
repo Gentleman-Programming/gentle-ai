@@ -34,7 +34,7 @@ func TestRestoreFollowsSymlinkAndContinuesPastFailures(t *testing.T) {
 	}
 	outside := filepath.Join(base, "outside.md")
 	target := filepath.Join(home, "dotfiles", "CLAUDE.md")
-	escape := filepath.Join(home, ".a", "escape.md")
+	escape := filepath.Join(home, ".a-escape.md") // directly under the root
 	blocked := filepath.Join(home, ".b", "blocked.md")
 	linked := filepath.Join(home, ".claude", "CLAUDE.md")
 	last := filepath.Join(home, ".z", "last.md")
@@ -92,6 +92,46 @@ func TestRestoreFollowsSymlinkAndContinuesPastFailures(t *testing.T) {
 		}
 		for _, path := range []string{outside, target, blocked, last} {
 			write(path, "before")
+		}
+	}
+}
+
+// A link created or retargeted after the backup names a file the backup never
+// recorded, so a restore must not overwrite it.
+func TestRestoreRefusesLinkTheBackupDidNotRecord(t *testing.T) {
+	for _, wasLink := range []bool{true, false} {
+		home := t.TempDir()
+		path := filepath.Join(home, "config.md")
+		original := filepath.Join(home, "original.md")
+		unrelated := filepath.Join(home, "unrelated.md")
+		for file, content := range map[string]string{original: "before", unrelated: "precious"} {
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if wasLink {
+			if err := os.Symlink(original, path); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+		} else if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(unrelated, path); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		err = (RestoreService{Roots: []string{home}}).Restore(manifest)
+		if err == nil || !strings.Contains(err.Error(), "does not record") {
+			t.Fatalf("wasLink=%v: Restore() error = %v; want refusal", wasLink, err)
+		}
+		if got, err := os.ReadFile(unrelated); err != nil || string(got) != "precious" {
+			t.Fatalf("wasLink=%v: unrelated file = %q, %v", wasLink, got, err)
 		}
 	}
 }

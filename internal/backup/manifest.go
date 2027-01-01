@@ -133,6 +133,10 @@ type ManifestEntry struct {
 	// is PathKindSymlinkDirectory. Restore validates that it is a safe
 	// relative path (no leading '/', no '..' segments that escape).
 	LinkTarget string `json:"link_target,omitempty"`
+
+	// ResolvedPath is the regular file a symlinked OriginalPath named when it
+	// was snapshotted. Restore writes through a link only to this file.
+	ResolvedPath string `json:"resolved_path,omitempty"`
 }
 
 func WriteManifest(path string, manifest Manifest) error {
