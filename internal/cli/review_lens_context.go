@@ -282,6 +282,9 @@ func recordReviewDispatch(ctx context.Context, store reviewtransaction.CompactSt
 		return denied
 	})
 	if err != nil && denied == nil {
+		if expired := reviewLensContextDeadline(ctx, err); expired != nil {
+			return expired
+		}
 		return reviewLensContextRefusal("lens_context_authority_unavailable", reviewLensContextRefreshAction)
 	}
 	return err

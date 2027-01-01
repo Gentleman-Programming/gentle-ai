@@ -11,6 +11,20 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 )
 
+// firstWriteProbe runs check before accepting the first delivered byte.
+type firstWriteProbe struct {
+	bytes.Buffer
+	check func()
+}
+
+func (w *firstWriteProbe) Write(p []byte) (int, error) {
+	if w.check != nil {
+		w.check()
+		w.check = nil
+	}
+	return w.Buffer.Write(p)
+}
+
 func TestFirstDispatch(t *testing.T) {
 	for _, route := range []string{"materialize", "lens-context", "export", "opencode", "input", "disabled"} {
 		t.Run(route, func(t *testing.T) {
@@ -47,12 +61,17 @@ func TestFirstDispatch(t *testing.T) {
 			if route == "disabled" {
 				return
 			}
+			delivery := firstWriteProbe{check: func() {
+				if got, err := store.Load(); err != nil || got.State.ReviewerDispatch != "issued" {
+					t.Errorf("task delivered before its dispatch was recorded: %q %v", got.State.ReviewerDispatch, err)
+				}
+			}}
 			var err error
 			switch route {
 			case "materialize":
-				err = RunReviewCaptureResult(materialize, &out)
+				err = RunReviewCaptureResult(materialize, &delivery)
 			case "lens-context":
-				err = RunReviewLensContext(lens, &out)
+				err = RunReviewLensContext(lens, &delivery)
 			case "export":
 				err = RunReviewBundleExport(export, &out)
 			case "input":
@@ -75,7 +94,7 @@ func TestFirstDispatch(t *testing.T) {
 			if err := RunReviewCaptureResult(materialize, &again); err != nil || again.Len() == 0 {
 				t.Fatalf("reuse binding: %v", err)
 			}
-			if (route == "materialize" || route == "lens-context") && !bytes.Equal(out.Bytes(), again.Bytes()) {
+			if (route == "materialize" || route == "lens-context") && (delivery.check != nil || !bytes.Equal(delivery.Bytes(), again.Bytes())) {
 				t.Fatal("task bytes changed")
 			}
 			for _, sibling := range started.SelectedLenses[1:] {
