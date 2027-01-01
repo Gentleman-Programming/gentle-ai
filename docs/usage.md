@@ -1,7 +1,7 @@
 # Usage
 
 > [!NOTE]
-> These docs track `main`, which may include unreleased changes. For the latest release, see the [v4.0.0 docs](https://github.com/Gentleman-Programming/gentle-ai/tree/v4.0.0/docs).
+> These docs track `main`, which may include unreleased changes. For what has shipped, see the [latest release](https://github.com/Gentleman-Programming/gentle-ai/releases/latest).
 
 ← [Back to README](../README.md)
 
@@ -320,8 +320,8 @@ If Homebrew refuses an upgrade from an untrusted tap, trust only the artifact Ho
 brew trust --formula gentleman-programming/tap/gentle-ai
 brew upgrade gentle-ai
 
-# Cask tools, for example engram
-brew trust --cask gentleman-programming/tap/engram
+# Engram is a formula too
+brew trust --formula gentleman-programming/tap/engram
 brew upgrade engram
 ```
 
