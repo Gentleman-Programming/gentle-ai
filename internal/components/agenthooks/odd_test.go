@@ -13,10 +13,11 @@ import (
 
 func TestODDClaudeRequiresSynchronousCoverage(t *testing.T) {
 	const cmd = "gentle-ai odd hook --agent claude-code"
-	const managed = `{"matcher":"^(Agent|Task)$","hooks":[{"type":"command","command":"` + cmd + `","timeout":10}]}`
+	const managed = `{"matcher":"^(Agent|Task)$","hooks":[{"type":"command","command":"GENTLE_AI_ODD_MANAGED=1 ` + cmd + `","timeout":10}]}`
 	for name, personal := range map[string]string{
-		"async":   `{"matcher":"^(Agent|Task)$","hooks":[{"type":"command","command":"` + cmd + `","async":true}]}`,
-		"partial": `{"matcher":"^Agent$","hooks":[{"type":"command","command":"` + cmd + `","timeout":10}]}`,
+		"unmarked": `{"matcher":"^(Agent|Task)$","hooks":[{"type":"command","command":"` + cmd + `","timeout":10}]}`,
+		"async":    `{"matcher":"^(Agent|Task)$","hooks":[{"type":"command","command":"` + cmd + `","async":true}]}`,
+		"partial":  `{"matcher":"^Agent$","hooks":[{"type":"command","command":"` + cmd + `","timeout":10}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()

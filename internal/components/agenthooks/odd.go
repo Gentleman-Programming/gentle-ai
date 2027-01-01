@@ -17,13 +17,22 @@ func oddCommand(agent model.AgentID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return bindHook(exe, oddPrefix, oddSuffix(agent)), nil
+	cmd := bindHook(exe, oddPrefix, oddSuffix(agent))
+	// Claude shares its settings with personal handlers. Mark PATH bindings too.
+	if agent == model.AgentClaudeCode && cmd == "gentle-ai"+oddSuffix(agent) {
+		cmd = oddPrefix + cmd
+	}
+	return cmd, nil
 }
 
 func ownsODDCommand(agent model.AgentID, cmd string) bool {
 	suffix := oddSuffix(agent)
+	bare := "gentle-ai" + suffix
+	if agent == model.AgentClaudeCode {
+		bare = oddPrefix + bare
+	}
 	absolute, marked := strings.CutPrefix(cmd, oddPrefix)
-	return cmd == "gentle-ai"+suffix || marked && canonicalHookPath(absolute, oddPrefix, suffix) != ""
+	return cmd == bare || marked && canonicalHookPath(absolute, oddPrefix, suffix) != ""
 }
 
 func oddHandler(cmd string) map[string]any {

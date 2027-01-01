@@ -102,6 +102,9 @@ func TestODDHooks(t *testing.T) {
 			if err := json.Unmarshal(root[namespace], &events); err != nil {
 				t.Fatal(err)
 			}
+			if agent == model.AgentClaudeCode {
+				cmd = "GENTLE_AI_ODD_MANAGED=1 " + cmd
+			}
 			if strings.Count(first, cmd) != 3 {
 				t.Fatal("expected three ODD hooks")
 			}

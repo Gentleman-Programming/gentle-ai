@@ -139,7 +139,7 @@ func TestInstallClaudeHooksRespectScope(t *testing.T) {
 					for _, hook := range entry.Hooks {
 						if hook.Command == "gentle-ai momentum hook --agent claude-code" {
 							momentum[event]++
-						} else if strings.HasPrefix(hook.Command, "gentle-ai ") || strings.Contains(hook.Command, "gentle-ai skill-registry refresh") {
+						} else if strings.HasPrefix(hook.Command, "gentle-ai ") || strings.HasPrefix(hook.Command, "GENTLE_AI_ODD_MANAGED=1 ") || strings.Contains(hook.Command, "gentle-ai skill-registry refresh") {
 							got[event]++
 						}
 						if hook.Command == "echo personal" {
