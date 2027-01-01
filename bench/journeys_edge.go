@@ -818,7 +818,6 @@ func renderAbandonAuthorization(entry authorityEntry, actor, reason string) stri
 		"reason=" + reason,
 		"captured_lens_results=" + strings.Join(entry.DiscardedWork.CapturedLensResults, ","),
 		fmt.Sprintf("findings_present=%t", entry.DiscardedWork.FindingsPresent),
-		fmt.Sprintf("evidence_records_present=%t", entry.DiscardedWork.EvidenceRecordsPresent),
 		"actor=" + actor,
 	}, "\n")
 }

@@ -852,6 +852,7 @@ var finalizeEvidenceCapability = &Capability{Verb: []string{"review", "finalize"
 var validateCapability = &Capability{Verb: []string{"review", "validate"}, Flags: []string{"--cwd", "--gate"}}
 var validateBaseRefCapability = &Capability{Verb: []string{"review", "validate"}, Flags: []string{"--cwd", "--gate", "--base-ref", "--lineage"}}
 var modeCapability = &Capability{Verb: []string{"review", "mode"}, Flags: []string{"--cwd", "--json"}}
+var technicalAbandonCapability = &Capability{Verb: []string{"review", "abandon"}, Flags: []string{"--technical", "--cwd", "--lineage", "--expected-revision"}}
 var abandonCapability = &Capability{Verb: []string{"review", "abandon"}, Flags: []string{"--lineage", "--expected-revision", "--reason", "--actor", "--maintainer-authorization"}}
 
 // ---------------------------------------------------------------------------
@@ -1146,13 +1147,15 @@ func coreJourneys() []Journey {
 		{
 			ID:     "j14-abandon-needs-a-hand-built-token",
 			Review: reviewOptedIn,
-			Title:  "Maintainer path: abandoning a non-terminal lineage binds its discarded work",
-			Source: "review abandon contract",
+			Title:  "Abandon: manual binding for live reviews, technical quarantine only after pristine drift",
+			Source: "review abandon contract and #6675",
 			Steps: []Step{
 				{Name: "fixture: repo", Fixture: baseRepo},
 				{Name: "fixture: stage high-risk code", Fixture: stageAuthCode},
 				{Name: "review start", Requires: startCapability, Args: productArgs("review", "start"), After: rememberLineage},
 				{Name: "abandon a non-terminal lineage with its V2 binding", Requires: abandonCapability, Composite: abandonNonTerminalLineage},
+				{Name: "start a fresh review after manual abandonment", Requires: startCapability, Args: productArgs("review", "start"), After: rememberLineage},
+				{Name: "technical abandonment requires drift and records it without a human token", Requires: technicalAbandonCapability, Composite: abandonStalePristineLineage},
 			},
 		},
 		{
@@ -1171,19 +1174,59 @@ func coreJourneys() []Journey {
 	}
 }
 
-// abandonNonTerminalLineage is the manual_tokens exhibit. Abandoning a lineage
-// needs an exact nine-line LF-only V2 binding assembled from its status row,
-// including the discarded-work summary the gate re-derives.
-func abandonNonTerminalLineage(r *journeyRun) error {
+func abandonStalePristineLineage(r *journeyRun) error {
+	entry, err := singleAbandonEntry(r)
+	if err != nil {
+		return err
+	}
+	args := []string{"review", "abandon", "--technical", "--cwd", r.sandbox.Repo, "--lineage", entry.LineageID, "--expected-revision", entry.Revision}
+	if live := r.run(args, false); live.ExitCode == 0 || !strings.Contains(live.Stderr, "frozen target is unchanged") || live.Stdout != "" {
+		return fmt.Errorf("expected unchanged-target refusal: %s", live.Stderr)
+	}
+	if err := stageOrdinaryCode(r.sandbox); err != nil {
+		return err
+	}
+	stale := r.run(args, false)
+	var result struct {
+		Record struct {
+			Status      string
+			Reason      string
+			Abandonment struct {
+				Schema   string
+				Lineage  string `json:"lineage_id"`
+				Revision string
+			}
+		}
+	}
+	if stale.ExitCode != 0 || json.Unmarshal([]byte(stale.Stdout), &result) != nil {
+		return fmt.Errorf("technical abandonment failed: %s", stale.Stderr)
+	}
+	proof := result.Record.Abandonment
+	if result.Record.Status != "committed" || result.Record.Reason != "pristine_maintenance" ||
+		proof.Schema != "gentle-ai.review-pristine-maintenance/v1" || proof.Lineage != entry.LineageID || proof.Revision != entry.Revision {
+		return fmt.Errorf("unexpected maintenance audit: %s", stale.Stdout)
+	}
+	return nil
+}
+
+func singleAbandonEntry(r *journeyRun) (authorityEntry, error) {
 	observation := r.run([]string{"review", "status", "--cwd", r.sandbox.Repo}, false)
 	var head authorityHead
 	if err := json.Unmarshal([]byte(strings.TrimSpace(observation.Stdout)), &head); err != nil {
-		return fmt.Errorf("parse review status: %w (stderr: %s)", err, firstLine(observation.Stderr))
+		return authorityEntry{}, fmt.Errorf("parse review status: %w (stderr: %s)", err, firstLine(observation.Stderr))
 	}
-	if len(head.Entries) != 1 {
-		return fmt.Errorf("review status listed %d authorities, want exactly one", len(head.Entries))
+	if observation.ExitCode != 0 || len(head.Entries) != 1 {
+		return authorityEntry{}, fmt.Errorf("review status listed %d authorities, want exactly one: %s", len(head.Entries), observation.Stderr)
 	}
-	entry := head.Entries[0]
+	return head.Entries[0], nil
+}
+
+// The manual_tokens exhibit binds the discarded work from the inventory row.
+func abandonNonTerminalLineage(r *journeyRun) error {
+	entry, err := singleAbandonEntry(r)
+	if err != nil {
+		return err
+	}
 	const actor = "bench"
 	const reason = "operator_disposition"
 
@@ -1198,7 +1241,7 @@ func abandonNonTerminalLineage(r *journeyRun) error {
 
 	authorization := renderAbandonAuthorization(entry, actor, reason)
 
-	r.run([]string{
+	result := r.run([]string{
 		"review", "abandon", "--cwd", r.sandbox.Repo,
 		"--lineage", entry.LineageID,
 		"--expected-revision", entry.Revision,
@@ -1206,5 +1249,8 @@ func abandonNonTerminalLineage(r *journeyRun) error {
 		"--actor", actor,
 		"--maintainer-authorization", authorization,
 	}, false)
+	if result.ExitCode != 0 {
+		return fmt.Errorf("manual abandonment failed: %s", result.Stderr)
+	}
 	return nil
 }
