@@ -14,14 +14,15 @@ import (
 )
 
 type CompactMaintenanceResult struct {
-	Schema    string                `json:"schema"`
-	Operation string                `json:"operation"`
-	LineageID string                `json:"lineage_id"`
-	Binding   string                `json:"binding"`
-	Record    *CompactReclaimRecord `json:"record,omitempty"`
+	Schema      string                         `json:"schema"`
+	Operation   string                         `json:"operation"`
+	LineageID   string                         `json:"lineage_id"`
+	Binding     string                         `json:"binding"`
+	Record      *CompactReclaimRecord          `json:"record,omitempty"`
+	Replacement *CompactMaintenanceReplacement `json:"replacement,omitempty"`
 }
 
-func CompactMaintenance(ctx context.Context, repo, lineage, binding string, authorize func(context.Context, string) error) (CompactMaintenanceResult, error) {
+func CompactMaintenance(ctx context.Context, repo, lineage, binding string, authorize func(context.Context, string) error, selectStart ...MaintenanceStartSelector) (CompactMaintenanceResult, error) {
 	result := CompactMaintenanceResult{Schema: "gentle-ai.review-maintenance/v1", Operation: "none", LineageID: lineage}
 	if err := validateLineageID(lineage); err != nil {
 		return result, err
@@ -36,6 +37,13 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 	store, maintenance := filepath.Join(base, "v2", "LOCK"), compactMaintenanceLockPath(base)
 	quarantine := filepath.Join(base, "quarantine")
 	locks := map[string]*os.File{store: nil, maintenance: nil}
+	// Pin the operation before inspection; a writer cannot switch routes.
+	statePath := filepath.Join(dir, compactStateFileName)
+	var abandon bool
+	var stateFile string
+	status := AuthorityStatusIncomplete
+	var plan compactAbandonPlan
+	var replacement *CompactMaintenanceReplacement
 	current := func() string {
 		if ctx.Err() != nil || ensureCanonicalReviewQuarantineRoot(base, quarantine) != nil {
 			return ""
@@ -57,8 +65,8 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 				return ""
 			}
 		}
-		directory := maintenanceObject(dir, true, true)
-		if directory == "" {
+		directory := maintenanceObject(dir, true, !abandon)
+		if directory == "" || abandon && maintenanceObject(statePath, false, false) != stateFile {
 			return ""
 		}
 		report, err := InventoryAuthority(ctx, id.RepositoryRoot)
@@ -67,15 +75,32 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 			return ""
 		}
 		entry := report.Entries[0]
-		if entry.Version != AuthorityVersionCompact || entry.Path != dir || entry.Status != AuthorityStatusIncomplete {
+		if entry.Version != AuthorityVersionCompact || entry.Path != dir || entry.Status != status {
 			return ""
 		}
 		if held := locks[store] != nil; held && (len(report.Locks) != 1 || report.Locks[0].Status != AuthorityLockOwned) || !held && len(report.Locks) > 0 && report.Locks[0].Status != AuthorityLockReleased {
 			return ""
 		}
 		worktree := maintenanceObject(id.RepositoryRoot, true, false)
-		if worktree == "" || lease.Validate(ctx) != nil || maintenanceObject(dir, true, true) != directory {
+		if abandon {
+			plan, replacement = planMaintenanceAbandon(ctx, id.RepositoryRoot, base, id.RepositoryRef, entry, selectStart[0])
+			if replacement == nil {
+				return ""
+			}
+		}
+		if worktree == "" || lease.Validate(ctx) != nil || maintenanceObject(dir, true, !abandon) != directory {
 			return ""
+		}
+		if abandon {
+			residue, err := compactAbandonResidue(dir)
+			if err != nil || !pristineMaintenanceProof(plan.steps[0].proof, residue) || maintenanceObject(statePath, false, false) != stateFile {
+				return ""
+			}
+			payload, err := json.Marshal(replacement)
+			if err != nil {
+				return ""
+			}
+			return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("review.abandon:%s:%s:%q:%s:%s:%s", id.RepositoryRef, worktree, dir, directory, stateFile, payload))))
 		}
 		return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("review.reclaim:%s:%s:%q:%s", id.RepositoryRef, worktree, dir, directory))))
 	}
@@ -85,6 +110,12 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 		}
 		return result, err
 	}
+	if len(selectStart) == 1 && selectStart[0] != nil && ensureCanonicalReviewQuarantineRoot(base, quarantine) == nil && maintenanceObject(dir, true, false) != "" {
+		stateFile = maintenanceObject(statePath, false, false)
+		if stateFile != "" {
+			abandon, status = true, AuthorityStatusActive
+		}
+	}
 	exact := current()
 	marker := filepath.Join(quarantine, lineage+"-logical-"+exact)
 	if _, err := os.Lstat(marker); !os.IsNotExist(err) || exact == "" || ctx.Err() != nil || binding != "" && binding != exact {
@@ -92,6 +123,9 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 	}
 	if binding == "" {
 		result.Operation, result.Binding = "review.reclaim", exact
+		if abandon {
+			result.Operation, result.Replacement = "review.abandon", replacement
+		}
 		return result, nil
 	}
 	lock, err := acquireStoreLock(store)
@@ -110,6 +144,16 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 		return ctx.Err()
 	}
 	if err := check(); err != nil {
+		return result, err
+	}
+	if abandon {
+		audit, err := commitCompactAbandon(ctx, base, pristineMaintenanceRequest(lineage, plan.revision), plan)
+		if audit.Status != "" {
+			result.Operation, result.Binding, result.Record = "review.abandon", binding, &audit.CompactReclaimRecord
+			if err == nil {
+				result.Replacement = replacement
+			}
+		}
 		return result, err
 	}
 	if err := mkdirAllSync(quarantine, 0755); err != nil {

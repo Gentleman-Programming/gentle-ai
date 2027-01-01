@@ -441,9 +441,11 @@ const compactPristineMaintenanceSchema = "gentle-ai.review-pristine-maintenance/
 // AbandonPristineCompactStore quarantines an untouched review without human
 // disposition only after proving drift in its owning worktree under the store lock.
 func AbandonPristineCompactStore(ctx context.Context, repo, lineage, revision string) (CompactAbandonResult, error) {
-	return abandonCompactStore(ctx, repo, CompactAbandonRequest{
-		LineageID: lineage, ExpectedRevision: revision, Actor: "gentle-ai", Reason: "pristine_maintenance",
-	}, compactPristineMaintenanceSchema)
+	return abandonCompactStore(ctx, repo, pristineMaintenanceRequest(lineage, revision), compactPristineMaintenanceSchema)
+}
+
+func pristineMaintenanceRequest(lineage, revision string) CompactAbandonRequest {
+	return CompactAbandonRequest{LineageID: lineage, ExpectedRevision: revision, Actor: "gentle-ai", Reason: "pristine_maintenance"}
 }
 
 // AbandonCompactStore declares one review lineage lost and quarantines it,
@@ -572,6 +574,11 @@ func abandonCompactStore(ctx context.Context, repo string, request CompactAbando
 		}
 	}
 
+	return commitCompactAbandon(ctx, base, request, plan)
+}
+
+// The caller holds the store lock and has authorized the exact plan.
+func commitCompactAbandon(ctx context.Context, base string, request CompactAbandonRequest, plan compactAbandonPlan) (CompactAbandonResult, error) {
 	if request.AbandonedAt.IsZero() {
 		request.AbandonedAt = time.Now().UTC()
 	}

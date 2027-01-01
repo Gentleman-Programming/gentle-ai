@@ -383,9 +383,19 @@ They never allow, approve, block, commit, push, or open a pull request. Delivery
 
 Terminal review state is informational and never authorizes a commit. Commit, push, PR, release, and archive follow ordinary repository policy and require their own explicit authorization. For a selected repository B, any authorized delivery action runs in B only.
 
-## Mark an empty incomplete directory without moving it
+## Inspect technical maintenance
 
-Inspect with `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only a sole empty incomplete compact directory without aliases or lock contention qualifies.
+Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, follow only the returned operation. Stop on `none`, error or uncertainty. Never retry or fall back to manual disposition.
+
+### Abandon before first dispatch
+
+`review.abandon` requires a sole pristine Pi review with explicit unissued evidence and a changed high-risk workspace candidate in the original worktree, same base and paths. Historical or ambiguous work stays in place. Repeat once with `--binding EXACT` to quarantine the old review, not worktree files. This neither starts nor approves a review.
+
+Require exit zero, a committed pristine audit in `record` and the same `replacement` as offered. Match `predecessor_revision` and `predecessor_target_identity` to the audit. For one ordinary ASSESS → INSPECT → START, verify `lineage_id`, `target_identity`, `lenses`, `lenses_reason` and optional `escalate` (`item`, `reason`). Empty `lenses_reason` means use defaults, not an explicit selection. Stop on any mismatch.
+
+### Mark an empty incomplete directory without moving it
+
+Only a sole empty incomplete compact directory without aliases or lock contention qualifies.
 For `operation: review.reclaim` in `gentle-ai.review-maintenance/v1`, repeat once in the same worktree with `--binding EXACT`. Any file disqualifies the directory.
 Only exit zero with a committed record matching `logical-committed.json` under `quarantine/` confirms marking. The source remains visible and occupied. No reuse or approval is authorized.
 
