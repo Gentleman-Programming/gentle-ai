@@ -97,7 +97,7 @@ func TestODDHooks(t *testing.T) {
 			cmd := "gentle-ai odd hook --agent " + string(agent)
 			namespace, start, pre, post := "hooks", "UserPromptSubmit", "^(Agent|Task)$", ""
 			if agent == model.AgentAntigravity {
-				namespace, start, pre, post = "gentle-ai-odd", "PreInvocation", "invoke_subagent", "*"
+				namespace, start, pre, post = "gentle-ai-odd", "PreInvocation", "invoke_subagent|call_mcp_tool", "*"
 			}
 			if err := json.Unmarshal(root[namespace], &events); err != nil {
 				t.Fatal(err)
@@ -182,5 +182,27 @@ func TestODDAntigravityPreservesEditedPlugin(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "plugin.json")); !os.IsNotExist(err) {
 		t.Fatal("activated user hooks")
+	}
+}
+
+// An update replaces the plugin of a version that did not check run_agent.
+func TestODDAntigravityUpdatesEarlierPlugin(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".gemini", "config", "plugins", "gentle-ai-odd", "hooks.json")
+	step := agentRoutingGuidanceStep{homeDir: home, scope: ScopeGlobal, agent: model.AgentAntigravity}
+	if err := step.Run(); err != nil {
+		t.Fatal(err)
+	}
+	current := readTextFile(t, path)
+	earlier := strings.Replace(current, `"invoke_subagent|call_mcp_tool"`, `"invoke_subagent"`, 1)
+	if earlier == current {
+		t.Fatal("the plugin does not check run_agent")
+	}
+	mustWriteFile(t, path, []byte(earlier))
+	if err := step.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if readTextFile(t, path) != current {
+		t.Error("kept the earlier plugin")
 	}
 }
