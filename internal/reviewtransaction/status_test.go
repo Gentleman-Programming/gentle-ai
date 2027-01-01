@@ -198,7 +198,7 @@ func TestCompactMaintenanceRejectsChangedLock(t *testing.T) {
 				}
 				return previous(file)
 			}
-			got, err := CompactMaintenance(context.Background(), store.repo, "interrupted", func(context.Context, string) error { return nil })
+			got, err := CompactMaintenance(context.Background(), store.repo, "interrupted", "", func(context.Context, string) error { return nil })
 			if err != nil || got.Operation != "none" || got.Binding != "" {
 				t.Fatalf("result=%+v err=%v", got, err)
 			}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
@@ -46,17 +47,21 @@ func TestReviewMaintenanceHelpValues(t *testing.T) {
 
 func TestReviewMaintenance(t *testing.T) {
 	for _, scenario := range []string{"empty", "stray", "replacement", "second", "disabled", "link", "ambiguous lock", "other worktree", "unsearchable",
-		"review-state.json", ".atomic-state", "REVIEW-RECEIPT.JSON", "FINALIZE-ATTEMPT-JOURNAL.JSON", ".ATOMIC-tmp", "lock"} {
+		"review-state.json", ".atomic-state", "REVIEW-RECEIPT.JSON", "FINALIZE-ATTEMPT-JOURNAL.JSON", ".ATOMIC-tmp", "lock",
+		"--binding", "empty binding"} {
 		t.Run(scenario, func(t *testing.T) {
 			reviewEnabledHome(t)
 			repo := initReviewCLIRepo(t)
 			dir := incompleteCompactResidueDir(t, repo, "interrupted")
+			quarantine := filepath.Join(filepath.Dir(filepath.Dir(dir)), "quarantine")
 			args := []string{"maintenance", "--cwd", repo, "--lineage", "interrupted"}
-			run := func() (got reviewtransaction.CompactMaintenanceResult) {
+			run := func(extra ...string) (got reviewtransaction.CompactMaintenanceResult) {
 				before := snapshotShippedReviewStore(t, repo)
 				var out bytes.Buffer
-				err := RunReview(args, &out)
-				assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))
+				err := RunReview(append(args, extra...), &out)
+				if len(extra) == 0 || scenario != "empty" {
+					assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -67,7 +72,7 @@ func TestReviewMaintenance(t *testing.T) {
 				return got
 			}
 			offer := run()
-			if offer.Operation != "review.reclaim" || offer.Binding == "" {
+			if offer.Operation != "review.reclaim" || offer.Binding == "" || offer.Record != nil {
 				t.Fatalf("offer: %+v", offer)
 			}
 			switch scenario {
@@ -75,12 +80,58 @@ func TestReviewMaintenance(t *testing.T) {
 				if run() != offer {
 					t.Fatal("unstable eligibility")
 				}
+				before, statErr := os.Stat(dir)
+				got := run("--binding", offer.Binding)
+				r := got.Record
+				if got.Operation != offer.Operation || got.Binding != offer.Binding || r == nil || r.Status != "committed" || r.Actor != "gentle-ai" || r.Reason != "incomplete compact store maintenance" || r.LineageID != got.LineageID {
+					t.Fatalf("execution: %+v, record: %+v", got, r)
+				}
+				data := readReviewOperationFile(t, filepath.Join(r.QuarantinePath, "logical-committed.json"))
+				var audit reviewtransaction.CompactReclaimRecord
+				decodeStrictReviewJSON(t, data, &audit)
+				items, err := os.ReadDir(dir)
+				if err != nil || len(items) != 0 || !reflect.DeepEqual(audit, *r) || r.Schema != reviewtransaction.CompactReclaimRecordSchema || r.SourcePath != dir || r.QuarantinePath != filepath.Join(quarantine, "interrupted-logical-"+offer.Binding) || r.Residue == nil || len(r.Residue) != 0 {
+					t.Fatalf("audit: %+v", audit)
+				}
+				after, err := os.Stat(dir)
+				if statErr != nil || err != nil || !os.SameFile(before, after) || run().Operation != "none" || run("--binding", offer.Binding).Operation != "none" {
+					t.Fatal("marker moved source or replayed")
+				}
+				empty, err := reviewtransaction.InventoryAuthority(t.Context(), repo)
+				if err != nil || len(empty.Entries) != 1 || empty.Entries[0].Status != reviewtransaction.AuthorityStatusIncomplete {
+					t.Fatalf("marker hid occupancy: %+v %v", empty, err)
+				}
+				late := filepath.Join(dir, "late")
+				mustWriteFile(t, late, []byte("visible"))
+				report, err := reviewtransaction.InventoryAuthority(t.Context(), repo)
+				if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != reviewtransaction.AuthorityStatusIncomplete || run().Operation != "none" {
+					t.Fatalf("hidden incomplete entry: %+v %v", report, err)
+				}
+				startReviewOperationFixture(t, repo, "interrupted")
+				report, err = reviewtransaction.InventoryAuthority(t.Context(), repo)
+				if err != nil || len(report.Entries) != 1 || report.Entries[0].Status != reviewtransaction.AuthorityStatusActive || run().Operation != "none" || string(readReviewOperationFile(t, late)) != "visible" {
+					t.Fatalf("hidden authority: %+v %v", report, err)
+				}
 				return
 			case "replacement":
 				if err := os.Rename(dir, filepath.Join(filepath.Dir(filepath.Dir(dir)), "previous")); err != nil {
 					t.Fatal(err)
 				}
 				incompleteCompactResidueDir(t, repo, "interrupted")
+			case "--binding", "empty binding":
+				if scenario == "--binding" {
+					args = append(args, "--binding", offer.Binding, "--binding", "--help")
+				} else {
+					args = append(args, "--binding", "")
+				}
+				before := snapshotShippedReviewStore(t, repo)
+				var out bytes.Buffer
+				const want = "supply each flag once with a non-empty value: gentle-ai review maintenance --cwd ROOT --lineage ID [--binding EXACT]"
+				if err := RunReview(args, &out); err == nil || err.Error() != want || out.Len() != 0 {
+					t.Fatalf("invalid %s: %v, %s", scenario, err, out.String())
+				}
+				assertShippedReviewStoreUnchanged(t, before, snapshotShippedReviewStore(t, repo))
+				return
 			case "second":
 				incompleteCompactResidueDir(t, repo, "second")
 			case "unsearchable":
@@ -117,6 +168,12 @@ func TestReviewMaintenance(t *testing.T) {
 				}
 			} else if got.Operation != "none" || got.Binding != "" {
 				t.Fatalf("offered unsafe maintenance: %+v", got)
+			}
+			if got := run("--binding", offer.Binding); got.Operation != "none" || got.Binding != "" || got.Record != nil {
+				t.Fatalf("stale execution: %+v", got)
+			}
+			if _, err := os.Stat(quarantine); !os.IsNotExist(err) {
+				t.Fatalf("unexpected quarantine: %v", err)
 			}
 		})
 	}

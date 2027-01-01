@@ -227,7 +227,7 @@ func TestCompactMaintenanceRejectsSiblingFIFO(t *testing.T) {
 	inspectNoError(t, os.MkdirAll(store.Dir, 0o755))
 	inspectNoError(t, os.Mkdir(sibling, 0o755))
 	inspectNoError(t, unix.Mkfifo(filepath.Join(sibling, "review-state.json"), 0o600))
-	got, err := CompactMaintenance(t.Context(), store.repo, "interrupted", func(context.Context, string) error { return nil })
+	got, err := CompactMaintenance(t.Context(), store.repo, "interrupted", "", func(context.Context, string) error { return nil })
 	if err != nil || got.Operation != "none" || got.Binding != "" {
 		t.Fatalf("result=%+v err=%v", got, err)
 	}
