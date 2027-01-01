@@ -42,7 +42,7 @@ func evaluate(in io.Reader, claude bool) string {
 		return ""
 	}
 	e, err := filemerge.DecodeStrictJSONObject(raw)
-	if err != nil {
+	if err != nil || !optionalStrings(e, "cwd") {
 		return ""
 	}
 	cwd, _ := e["cwd"].(string)
@@ -52,6 +52,9 @@ func evaluate(in io.Reader, claude bool) string {
 			return ""
 		}
 		input, _ := e["tool_input"].(object)
+		if !optionalStrings(input, "prompt", "subagent_type") {
+			return ""
+		}
 		calls = []launch{classify(input["prompt"], input["subagent_type"])}
 	} else {
 		tool, _ := e["toolCall"].(object)
@@ -61,11 +64,26 @@ func evaluate(in io.Reader, claude bool) string {
 		args, _ := tool["args"].(object)
 		agents, _ := args["Subagents"].([]any)
 		for _, a := range agents {
-			entry, _ := a.(object)
+			entry, ok := a.(object)
+			if !ok || !optionalStrings(entry, "Prompt", "TypeName", "Role") {
+				return ""
+			}
 			calls = append(calls, classify(entry["Prompt"], entry["TypeName"], entry["Role"]))
 		}
 	}
 	return admission(cwd, calls)
+}
+
+// Absent fields are allowed. A mistyped field invalidates the whole event.
+func optionalStrings(input object, keys ...string) bool {
+	for _, key := range keys {
+		if value, present := input[key]; present {
+			if _, ok := value.(string); !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type launch struct {

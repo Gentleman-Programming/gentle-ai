@@ -12,13 +12,15 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var (
 	spec    = regexp.MustCompile("(?m)^[ \\t]*(?:[-*+][ \\t]+)?Spec:[ \\t]*`?(odd/tasks/[^/\\\\\\s,`()]+\\.md)`?(?:[ \\t,.(]+)[^\\n]*?\\bT[0-9]+\\b")
 	risk    = regexp.MustCompile(`(?m)(?:^[ \t]*(?:[-*+][ \t]+)?|[.!?][ \t]+)Risk:[ \t]*item[ \t]+[1-6]\b`)
 	heading = regexp.MustCompile(`^ {0,3}#{1,6} `)
-	bullet  = regexp.MustCompile(`^(?:[-*+]|\d+[.)]) +`)
+	bullet  = regexp.MustCompile(`^(?:[-*+]|\d+[.)])(?: +|$)`)
 )
 
 func hasTask(root *os.Root, prompt string) bool {
@@ -94,7 +96,7 @@ func surfaces(root *os.Root, prompt string) map[string]bool {
 		if prefix == "" {
 			return nil
 		}
-		prefixes[strings.ToLower(prefix)] = true
+		prefixes[norm.NFC.String(strings.ToLower(prefix))] = true
 	}
 	return prefixes
 }
@@ -110,7 +112,7 @@ func disjoint(claims map[string]int) bool {
 	return true
 }
 
-var commit = regexp.MustCompile("(?im)^[ \\t]*(?:[-*+][ \\t]+)?(?:baseline|base|candidate)(?:[ \\t]+(?:commit|sha|ref|revision))?[ \\t]*[:=][ \\t]*`?([0-9a-f]{7,64})(?:`|[ \\t\\r,;.]|$)")
+var commit = regexp.MustCompile("(?im)\\b(?:baseline|base|candidate)\\b(?:[ \\t]+(?:commit|sha|ref|revision))?[ \\t]*[:=][ \\t]*`?([0-9a-f]{7,64})(?:`|[ \\t\\r,;.]|$)")
 
 // Ask Git once about explicit IDs only. Neither ambiguous names nor a failed
 // lookup process establish a missing commit. Never run handoff commands.
