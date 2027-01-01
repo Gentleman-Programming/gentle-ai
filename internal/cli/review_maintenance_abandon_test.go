@@ -14,7 +14,7 @@ import (
 )
 
 func TestReviewMaintenanceAbandon(t *testing.T) {
-	for _, scenario := range []string{"execute", "issued", "drift", "occupied", "untracked", "extra", "scope", "medium"} {
+	for _, scenario := range []string{"execute", "issued", "drift", "occupied", "untracked", "extra", "conflict", "scope", "medium"} {
 		t.Run(scenario, func(t *testing.T) {
 			reviewEnabledHome(t)
 			repo := initReviewCLIRepo(t)
@@ -96,6 +96,9 @@ func TestReviewMaintenanceAbandon(t *testing.T) {
 				mustWriteFile(t, filepath.Join(repo, "new.go"), []byte("package new\n"))
 			case "extra":
 				mustWriteFile(t, filepath.Join(store.Dir, "extra"), []byte("keep"))
+			case "conflict":
+				raw := readReviewOperationFile(t, store.StatePath())
+				mustWriteFile(t, store.StatePath(), bytes.Replace(raw, []byte(`"reviewer_dispatch": "unissued"`), []byte(`"reviewer_dispatch": "issued", "reviewer_dispatch": "unissued"`), 1))
 			case "scope":
 				writeReviewStartCandidate(t, repo, "other.go", "package other\n", 0644)
 			case "execute":
