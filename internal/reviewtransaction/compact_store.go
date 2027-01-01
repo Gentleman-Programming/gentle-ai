@@ -1345,6 +1345,9 @@ func (store CompactStore) CreateOrReplayAtomicStart(ctx context.Context, request
 	conflict := func(field string) (CompactAtomicStartResult, error) {
 		return CompactAtomicStartResult{}, &CompactAtomicStartConflictError{LineageID: store.lineageID, Field: field}
 	}
+	if request.State.ReviewerDispatch != "" {
+		return conflict("reviewer_dispatch")
+	}
 	if request.Binding.LineageID != store.lineageID || request.State.LineageID != store.lineageID {
 		return conflict("lineage_id")
 	}
@@ -1422,6 +1425,9 @@ func (store CompactStore) CreateOrReplayAtomicStart(ctx context.Context, request
 	}
 	if err := ctx.Err(); err != nil {
 		return CompactAtomicStartResult{}, err
+	}
+	if state.RuntimeAgent == "pi" && len(state.SelectedLenses) > 0 {
+		state.ReviewerDispatch = ReviewerUnissued
 	}
 	record, recordPayload, err := makeCompactRecord(state)
 	if err != nil {
@@ -1606,7 +1612,7 @@ func (store CompactStore) replaceContextGuarded(ctx context.Context, expectedRev
 		}
 	}
 	if current == nil {
-		if operation != "review/start" || next.State != StateReviewing {
+		if operation != "review/start" || next.State != StateReviewing || next.ReviewerDispatch != "" {
 			return "", fmt.Errorf("%w: compact authority must start in reviewing state", ErrInvalidSuccessor)
 		}
 		if next.InitialSnapshot.Kind == TargetBaseWorkspaceOverlay && next.InitialSnapshot.Projection == ProjectionStaged {
@@ -1735,7 +1741,7 @@ func validateCompactSuccessor(previousRevision string, previous, next CompactSta
 		!equalCompactAgentEscalation(previous.AgentEscalation, next.AgentEscalation) ||
 		previous.RiskLevel != next.RiskLevel || !equalStrings(previous.SelectedLenses, next.SelectedLenses) || previous.OriginalChangedLines != next.OriginalChangedLines ||
 		previous.CorrectionBudget != next.CorrectionBudget || previous.CorrectionBudgetPolicy != next.CorrectionBudgetPolicy ||
-		previous.RuntimeAgent != next.RuntimeAgent {
+		previous.RuntimeAgent != next.RuntimeAgent || previous.ReviewerDispatch != next.ReviewerDispatch {
 		return fmt.Errorf("%w: compact review scope, tier, policy, request context, agent escalation, budget, and runtime are immutable", ErrInvalidSuccessor)
 	}
 	switch operation {
@@ -2508,6 +2514,9 @@ func (store CompactStore) ExportTransport() (CompactTransport, error) {
 		// checksum failure would mask the cause.
 		return CompactTransport{}, fmt.Errorf("%w: lineage %q cannot be exported as compact transport", ErrHistoricalCompatReadOnly, record.State.LineageID)
 	}
+	if record.State.ReviewerDispatch == ReviewerUnissued {
+		return CompactTransport{}, ErrInvalidSuccessor
+	}
 	transport := CompactTransport{Schema: CompactTransportSchema, Record: record}
 	transport.BundleDigest = compactTransportDigest(transport)
 	return transport, nil
@@ -2526,6 +2535,9 @@ func ParseCompactTransport(payload []byte) (CompactTransport, error) {
 	}
 	if transport.Schema != CompactTransportSchema || transport.BundleDigest != compactTransportDigest(transport) {
 		return CompactTransport{}, errors.New("compact review transport checksum mismatch")
+	}
+	if transport.Record.State.ReviewerDispatch == ReviewerUnissued {
+		return CompactTransport{}, ErrInvalidSuccessor
 	}
 	recordPayload, _ := json.Marshal(transport.Record)
 	if _, err := parseCompactRecord(recordPayload, transport.Record.State.LineageID); err != nil {

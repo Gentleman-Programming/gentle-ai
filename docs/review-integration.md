@@ -57,6 +57,12 @@ The provider-issued `repository_context` stays opaque (#3797). Its format depend
 
 The OpenCode relay resolves `rctx3` only; given `rctx2`, it refuses and names the OpenCode STATUS that reissues the Task. Other commands dispatch by prefix, so an OpenCode host can run `capture-result`, `capture-unachievable`, or `lens-context` with its collect input from any cwd. The targeted validator's corrected `inspect-candidate` also accepts either prefix. The direct corrected-inspection resolver requires the open correction authority instead of rebuilding the live correction, so it stays bound to the frozen request after later workspace edits. The provider-issued binding entrypoint that `gentle-ai review inspect-candidate` uses still rebuilds the request from the live tree, so it can refuse after workspace drift. A tampered handle, another user's handle, a moved or replaced root, or stale authority refuses without mutation. An unsafe key file refuses with its repair.
 
+### First dispatch on new Pi reviews
+
+The first reviewer task changes the store revision, **not** the collect binding. Go records dispatch before printing a task (`capture-result --materialize` or `lens-context`) or invoking a reviewer, even through another runtime. Each lens keeps its original collect tokens for submission. Preflight and STATUS do not record dispatch.
+
+Submitting a result directly or exporting a bundle also counts: a copy could issue a task independently. With RDD disabled, operations requiring that first write refuse. A failed delivery after the write still counts; dispatch proves neither a result nor approval. Older reviews remain untracked. Use the updated provider for tracked reviews; older binaries reject the new field.
+
 ### Opaque repository-context refusals
 
 An `rctx2_` handle is an opaque hexadecimal digest, not a path or proof of active authority. Resolution checks the supplied repository and binding against current authority without mutating it.

@@ -202,6 +202,8 @@ type CompactState struct {
 	// exact worktree-bound atomic START API. Its absence keeps historical compact
 	// records readable, but makes them ineligible for atomic START replay.
 	InitialAtomicStart *CompactAtomicStartBinding `json:"initial_atomic_start,omitempty"`
+	// Absent means unknown, never evidence that no task was issued.
+	ReviewerDispatch ReviewerDispatch `json:"reviewer_dispatch,omitempty"`
 	// RuntimeAgent is the runtime identity START froze this lineage to. STATUS
 	// without --agent resolves the validator role from it (#3805); a record
 	// that predates the field keeps the manual route. Internal state only.
@@ -986,6 +988,10 @@ func (state CompactState) Validate() error {
 		if field := state.InitialAtomicStart.mismatchState(state); field != "" {
 			return fmt.Errorf("compact initial atomic START binding does not match state at %s", field) // refusal:by-design world-action: contradictory persisted atomic authority requires code or storage repair
 		}
+	}
+	if state.ReviewerDispatch != "" && (state.InitialAtomicStart == nil || state.RuntimeAgent != "pi" || state.Recovery != nil ||
+		(state.ReviewerDispatch != ReviewerUnissued && state.ReviewerDispatch != ReviewerIssued)) {
+		return ErrInvalidSuccessor
 	}
 	if state.FixFindingIDs == nil {
 		return errors.New("compact fix finding IDs must be explicit")
