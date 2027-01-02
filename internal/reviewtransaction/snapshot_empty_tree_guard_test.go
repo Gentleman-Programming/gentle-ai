@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -167,8 +168,9 @@ func TestBlankTreeGuardsExerciseEmptyGitOutput(t *testing.T) {
 				t.Cleanup(func() { gitCommandContext = original })
 				intercepted := 0
 				gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-					// runGit prepends --no-replace-objects -C <repo>.
-					if name == "git" && len(args) >= 3 && strings.Join(args[3:], "\x00") == strings.Join(field.args, "\x00") {
+					// runGit prepends --no-replace-objects -C <repo> and the
+					// neutralizeRepoConfigPins -c overrides; match the argv after them.
+					if name == "git" && slices.Equal(gitArgsAfterGlobalOptions(args), field.args) {
 						intercepted++
 						// runGit replaces Cmd.Env; pass helper control in argv.
 						return exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBlankTreeGuardsExerciseEmptyGitOutput$", "--", "--blank-tree-output", output.value)
