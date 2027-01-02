@@ -51,6 +51,23 @@ func userWindowsCPURate(cpus uint64, host int) uint32 {
 	return uint32(min(10000, cpus*10000/uint64(host)))
 }
 
+// The x/sys job calls take the structure's address as a plain uintptr. A stack
+// that grows inside them moves the structure and leaves that address behind.
+// uintptrescapes puts the caller's structure on the heap, which never moves,
+// and keeps it alive for the call. Every job query and set goes through these
+// two (#6669).
+//
+//go:uintptrescapes
+func userWindowsQueryJob(job windows.Handle, class int32, info uintptr, size uint32) error {
+	return windows.QueryInformationJobObject(job, class, info, size, nil)
+}
+
+//go:uintptrescapes
+func userWindowsSetJob(job windows.Handle, class uint32, info uintptr, size uint32) error {
+	_, err := windows.SetInformationJobObject(job, class, info, size)
+	return err
+}
+
 func userWindowsJob(budget UserUnitLimits) (windows.Handle, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -60,28 +77,26 @@ func userWindowsJob(budget UserUnitLimits) (windows.Handle, error) {
 		return 0, errors.Join(err, windows.CloseHandle(job))
 	}
 	limits, cpu := userWindowsLimits(budget)
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
-	runtime.KeepAlive(&limits)
+	err = userWindowsSetJob(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
 	if err != nil {
 		return refuse(err)
 	}
 	if cpu.Rate == 0 {
 		return refuse(errors.New("physical CPU count exceeds supported job cap"))
 	}
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)))
-	runtime.KeepAlive(&cpu)
+	err = userWindowsSetJob(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&cpu)), uint32(unsafe.Sizeof(cpu)))
 	if err != nil {
 		return refuse(err)
 	}
 	var observed windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&observed)), uint32(unsafe.Sizeof(observed)), nil); err != nil {
+	if err := userWindowsQueryJob(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&observed)), uint32(unsafe.Sizeof(observed))); err != nil {
 		return refuse(err)
 	}
 	if observed.BasicLimitInformation.LimitFlags != limits.BasicLimitInformation.LimitFlags || observed.BasicLimitInformation.ActiveProcessLimit != limits.BasicLimitInformation.ActiveProcessLimit || observed.JobMemoryLimit != limits.JobMemoryLimit {
 		return refuse(errors.New("physical Windows job memory/process limits differ"))
 	}
 	var observedCPU userWindowsCPU
-	if err := windows.QueryInformationJobObject(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&observedCPU)), uint32(unsafe.Sizeof(observedCPU)), nil); err != nil {
+	if err := userWindowsQueryJob(job, windows.JobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&observedCPU)), uint32(unsafe.Sizeof(observedCPU))); err != nil {
 		return refuse(err)
 	}
 	if observedCPU != cpu {
@@ -227,7 +242,7 @@ func userWindowsJobQuiesce(timeout time.Duration) error {
 	counts, ids := (*[2]uint32)(unsafe.Pointer(&buffer[0])), buffer[headerWords:]
 	members := func() (map[uint32]bool, error) {
 		clear(buffer)
-		if err := windows.QueryInformationJobObject(0, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buffer[0])), uint32(uintptr(len(buffer))*unsafe.Sizeof(uintptr(0))), nil); err != nil {
+		if err := userWindowsQueryJob(0, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buffer[0])), uint32(uintptr(len(buffer))*unsafe.Sizeof(uintptr(0)))); err != nil {
 			return nil, err
 		}
 		assigned, listedCount := counts[0], counts[1]
