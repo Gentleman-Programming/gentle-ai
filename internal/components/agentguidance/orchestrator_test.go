@@ -381,6 +381,40 @@ func TestInjectRoutingReplacesLegacySDDOrchestratorBlockInPlace(t *testing.T) {
 	}
 }
 
+// The user's sentence quoting the legacy marker is not the legacy block.
+func TestMigrateLegacyOrchestratorSectionKeepsQuotedMarker(t *testing.T) {
+	t.Parallel()
+
+	user := "Starts with `" + legacyOrchestratorOpenMarker + "`.\n\nMy rule.\n\n"
+	legacy := legacyOrchestratorOpenMarker + "\n# SDD Workflow\n<!-- /gentle-ai:sdd-orchestrator -->\n"
+	want := user + orchestratorOpenMarker + "\nnew\n" + managedCloseMarker(OrchestratorSectionID) + "\n"
+
+	got := injectOrchestratorSection(user+legacy, "new\n")
+	if got != want {
+		t.Fatalf("injectOrchestratorSection() = %q, want %q", got, want)
+	}
+	if again := injectOrchestratorSection(got, "new\n"); again != want {
+		t.Fatalf("second injection = %q, want %q", again, want)
+	}
+}
+
+// Leftovers of damaged legacy blocks must not pair up across the user's text.
+func TestMigrateLegacyOrchestratorSectionKeepsTextBetweenDamagedBlocks(t *testing.T) {
+	t.Parallel()
+
+	const legacyClose = "<!-- /gentle-ai:sdd-orchestrator -->"
+	block := legacyOrchestratorOpenMarker + "\nold\n" + legacyClose + "\n"
+	existing := legacyClose + "\n" + legacyOrchestratorOpenMarker + " " + block + "My rule.\n" + block
+
+	got := existing
+	for range 2 {
+		got = injectOrchestratorSection(got, "new\n")
+		if !strings.Contains(got, "My rule.\n") || strings.Contains(got, "old") || strings.Count(got, orchestratorOpenMarker) != 1 {
+			t.Fatalf("injectOrchestratorSection() = %q, want the user's rule and one current block", got)
+		}
+	}
+}
+
 // A prompt that already carries the current block and a stale legacy copy (for
 // example, restored from an old backup) converges on exactly one block.
 func TestInjectRoutingDropsLegacyOrchestratorBesideCurrentBlock(t *testing.T) {
