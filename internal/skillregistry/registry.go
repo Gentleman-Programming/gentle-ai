@@ -20,6 +20,25 @@ const (
 	atlIgnoreEntry  = ".atl/"
 )
 
+// OpenCodeReviewSkillMarker is what Gentle AI writes in a comment right under the
+// frontmatter of its OpenCode review skill. agentguidance writes the skill, but
+// this package cannot import it: the assets tests import this one.
+const OpenCodeReviewSkillMarker = "gentle-ai:managed-opencode-review-skill/v1"
+
+// The description may differ: a later release can reword it.
+var managedOpenCodeReviewSkill = regexp.MustCompile(`\A---\nname: gentle-ai-review\ndescription: .*\n---\n\n<!-- ` + OpenCodeReviewSkillMarker + ` -->\n`)
+
+// IsOpenCodeReviewSkillPath reports whether path is where that skill goes.
+func IsOpenCodeReviewSkillPath(path string) bool {
+	return strings.HasSuffix(path, filepath.Join(string(filepath.Separator), "opencode", "skills", "gentle-ai-review", "SKILL.md"))
+}
+
+// IsManagedOpenCodeReviewSkill reports whether Gentle AI wrote the content: its
+// header opens it. Any other is the user's.
+func IsManagedOpenCodeReviewSkill(content []byte) bool {
+	return managedOpenCodeReviewSkill.Match(content)
+}
+
 // Excluded skills never appear in the registry. This policy is intentionally
 // hardcoded and applied silently: `_shared` and `skill-registry` are internal
 // plumbing, and `sdd-*` skills belong to the SDD workflow retired in v4.0.0.
@@ -219,7 +238,9 @@ func LoadSkill(file string) (SkillEntry, bool) {
 	if strings.TrimSpace(name) == "" {
 		name = filepath.Base(filepath.Dir(file))
 	}
-	if isExcluded(name) {
+	// The managed review skill works only in OpenCode, which finds it by itself;
+	// this index is shared with every agent.
+	if isExcluded(name) || IsManagedOpenCodeReviewSkill(data) {
 		return SkillEntry{}, false
 	}
 	return SkillEntry{Name: name, Path: file, Description: desc}, true

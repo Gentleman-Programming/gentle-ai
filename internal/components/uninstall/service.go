@@ -686,6 +686,23 @@ func (s *Service) buildPlan(agentIDs []model.AgentID, componentIDs []model.Compo
 			}
 			operationsByKey[key] = op
 		}
+		// The review skill goes with the prompt that points at it. An error means
+		// what is there is not ours to remove; without the file, nor is its folder.
+		path, err := agentguidance.OpenCodeReviewSkillPath(s.homeDir)
+		if _, statErr := os.Lstat(path); statErr == nil {
+			ops := []operation{removeRegularFile(path), removeDirIfEmpty(filepath.Dir(path))}
+			if err == nil {
+				backupTargets[path] = struct{}{}
+			} else {
+				ops = []operation{{typeID: opRemoveFile, path: path,
+					apply: func(string) (bool, bool, error) { return false, false, nil },
+					notes: func() []string { return []string{fmt.Sprintf("Kept the OpenCode review skill: %v", err)} }}}
+			}
+			for _, op := range ops {
+				op.agents = []model.AgentID{model.AgentOpenCode}
+				operationsByKey[operationKey(op)] = op
+			}
+		}
 		configDir := adapter.GlobalConfigDir(s.homeDir)
 		if err := telemetryruntime.CheckManaged(configDir); err != nil {
 			return plan{}, err
