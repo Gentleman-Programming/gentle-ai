@@ -13,7 +13,7 @@ import (
 )
 
 func runReviewMaintenance(ctx context.Context, args []string, stdout io.Writer) error {
-	flags := newReviewFlagSet("review maintenance", stdout, "Report review.reclaim or none for one isolated empty incomplete compact directory. Supply the binding to record a logical marker only. The directory remains visible and occupied. No reuse or approval. Supply each flag once.")
+	flags := newReviewFlagSet("review maintenance", stdout, "Report review.reclaim (mark empty residue, which stays visible and occupied), review.abandon (quarantine a stale unissued Pi review), or none. Supply the exact binding once to execute. No START, reuse or approval. Supply each flag once.")
 	var cwd, lineage, binding reviewRepeatedPathFlag
 	flags.Var(&cwd, "cwd", "repository path (default .)")
 	flags.Var(&lineage, "lineage", "explicit compact lineage")
@@ -33,7 +33,7 @@ func runReviewMaintenance(ctx context.Context, args []string, stdout io.Writer) 
 		}
 		return errors.New(usage)
 	}
-	result, err := reviewtransaction.CompactMaintenance(ctx, cmp.Or(cwd.String(), "."), lineage[0], binding.String(), authorizeReviewAuthorityMutation)
+	result, err := reviewtransaction.CompactMaintenance(ctx, cmp.Or(cwd.String(), "."), lineage[0], binding.String(), authorizeReviewAuthorityMutation, reviewMaintenanceStart)
 	if err != nil && result.Record == nil {
 		return err
 	}
@@ -42,4 +42,47 @@ func runReviewMaintenance(ctx context.Context, args []string, stdout io.Writer) 
 		return fmt.Errorf("maintenance publication uncertain: %w", encodeErr)
 	}
 	return errors.Join(err, encodeErr)
+}
+
+// reviewMaintenanceStart names the ordinary START slot only when the frozen
+// options still select the same high-risk review for the live candidate.
+func reviewMaintenanceStart(ctx context.Context, root string, state reviewtransaction.CompactState, live reviewtransaction.Snapshot) string {
+	_, successor := reviewSuccessorRevision(state.LineageID)
+	// guard:population maintenance-start-origin too-loose: require a non-successor review under the current default policy and a nonempty candidate.
+	if successor || state.PolicyHash != facadePayloadHash([]byte(facadeReviewPolicy)) || reviewStartEmptyCandidateScope(live) {
+		return ""
+	}
+	builder := reviewtransaction.SnapshotBuilder{Repo: root}
+	scope, err := reviewIntendedUntrackedScopeForTarget(ctx, builder, reviewSingleValueFlag{}, nil, reviewSingleValueFlag{})
+	// guard:population maintenance-start-untracked fail-closed: undeclared untracked files require a caller's choice.
+	if err != nil || scope.NeedsSelection {
+		return ""
+	}
+	assessment, err := builder.AssessSnapshotRisk(ctx, live)
+	if err != nil {
+		return ""
+	}
+	assessment = escalateReviewStartAssessment(assessment, state.AgentEscalation)
+	// guard:population maintenance-start-risk too-loose: only a high-risk candidate starts a replacement review automatically.
+	if assessment.Level != reviewtransaction.RiskHigh {
+		return ""
+	}
+	lenses, err := facadeSelectedLenses(assessment, "reliability")
+	if state.LensSelectionReason != "" {
+		lenses, err = reviewtransaction.SelectAgentReviewLenses(assessment, state.SelectedLenses)
+	}
+	// guard:population maintenance-start-lenses fail-closed: the live candidate must select exactly the frozen lenses.
+	if err != nil || len(lenses) == 0 || !slices.Equal(lenses, state.SelectedLenses) {
+		return ""
+	}
+	request, err := prepareReviewFacadeCompactAtomicStartFor(ctx, root, "", "", state.InitialAtomicStart.Selector, live, assessment, assessment.ChangedLines, lenses, state.LensSelectionReason, "pi")
+	// guard:population maintenance-start-request fail-closed: ordinary START must accept the same options and escalation.
+	if err != nil || state.AgentEscalation != nil && request.State.FreezeAgentEscalation(*state.AgentEscalation) != nil {
+		return ""
+	}
+	// guard:population maintenance-start-budget too-loose: never retire a review whose replacement START would refuse as over budget.
+	if reviewLensContextCompactAtomicStartBudgetRefusal(ctx, root, request) != nil {
+		return ""
+	}
+	return request.Binding.LineageID
 }

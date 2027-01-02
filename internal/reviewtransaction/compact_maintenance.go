@@ -15,14 +15,15 @@ import (
 )
 
 type CompactMaintenanceResult struct {
-	Schema    string                `json:"schema"`
-	Operation string                `json:"operation"`
-	LineageID string                `json:"lineage_id"`
-	Binding   string                `json:"binding"`
-	Record    *CompactReclaimRecord `json:"record,omitempty"`
+	Schema      string                         `json:"schema"`
+	Operation   string                         `json:"operation"`
+	LineageID   string                         `json:"lineage_id"`
+	Binding     string                         `json:"binding"`
+	Record      *CompactReclaimRecord          `json:"record,omitempty"`
+	Replacement *CompactMaintenanceReplacement `json:"replacement,omitempty"`
 }
 
-func CompactMaintenance(ctx context.Context, repo, lineage, binding string, authorize func(context.Context, string) error) (CompactMaintenanceResult, error) {
+func CompactMaintenance(ctx context.Context, repo, lineage, binding string, authorize func(context.Context, string) error, selectStart ...MaintenanceStartSelector) (CompactMaintenanceResult, error) {
 	result := CompactMaintenanceResult{Schema: "gentle-ai.review-maintenance/v1", Operation: "none", LineageID: lineage}
 	if err := validateLineageID(lineage); err != nil {
 		return result, err
@@ -42,7 +43,12 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 		}
 		return result, err
 	}
-	exact, err := maintenanceBinding(ctx, lease, dir, quarantine, store, maintenance, nil)
+	// Pin the operation before inspection; a writer cannot switch routes.
+	var abandon *maintenanceAbandon
+	if _, err := os.Lstat(filepath.Join(dir, compactStateFileName)); err == nil && len(selectStart) == 1 {
+		abandon = &maintenanceAbandon{selectStart: selectStart[0]}
+	}
+	exact, err := maintenanceBinding(ctx, lease, dir, quarantine, store, maintenance, nil, abandon)
 	// guard:population maintenance-identified-target fail-closed: require a verified binding before marker admission.
 	if err != nil || exact == "" {
 		return result, err
@@ -54,6 +60,9 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 	}
 	if binding == "" {
 		result.Operation, result.Binding = "review.reclaim", exact
+		if abandon != nil {
+			result.Operation, result.Replacement = "review.abandon", abandon.replacement
+		}
 		return result, nil
 	}
 	lock, err := acquireStoreLock(store)
@@ -67,7 +76,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 		if err := authorize(ctx, id.RepositoryRoot); err != nil {
 			return err
 		}
-		current, err := maintenanceBinding(ctx, lease, dir, quarantine, store, maintenance, owned)
+		current, err := maintenanceBinding(ctx, lease, dir, quarantine, store, maintenance, owned, abandon)
 		if err != nil {
 			return err
 		}
@@ -79,6 +88,9 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 	}
 	if err := check(); err != nil {
 		return result, err
+	}
+	if abandon != nil {
+		return abandon.commit(ctx, base, binding, result)
 	}
 	if err := mkdirAllSync(quarantine, 0755); err != nil {
 		return result, err
@@ -180,7 +192,7 @@ func CompactMaintenance(ctx context.Context, repo, lineage, binding string, auth
 	return result, nil
 }
 
-func maintenanceBinding(ctx context.Context, lease *RepositoryIdentityLease, dir, quarantine, store, maintenance string, owned map[string]*os.File) (result string, err error) {
+func maintenanceBinding(ctx context.Context, lease *RepositoryIdentityLease, dir, quarantine, store, maintenance string, owned map[string]*os.File, abandon *maintenanceAbandon) (result string, err error) {
 	id := lease.Identity()
 	base := reviewAuthorityRootIn(id.GitCommonDir)
 	// guard:population maintenance-quarantine-root fail-closed: inspect only a canonical quarantine location while the request is live.
@@ -221,22 +233,30 @@ func maintenanceBinding(ctx context.Context, lease *RepositoryIdentityLease, dir
 			return result, ctx.Err()
 		}
 	}
-	directory := maintenanceDirectory(dir, true)
-	// guard:population maintenance-residue-directory fail-closed: require an identifiable empty directory and no prepared batch before listing.
+	directory := maintenanceDirectory(dir, abandon == nil)
+	// guard:population maintenance-residue-directory fail-closed: require an identifiable directory, empty unless abandoning, and no prepared batch before listing.
 	if directory == "" || ensureNoPreparedCompactBatchReconciliation(base) != nil {
 		return result, ctx.Err()
 	}
 	entries, err := os.ReadDir(filepath.Dir(dir))
 	residue := slices.DeleteFunc(entries, func(e os.DirEntry) bool { return e.Name() == "LOCK" && e.Type().IsRegular() })
 	listedLock := len(residue) != len(entries)
-	// guard:population isolated-incomplete-residue fail-closed: require exactly the empty lineage directory and the store lock if observed.
+	// guard:population isolated-incomplete-residue fail-closed: require exactly the lineage directory and the store lock if observed.
 	if err != nil || listedLock != (locks[store] != nil) ||
 		len(residue) != 1 || residue[0].Name() != filepath.Base(dir) || !residue[0].IsDir() {
 		return result, ctx.Err()
 	}
+	operation, evidence := "review.reclaim", ""
+	if abandon != nil {
+		operation, evidence = "review.abandon", abandon.inspect(ctx, id, base, dir)
+		// guard:population maintenance-abandon-evidence fail-closed: require a complete pristine plan and replacement for the pinned route.
+		if evidence == "" {
+			return result, ctx.Err()
+		}
+	}
 	worktree := maintenanceDirectory(id.RepositoryRoot, false)
-	// guard:population maintenance-stable-target fail-closed: require a known worktree, valid lease and the same empty directory on reinspection.
-	if worktree == "" || lease.Validate(ctx) != nil || maintenanceDirectory(dir, true) != directory {
+	// guard:population maintenance-stable-target fail-closed: require a known worktree, valid lease and the same directory on reinspection.
+	if worktree == "" || lease.Validate(ctx) != nil || maintenanceDirectory(dir, abandon == nil) != directory {
 		return result, ctx.Err()
 	}
 	for path, file := range locks {
@@ -249,7 +269,7 @@ func maintenanceBinding(ctx context.Context, lease *RepositoryIdentityLease, dir
 			return result, ctx.Err()
 		}
 	}
-	exact := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("review.reclaim:%s:%s:%q:%s", id.RepositoryRef, worktree, dir, directory))))
+	exact := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s:%q:%s%s", operation, id.RepositoryRef, worktree, dir, directory, evidence))))
 	return exact, nil
 }
 

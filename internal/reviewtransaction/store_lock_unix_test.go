@@ -233,6 +233,41 @@ func TestCompactMaintenanceRejectsSiblingFIFO(t *testing.T) {
 	}
 }
 
+func TestCompactMaintenanceRejectsTargetFIFO(t *testing.T) {
+	repo := dispatchRepo(t)
+	store := compactAtomicStartStore(t, repo, "before")
+	request := compactAtomicStartFixture(t, repo, "before")
+	request.State.RuntimeAgent = "pi"
+	_, err := store.CreateOrReplayAtomicStart(t.Context(), request)
+	inspectNoError(t, err)
+	writeSnapshotFile(t, repo, "candidate.go", "package changed\n")
+	calls := 0
+	maintain := func(binding string) (CompactMaintenanceResult, error) {
+		return CompactMaintenance(t.Context(), repo, "before", binding, func(context.Context, string) error {
+			if calls++; calls == 3 { // Under lock, after the offer and its first recheck.
+				inspectNoError(t, os.Rename(store.StatePath(), filepath.Join(t.TempDir(), "state")))
+				inspectNoError(t, unix.Mkfifo(store.StatePath(), 0o600))
+			}
+			return nil
+		}, func(context.Context, string, CompactState, Snapshot) string { return "after" })
+	}
+	offer, err := maintain("")
+	if err != nil || offer.Operation != "review.abandon" || offer.Binding == "" {
+		t.Fatalf("offer: %+v %v", offer, err)
+	}
+	if got, err := maintain(offer.Binding); !errors.Is(err, ErrConcurrentUpdate) || got.Record != nil || calls != 3 {
+		t.Fatalf("execution: %+v %v calls=%d", got, err, calls)
+	}
+	for _, binding := range []string{"", offer.Binding} {
+		if got, err := maintain(binding); err != nil || got.Operation != "none" || got.Binding != "" || got.Record != nil {
+			t.Fatalf("accepted FIFO: %+v %v", got, err)
+		}
+	}
+	if info, err := os.Lstat(store.StatePath()); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("target moved: %v %v", info, err)
+	}
+}
+
 func TestAcquireLocalStoreLockCreatesAndReopensWithoutChangingPermissions(t *testing.T) {
 	path := filepath.Join(canonicalTempDir(t), "review-store", "LOCK")
 	first, err := acquireLocalStoreLock(path)
