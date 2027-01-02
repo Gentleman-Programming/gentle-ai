@@ -303,7 +303,7 @@ func TestKiloInstallDefaultsShareDisabled(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := installTestHome(t)
-			settingsPath := filepath.Join(home, ".config", "kilo", "opencode.json")
+			settingsPath := filepath.Join(home, ".config", "kilo", "kilo.jsonc")
 			if tt.existing != "" {
 				if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
 					t.Fatal(err)

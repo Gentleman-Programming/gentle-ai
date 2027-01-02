@@ -11,7 +11,7 @@ Gentle AI configures agents you already have; it does not install an AI agent fo
 | --- | --- | --- |
 | <a id="claude-code"></a>Claude Code | `claude-code` | Task subagents, MCP, skills, output styles, skill-registry and review hooks |
 | <a id="opencode"></a>OpenCode | `opencode` | Native task subagents, skills, MCP, managed review plugins and optional background policy |
-| <a id="kilo-code"></a>Kilo Code | `kilocode` | OpenCode-compatible configuration, skills and MCP |
+| <a id="kilo-code"></a>Kilo Code | `kilocode` | OpenCode-compatible configuration, skills and MCP; settings merge into the first existing regular file in `~/.config/kilo/` among `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, `config.json` (default `kilo.jsonc`) |
 | <a id="gemini-cli"></a>Gemini CLI | `gemini-cli` | Experimental native agents, skills and MCP |
 | <a id="cursor"></a>Cursor | `cursor` | Native subagents, rules, skills and MCP |
 | <a id="vs-code-copilot"></a>VS Code Copilot | `vscode-copilot` | `runSubagent`, user instructions, skills and MCP |

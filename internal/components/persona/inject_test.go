@@ -2269,10 +2269,10 @@ func TestInjectKilocode_SwitchGentlemanToNeutral_CleansAgentOverlay(t *testing.T
 		t.Fatalf("Inject(gentleman) error = %v", err)
 	}
 
-	settingsPath := filepath.Join(home, ".config", "kilo", "opencode.json")
+	settingsPath := kilocodeAdapter().SettingsPath(home)
 	data, _ := os.ReadFile(settingsPath)
 	if !strings.Contains(string(data), `"gentleman"`) {
-		t.Fatal("precondition: kilo/opencode.json should have gentleman agent after Gentleman install")
+		t.Fatalf("precondition: %s should have gentleman agent after Gentleman install", settingsPath)
 	}
 
 	result, err := Inject(home, kilocodeAdapter(), model.PersonaNeutral)
@@ -2285,10 +2285,10 @@ func TestInjectKilocode_SwitchGentlemanToNeutral_CleansAgentOverlay(t *testing.T
 
 	data, err = os.ReadFile(settingsPath)
 	if err != nil {
-		t.Fatalf("ReadFile kilo/opencode.json error = %v", err)
+		t.Fatalf("ReadFile %s error = %v", settingsPath, err)
 	}
 	if strings.Contains(string(data), `"gentleman"`) {
-		t.Fatal("kilo/opencode.json must not have gentleman agent key after switching to Neutral")
+		t.Fatalf("%s must not have gentleman agent key after switching to Neutral", settingsPath)
 	}
 }
 
@@ -3497,20 +3497,24 @@ func TestHermesPersonaAssetsContainIdentitySection(t *testing.T) {
 
 func TestNonOpenCodeCommentedSettingsKeepBasePersonaMerge(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		adapter  agents.Adapter
-		persona  model.PersonaID
-		content  string
-		wantSame bool
+		name       string
+		adapter    agents.Adapter
+		settingsIn string
+		persona    model.PersonaID
+		content    string
+		wantSame   bool
 	}{
-		{"kilocode gentleman with duplicate keys", kilocodeAdapter(), model.PersonaGentleman, "{\n  // user note\n  \"theme\": \"a\",\n  \"theme\": \"b\"\n}\n", false},
-		{"kilocode gentleman with nested agent comments", kilocodeAdapter(), model.PersonaGentleman, "{\n  \"agent\": {/* keep */\"custom\": {}}\n}\n", false},
-		{"kilocode neutral with nested agent comments", kilocodeAdapter(), model.PersonaNeutral, "{\n  \"agent\": {\"gentleman\": {} /* keep */}\n}\n", true},
-		{"claude gentleman with duplicate keys", claudeAdapter(), model.PersonaGentleman, "{\n  // user note\n  \"theme\": \"a\",\n  \"theme\": \"b\"\n}\n", false},
+		{"kilocode opencode.json gentleman with duplicate keys", kilocodeAdapter(), "opencode.json", model.PersonaGentleman, "{\n  // user note\n  \"theme\": \"a\",\n  \"theme\": \"b\"\n}\n", false},
+		{"kilocode opencode.json gentleman with nested agent comments", kilocodeAdapter(), "opencode.json", model.PersonaGentleman, "{\n  \"agent\": {/* keep */\"custom\": {}}\n}\n", false},
+		{"kilocode opencode.json neutral with nested agent comments", kilocodeAdapter(), "opencode.json", model.PersonaNeutral, "{\n  \"agent\": {\"gentleman\": {} /* keep */}\n}\n", true},
+		{"claude gentleman with duplicate keys", claudeAdapter(), "", model.PersonaGentleman, "{\n  // user note\n  \"theme\": \"a\",\n  \"theme\": \"b\"\n}\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			settings := tc.adapter.SettingsPath(home)
+			if tc.settingsIn != "" {
+				settings = filepath.Join(filepath.Dir(settings), tc.settingsIn)
+			}
 			if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 				t.Fatal(err)
 			}

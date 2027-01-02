@@ -413,6 +413,23 @@ func TestMergeOpenCodeJSONCObjectsExistingFinalMemberIdempotent(t *testing.T) {
 	}
 }
 
+func TestMergeOpenCodeJSONCObjectsEmptyBaseIdempotent(t *testing.T) {
+	overlay := []byte(`{"mcp":{"context7":{"type":"remote"}},"agent":{"gentleman":{"mode":"primary"}}}`)
+	for _, base := range [][]byte{nil, {}, []byte(" \n\t")} {
+		first, err := MergeOpenCodeJSONCObjects(base, overlay)
+		if err != nil {
+			t.Fatalf("empty base merge error = %v", err)
+		}
+		second, err := MergeOpenCodeJSONCObjects(first, overlay)
+		if err != nil {
+			t.Fatalf("repeated merge error = %v", err)
+		}
+		if string(first) != string(second) {
+			t.Fatalf("repeated merge of empty base changed bytes:\nfirst:\n%s\nsecond:\n%s", first, second)
+		}
+	}
+}
+
 func TestMergeOpenCodeJSONCObjectsRejectsMalformedInputWithoutReplacingBytes(t *testing.T) {
 	base := []byte("// interrupted user edit\n{\n  \"mcp\": {\n")
 	overlay := []byte(`{"mcp":{"context7":{"type":"remote"}}}`)

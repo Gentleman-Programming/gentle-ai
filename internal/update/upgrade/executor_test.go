@@ -1552,7 +1552,7 @@ func TestManagedAgentBackupPathsIncludeRetiredOpenCodeSDDSettings(t *testing.T) 
 			filepath.Join(homeDir, ".config", "opencode", "opencode.json"),
 			prompt,
 		},
-		model.AgentKilocode: {filepath.Join(homeDir, ".config", "kilo", "opencode.json")},
+		model.AgentKilocode: {filepath.Join(homeDir, ".config", "kilo", "kilo.jsonc")},
 	} {
 		adapter, ok := reg.Get(agent)
 		if !ok {

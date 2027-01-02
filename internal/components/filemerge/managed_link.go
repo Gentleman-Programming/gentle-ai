@@ -26,13 +26,22 @@ import (
 // a link they would discard what other tools keep in that file.
 //
 // OpenCode and Kilocode settings must be regular files for every command, so a
-// link at opencode.json or opencode.jsonc is always refused.
+// link at opencode.json, opencode.jsonc or one of Kilocode's supported settings
+// names (kilo.jsonc, kilo.json, config.json) is always refused.
 func ResolveManagedPath(root, path string) (string, error) {
 	target, err := ResolveLinkWithin(root, path)
-	if name := filepath.Base(path); err == nil && target != path && (name == "opencode.json" || name == "opencode.jsonc") {
+	if name := filepath.Base(path); err == nil && target != path && isOpenCodeFamilySettingsName(name) {
 		return "", fmt.Errorf("refusing to follow symlink %q: OpenCode and Kilocode settings must be a regular file", path)
 	}
 	return target, err
+}
+
+func isOpenCodeFamilySettingsName(name string) bool {
+	switch name {
+	case "opencode.json", "opencode.jsonc", "kilo.json", "kilo.jsonc", "config.json":
+		return true
+	}
+	return false
 }
 
 // ResolveLinkWithin is ResolveManagedPath without its per-file policy. Restore

@@ -1,6 +1,7 @@
 package agentguidance
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -154,6 +155,13 @@ func TestRemoteAuthorizationRetainsExistingPermissionMergeBehavior(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	compact := func(raw json.RawMessage) string {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, raw); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
 	permissions := func(raw []byte) string {
 		var root map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &root); err != nil {
@@ -163,7 +171,7 @@ func TestRemoteAuthorizationRetainsExistingPermissionMergeBehavior(t *testing.T)
 		if err := json.Unmarshal(root["agent"], &agents); err != nil {
 			t.Fatal(err)
 		}
-		return string(root["permission"]) + string(agents["gentle-orchestrator"]["permission"])
+		return compact(root["permission"]) + compact(agents["gentle-orchestrator"]["permission"])
 	}
 	for _, agent := range []model.AgentID{model.AgentOpenCode, model.AgentKilocode} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -981,7 +989,7 @@ func markdownSectionAgents(t *testing.T) []model.AgentID {
 func deliveredGuidance(t *testing.T, path string) string {
 	t.Helper()
 
-	if strings.HasSuffix(path, ".json") {
+	if strings.HasSuffix(path, ".json") || strings.HasSuffix(path, ".jsonc") {
 		return orchestratorPrompt(t, path)
 	}
 	return readFile(t, path)

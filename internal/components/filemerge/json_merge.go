@@ -65,9 +65,9 @@ func mergeJSONObjects(baseJSON []byte, overlayJSON []byte) ([]byte, error) {
 // path. JSONC files preserve comments and formatting around untouched values;
 // strict JSON files are normalized through standard JSON encoding.
 //
-// Only the OpenCode adapter resolves a .jsonc settings path, so the JSONC branch
-// is the OpenCode merge (see MergeOpenCodeJSONCObjects); every .json path keeps
-// the shared merge behavior for all agents.
+// OpenCode and Kilocode resolve .jsonc settings paths, so the JSONC branch is the
+// OpenCode merge (see MergeOpenCodeJSONCObjects); every .json path keeps the
+// shared merge behavior for all agents.
 func MergeJSONObjectsForPath(path string, baseJSON []byte, overlayJSON []byte) ([]byte, error) {
 	merge := MergeJSONObjects
 	if strings.HasSuffix(path, ".jsonc") {
@@ -101,7 +101,9 @@ func MergeOpenCodeJSONCObjects(baseJSON []byte, overlayJSON []byte) ([]byte, err
 
 func mergeOpenCodeJSONCObjects(baseJSON []byte, overlayJSON []byte) ([]byte, error) {
 	if len(bytes.TrimSpace(baseJSON)) == 0 {
-		return mergeJSONObjects(baseJSON, overlayJSON)
+		// Route empty bases through the same JSONC upsert path as "{}", so a
+		// fresh .jsonc file does not reformat on its second write.
+		baseJSON = []byte("{}")
 	}
 	if err := RejectDuplicateJSONKeys(baseJSON); err != nil {
 		return baseJSON, fmt.Errorf("refuse to merge JSONC settings; resolve duplicate keys and retry: %w", err)
