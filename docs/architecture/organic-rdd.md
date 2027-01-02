@@ -1,7 +1,7 @@
 # Organic RDD — atomic review architecture
 
 > [!NOTE]
-> These docs track `main`, which may include unreleased changes. For the latest release, see the [v4.0.0 docs](https://github.com/Gentleman-Programming/gentle-ai/tree/v4.0.0/docs).
+> These docs track `main`, which may include unreleased changes. For what has shipped, see the [latest release](https://github.com/Gentleman-Programming/gentle-ai/releases/latest).
 
 ← [Back to README](../../README.md)
 
