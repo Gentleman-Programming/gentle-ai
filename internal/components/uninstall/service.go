@@ -1725,8 +1725,11 @@ func (op operation) checkRecorded(target string) error {
 		return nil // nothing to edit
 	}
 	if op.recorded.Kind != backup.PathKindRegularFile {
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil || info.IsDir() {
 			return nil // the edit itself reports what it cannot read
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to edit %q: it is not a regular file", target) // reading a FIFO waits
 		}
 		return fmt.Errorf("refusing to edit %q: %q changed after the backup, which recorded no content for it; run uninstall again", target, op.path)
 	}
