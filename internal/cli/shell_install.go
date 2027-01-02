@@ -35,7 +35,7 @@ var (
 // fallback intents reach the worker unchanged.
 func runShellDirectWorker(ctx context.Context, self string, args []string, stdout, stderr io.Writer) error {
 	entry := append([]string{"--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all", "--", self, "shell", "internal-install-direct"}, args...)
-	cmd := exec.CommandContext(ctx, "/usr/bin/setpriv", entry...)
+	cmd := exec.CommandContext(ctx, shellinstaller.UserCapabilityDrop(), entry...)
 	cmd.Env = append(os.Environ(), "GENTLE_AI_SHELL_STEPS=1")
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	shellStopGracefully(cmd)

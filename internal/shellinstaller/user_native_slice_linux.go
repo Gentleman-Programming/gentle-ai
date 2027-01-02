@@ -24,8 +24,13 @@ type userNativeSlice struct {
 	group                     userUnitEvidence
 	env                       []string
 	runtimeIdentity, busStamp string
-	tools                     map[string]string
+	tools                     map[string]userNativeSliceTool
 }
+
+// userNativeSliceTool is the file a slice resolved when it was created. The
+// slice keeps using it: a NixOS rebuild repoints the system profile, and the
+// slice must still be able to stop what it started (#6429).
+type userNativeSliceTool struct{ path, sha string }
 
 func userNativeSliceName(name string) bool {
 	if len(name) != len("gentleshell")+16+len(".slice") || !strings.HasPrefix(name, "gentleshell") || !strings.HasSuffix(name, ".slice") {
@@ -60,7 +65,7 @@ func newUserNativeSlice(ctx context.Context) (*userNativeSlice, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &userNativeSlice{env: env, tools: map[string]string{}}
+	s := &userNativeSlice{env: env, tools: map[string]userNativeSliceTool{}}
 	s.runtimeIdentity, err = userIdentity(userRuntimeDirEnv())
 	if err != nil {
 		return nil, err
@@ -70,21 +75,22 @@ func newUserNativeSlice(ctx context.Context) (*userNativeSlice, error) {
 		return nil, err
 	}
 	s.busStamp = privateStamp(socket)
-	for _, tool := range []string{"/usr/bin/busctl", "/usr/bin/systemctl"} {
-		s.tools[tool], err = userSupervisorSHA(ctx, tool)
-		if err != nil {
+	for _, name := range []string{"busctl", "systemctl"} {
+		tool := userNativeSliceTool{path: userSystemTool(name)}
+		if tool.sha, err = userSupervisorSHA(ctx, tool.path); err != nil {
 			return nil, err
 		}
+		s.tools[name] = tool
 	}
 	nonce := make([]byte, 8)
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
 	s.name = "gentleshell" + hex.EncodeToString(nonce) + ".slice"
-	if _, err = s.run(ctx, "/usr/bin/busctl", userNativeSliceCreateArgs(s.name)...); err != nil {
+	if _, err = s.run(ctx, "busctl", userNativeSliceCreateArgs(s.name)...); err != nil {
 		return s, s.uncertain(err)
 	}
-	output, err := s.run(ctx, "/usr/bin/systemctl", "--user", "show", s.name, "--property=ControlGroup", "--value")
+	output, err := s.run(ctx, "systemctl", "--user", "show", s.name, "--property=ControlGroup", "--value")
 	member := strings.TrimSpace(output)
 	if err != nil || !privateHierarchyPath(member) || filepath.Base(member) != s.name {
 		return s, s.uncertain(err)
@@ -122,7 +128,7 @@ func (s *userNativeSlice) uncertain(cause error) error {
 }
 
 // Every manager call repeats canonical runtime/socket and executable checks.
-func (s *userNativeSlice) run(ctx context.Context, tool string, args ...string) (string, error) {
+func (s *userNativeSlice) run(ctx context.Context, name string, args ...string) (string, error) {
 	if ctx == nil || s == nil || !userNativeSliceName(s.name) {
 		return "", privateError("refused", nil)
 	}
@@ -138,14 +144,15 @@ func (s *userNativeSlice) run(ctx context.Context, tool string, args ...string) 
 	if err != nil || privateStamp(socket) != s.busStamp {
 		return "", privateError("preimage", err)
 	}
-	digest, err := userSupervisorSHA(ctx, tool)
-	if err != nil || s.tools[tool] == "" || digest != s.tools[tool] {
+	tool := s.tools[name]
+	digest, err := userSupervisorSHA(ctx, tool.path)
+	if err != nil || tool.sha == "" || digest != tool.sha {
 		return "", privateError("preimage", err)
 	}
 	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	output := &privateOutput{cancel: cancel}
-	command := exec.CommandContext(bounded, tool, args...)
+	command := exec.CommandContext(bounded, tool.path, args...)
 	command.Env, command.Stdout, command.Stderr = s.env, output, output
 	command.WaitDelay = 2 * time.Second
 	err = command.Run()
@@ -242,7 +249,7 @@ func (s *userNativeSlice) settle(ctx context.Context) error {
 	if err := s.empty(); err != nil {
 		return s.uncertain(err)
 	}
-	if _, err := s.run(ctx, "/usr/bin/systemctl", "--user", "stop", s.name); err != nil {
+	if _, err := s.run(ctx, "systemctl", "--user", "stop", s.name); err != nil {
 		return s.uncertain(err)
 	}
 	if _, err := os.Lstat(s.group.Path); !os.IsNotExist(err) {

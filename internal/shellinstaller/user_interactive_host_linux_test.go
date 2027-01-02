@@ -52,7 +52,7 @@ func TestUnitEnvironmentForwardsInteractiveHost(test *testing.T) {
 				test.Fatalf("marker not forwarded verbatim into the unit env: %q, %v; want %q", got, err, want)
 			}
 			args := path.arguments(unit, false, "/owned/supervisor", "/caller/project", []string{"internal-launch"}, got)
-			env, program := slices.Index(args, "-i"), slices.Index(args, userCapabilityDrop)
+			env, program := slices.Index(args, "-i"), slices.Index(args, UserCapabilityDrop())
 			if marker := slices.Index(args, interactiveHostMarker+"=1 verbatim=value"); env < 0 || marker <= env || marker >= program {
 				test.Fatalf("marker outside the env -i allowlist: %q", args)
 			}

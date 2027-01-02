@@ -196,11 +196,11 @@ func userBusEnvironment() ([]string, error) {
 	if err := privateNativeHome(home); err != nil {
 		return nil, err
 	}
-	return []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus, "PATH=/usr/bin:/bin", "TERM=xterm-256color"}, nil
+	return []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus, "PATH=" + userSystemPath, "TERM=xterm-256color"}, nil
 }
 
 func userManagerProbe(ctx context.Context) *exec.Cmd {
-	return exec.CommandContext(ctx, "/usr/bin/systemctl", "--user", "show", "--property=Version", "--value")
+	return exec.CommandContext(ctx, userSystemTool("systemctl"), "--user", "show", "--property=Version", "--value")
 }
 
 func userManagerVersion(version []byte) error {
@@ -260,8 +260,8 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 		return err
 	}
 	// Drop inherited/ambient capabilities before starting Go, not on one of its threads.
-	if _, err := userSupervisorSHA(ctx, userCapabilityDrop); err != nil {
-		return fmt.Errorf("qualify capability-clearing helper %s: %w", userCapabilityDrop, err)
+	if _, err := userSupervisorSHA(ctx, UserCapabilityDrop()); err != nil {
+		return fmt.Errorf("qualify capability-clearing helper %s: %w", UserCapabilityDrop(), err)
 	}
 	env, err := userBusEnvironment()
 	if err != nil {
@@ -323,13 +323,13 @@ func userServiceWithPlan(ctx context.Context, self string, args []string, stdin 
 			return err
 		}
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/systemd-run", commandArgs...)
+	cmd := exec.CommandContext(ctx, userSystemTool("systemd-run"), commandArgs...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, stdin, stdout, stderr
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Cancel = func() error {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stopCancel()
-		stop := exec.CommandContext(stopCtx, "/usr/bin/systemctl", "--user", "stop", unit)
+		stop := exec.CommandContext(stopCtx, userSystemTool("systemctl"), "--user", "stop", unit)
 		stop.Env = env
 		stop.Stdout, stop.Stderr = io.Discard, io.Discard
 		if err := stop.Run(); err != nil {

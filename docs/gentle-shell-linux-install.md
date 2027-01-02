@@ -10,9 +10,19 @@ Other platforms: [macOS](gentle-shell-macos-install.md) and [Windows](gentle-she
 - The target parent must be on a mount that allows execution. A `noexec` mount is refused at inspect, before any download; choose a target under your home directory or remount without `noexec`.
 - **Root opt-in**: root installs refuse by default with a full explanation. A root operator may accept the risk explicitly — `--accept-root-risk` on the CLI, or typing `I accept the risk` on the installer TUI warning screen — and every accepted root run then uses the same sandbox properties through a transient **system** unit, records `rootRisk` in the manifest, and prints a sandbox-disabled warning on every launch. Delegated operations refuse with named causes where root has no support (for example the fresh native slice); the private-sandbox guarantees never silently pretend to hold for root.
 - Physical execution checks: cgroup2, capabilities **0**, NoNewPrivs **1**, memory **8 GiB**, swap **0**, CPU **4**, tasks **512** by default ([adjustable](#unit-limits)). Missing prerequisites refuse before package JavaScript runs.
-- The manager route requires a physically trusted stock `/usr/bin/setpriv` (util-linux). It clears inherited/ambient capabilities and sets NoNewPrivs before the supervisor starts; the supervisor still verifies all four active capability sets, UID and exact cgroup limits. The manager and its bounding set are not reconfigured; this is not full Guest qualification.
+- The manager route requires a physically trusted stock `/usr/bin/setpriv` (util-linux) or, only where that is absent, the one in the [NixOS](#nixos) system profile. It clears inherited/ambient capabilities and sets NoNewPrivs before the supervisor starts; the supervisor still verifies all four active capability sets, UID and exact cgroup limits. The manager and its bounding set are not reconfigured; this is not full Guest qualification.
 - Selected roots and target parent: owned, private and on one filesystem. Use absolute paths containing only ASCII letters, digits, `/`, `_`, `.` and `-`, including parents; aliases/collisions refuse. TARGET, selected prefix and agent must be mutually disjoint (none contains another).
-- Supervisor executable and ancestors: current-user or root owned, not group/other writable; only root-owned sticky `/tmp` is excepted. Refusals name the unsafe ancestor. Use a qualifying location, not permission changes to an unrelated shared prefix.
+- Supervisor executable and ancestors: current-user or root owned, not group/other writable; only root-owned sticky `/tmp` and `/nix/store` are excepted. Refusals name the unsafe ancestor. Use a qualifying location, not permission changes to an unrelated shared prefix.
+
+### NixOS
+
+System tools missing from `/usr/bin` are taken from `/run/current-system/sw/bin`; your own `PATH` is never consulted. The private Node is the official linux-x64 build, which NixOS cannot start by default. Enable nix-ld in `configuration.nix` and rebuild the system before installing:
+
+```nix
+programs.nix-ld.enable = true;
+```
+
+Without it the install stops with `stock Node probe failed`.
 
 ## Install
 

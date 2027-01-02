@@ -5,7 +5,8 @@ set -eu
 umask 077
 # Withhold all raw stock diagnostics; only fixed bounded owned messages escape.
 exec 3>&2 2>/dev/null
-PATH=/usr/bin:/bin
+# NixOS keeps its tools only in the last, root-owned directory (#6429).
+PATH=/usr/bin:/bin:/run/current-system/sw/bin
 export PATH
 fail() { printf 'STOP: %s\n' "$1" >&3; exit 1; }
 test "$#" = 4 || fail 'invalid arguments'
@@ -125,7 +126,7 @@ test -x "$node" && test -f "$npm" || fail 'stock runtime absent'
 probe() {
     bounded env -i HOME="$stage/home" TMPDIR="$stage/tmp" \
         XDG_CONFIG_HOME="$stage/config" XDG_STATE_HOME="$stage/state" \
-        PATH="$stage/node/bin:/usr/bin:/bin" NPM_CONFIG_USERCONFIG="$stage/config/user.npmrc" \
+        PATH="$stage/node/bin:$PATH" NPM_CONFIG_USERCONFIG="$stage/config/user.npmrc" \
         NPM_CONFIG_GLOBALCONFIG="$stage/config/global.npmrc" \
         "$@"
 }
@@ -143,7 +144,7 @@ done
 printf 'accepted-archive-sha256=%s\nbytes=%s\nNode=24.18.0\nnpm=11.16.0\n' "$accepted" "$bytes" \
     > "$stage/node/BOOTSTRAP-PROVENANCE"
 # shellcheck disable=SC2086 # fixed per-kernel command words
-/bin/bash -o pipefail -c 'cd "$1" && shift && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "$@"' \
+bash -o pipefail -c 'cd "$1" && shift && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "$@"' \
     bash "$stage/node" $sha256 > "$stage/inventory" 2>"$stage/diagnostic" || fail 'inventory failed'
 mv "$stage/inventory" "$stage/node/BOOTSTRAP-SHA256SUMS"
 private_parent && test "$(directory_preimage "$parent")" = "$parent_preimage" || fail 'parent preimage changed'
