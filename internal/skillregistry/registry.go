@@ -2,6 +2,7 @@ package skillregistry
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -120,6 +121,18 @@ func Regenerate(cwd, home string, force bool) (Result, error) {
 	// Force remains an accepted deliberate refresh; every refresh now scans and
 	// compares rendered bytes, so it does not rewrite an identical registry.
 	_ = force
+	registryPath := filepath.Join(cwd, RegistryRelPath)
+	cachePath := filepath.Join(cwd, CacheRelPath)
+	// A curated registry loaded via `skill-registry load` is authoritative: a
+	// normal refresh preserves it instead of regenerating (#516). --force
+	// deliberately returns to generated mode and clears the loaded marker.
+	if !force {
+		if cache := readRegistryCache(cachePath); cache.Loaded {
+			if _, err := os.Stat(registryPath); err == nil {
+				return Result{Reason: "manually-loaded", Registry: registryPath, Cache: cachePath}, nil
+			}
+		}
+	}
 	dirs, entries := discover(cwd, home)
 	sources := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
@@ -130,8 +143,6 @@ func Regenerate(cwd, home string, force bool) (Result, error) {
 		}
 	}
 
-	registryPath := filepath.Join(cwd, RegistryRelPath)
-	cachePath := filepath.Join(cwd, CacheRelPath)
 	if err := os.MkdirAll(filepath.Join(cwd, ".atl"), 0o755); err != nil {
 		return Result{}, fmt.Errorf("create .atl directory: %w", err)
 	}
@@ -153,6 +164,70 @@ func Regenerate(cwd, home string, force bool) (Result, error) {
 		reason = "content-changed"
 	}
 	return Result{Regenerated: written.Changed, SkillCount: len(entries), Reason: reason, Registry: registryPath, Cache: cachePath}, nil
+}
+
+// Load installs a user-curated registry verbatim and marks it loaded so a normal
+// refresh preserves it instead of regenerating (#516). The curated document must
+// carry the skill-registry structure; invalid input is refused before any write.
+func Load(cwd, home, loadPath string) (Result, error) {
+	cwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve cwd: %w", err)
+	}
+	home, err = filepath.Abs(home)
+	if err != nil {
+		return Result{}, fmt.Errorf("resolve home: %w", err)
+	}
+	_ = home
+	if strings.TrimSpace(loadPath) == "" {
+		return Result{}, fmt.Errorf("a curated registry path is required")
+	}
+	data, err := os.ReadFile(loadPath)
+	if err != nil {
+		return Result{}, fmt.Errorf("read curated registry %q: %w", loadPath, err)
+	}
+	if !hasRegistryMarkers(data) {
+		return Result{}, fmt.Errorf("curated registry %q is not a skill registry (need a # Skill Registry header and a | Skill | table)", loadPath)
+	}
+	registryPath := filepath.Join(cwd, RegistryRelPath)
+	cachePath := filepath.Join(cwd, CacheRelPath)
+	if err := os.MkdirAll(filepath.Join(cwd, ".atl"), 0o755); err != nil {
+		return Result{}, fmt.Errorf("create .atl directory: %w", err)
+	}
+	if _, err := filemerge.WriteFileAtomic(registryPath, data, 0o644); err != nil {
+		return Result{}, fmt.Errorf("write curated registry: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	cacheBytes := []byte(fmt.Sprintf("{\"schema\":1,\"registry_sha256\":\"%x\",\"loaded\":true}\n", sum))
+	if _, err := filemerge.WriteFileAtomic(cachePath, cacheBytes, 0o644); err != nil {
+		return Result{}, fmt.Errorf("write registry cache: %w", err)
+	}
+	return Result{Reason: "manually-loaded", Registry: registryPath, Cache: cachePath}, nil
+}
+
+// hasRegistryMarkers reports whether data carries the skill-registry structure:
+// the top-level header and the skill table header + separator rows.
+func hasRegistryMarkers(data []byte) bool {
+	s := string(data)
+	return strings.Contains(s, "# Skill Registry") && strings.Contains(s, "| Skill |") && strings.Contains(s, "| --- |")
+}
+
+type registryCache struct {
+	Schema         int    `json:"schema"`
+	RegistrySHA256 string `json:"registry_sha256"`
+	Loaded         bool   `json:"loaded"`
+}
+
+func readRegistryCache(path string) registryCache {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return registryCache{}
+	}
+	var c registryCache
+	if json.Unmarshal(data, &c) != nil {
+		return registryCache{}
+	}
+	return c
 }
 
 // List resolves the same disk winners as Regenerate without writing files.
