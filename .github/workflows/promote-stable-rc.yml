@@ -25,7 +25,7 @@ jobs:
       recovery_state: ${{ steps.provenance.outputs.recovery_state }}
       provider_contract_semver: ${{ steps.provider-contract.outputs.semver }}
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -36,7 +36,7 @@ jobs:
           SOURCE_PRERELEASE_TAG: ${{ inputs.source_prerelease_tag }}
           STABLE_TAG: ${{ inputs.stable_tag }}
         run: ./scripts/promote-stable-preflight.sh
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ steps.provenance.outputs.source_sha }}
           path: source
@@ -169,7 +169,7 @@ jobs:
             const tag = await github.rest.git.getTag({ owner, repo, tag_sha: ref.data.object.sha });
             if (tag.data.tag !== stableTag || tag.data.object.type !== 'commit' || tag.data.object.sha !== sourceSHA) throw new Error('stable tag readback failed');
             core.setOutput('publish', recovery === 'verify-existing' ? 'false' : 'true');
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.stable_tag }}
           path: source
@@ -260,7 +260,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # The verifier is orchestration code, not a release artifact. It must
           # come from the reviewed main revision that dispatched this promotion.
