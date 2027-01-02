@@ -342,6 +342,38 @@ func compactAbandonResidue(dir string) ([]string, error) {
 	return residue, nil
 }
 
+// appendTarget derives the primary proof from one record (nil if unreadable).
+// The caller must separately exclude unknown or conflicting siblings before
+// relying on pristine eligibility.
+func (plan *compactAbandonPlan) appendTarget(ctx context.Context, store CompactStore, record *CompactRecord) error {
+	proof := CompactAbandonmentProof{
+		Schema: CompactAbandonAuthorizationSchema, LineageID: store.lineageID,
+		Revision: compactAbandonUnavailable, SnapshotIdentity: compactAbandonUnavailable,
+		DiscardedWork: CompactDiscardedWorkSummary{CapturedLensResults: []string{}, Unverifiable: true},
+	}
+	if record != nil {
+		discarded, err := compactAbandonDiscardedWork(ctx, store, *record)
+		if err != nil {
+			return err
+		}
+		state := record.State
+		// guard:population pristine-primary-start too-loose: An empty reopened review is not an untouched atomic start.
+		if !record.HistoricalCompat && compactPristineReviewing(state) && state.Recovery == nil &&
+			state.Generation == 1 && state.InitialAtomicStart != nil && state.CapturePhaseEpoch == 0 &&
+			len(state.ResultReopens) == 0 && len(state.CorrectionAddedPaths) == 0 {
+			plan.pristine = &state
+		}
+		proof.Revision, proof.SnapshotIdentity, proof.DiscardedWork = record.Revision, state.InitialSnapshot.Identity, discarded
+	}
+	residue, err := compactAbandonResidue(store.Dir)
+	if err != nil {
+		return err
+	}
+	plan.steps = append(plan.steps, compactAbandonStep{lineage: store.lineageID, dir: store.Dir, primary: true, proof: proof, residue: residue})
+	plan.revision, plan.snapshotIdentity, plan.discarded = proof.Revision, proof.SnapshotIdentity, proof.DiscardedWork
+	return nil
+}
+
 // planCompactAbandon derives, read-only, every entry an abandonment of lineage
 // moves and the binding suffix that names them. The caller decides whether it
 // holds the store lock.
@@ -349,13 +381,6 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 	plan := compactAbandonPlan{
 		revision: compactAbandonUnavailable, snapshotIdentity: compactAbandonUnavailable,
 		discarded: CompactDiscardedWorkSummary{CapturedLensResults: []string{}, Unverifiable: true},
-	}
-	unreadable := func(schemaLineage string) CompactAbandonmentProof {
-		return CompactAbandonmentProof{
-			Schema: CompactAbandonAuthorizationSchema, LineageID: schemaLineage,
-			Revision: compactAbandonUnavailable, SnapshotIdentity: compactAbandonUnavailable,
-			DiscardedWork: CompactDiscardedWorkSummary{CapturedLensResults: []string{}, Unverifiable: true},
-		}
 	}
 	lines := []string{}
 	if v2Present {
@@ -386,39 +411,25 @@ func planCompactAbandon(ctx context.Context, repo, base, lineage string, v2Prese
 			}
 			lines = append(lines, line)
 		}
-		target := compactAbandonStep{lineage: lineage, dir: dir, primary: true, proof: unreadable(lineage)}
 		store := CompactStore{Dir: dir, lineageID: lineage, repo: repo}
 		record, loadErr := store.LoadContext(ctx)
+		var target *CompactRecord
 		switch {
 		case loadErr == nil:
-			discarded, err := compactAbandonDiscardedWork(ctx, store, record)
-			if err != nil {
-				return compactAbandonPlan{}, err
-			}
-			state := record.State
-			// An unreadable sibling could conceal a successor. Reopened reviews
-			// can be empty again without being untouched.
-			if len(scan.unreadable) == 0 && scan.records[lineage].Revision == record.Revision &&
-				!record.HistoricalCompat && compactPristineReviewing(state) && state.Recovery == nil &&
-				state.Generation == 1 && state.InitialAtomicStart != nil && state.CapturePhaseEpoch == 0 &&
-				len(state.ResultReopens) == 0 && len(state.CorrectionAddedPaths) == 0 {
-				plan.pristine = &state
-			}
-			target.proof.Revision = record.Revision
-			target.proof.SnapshotIdentity = record.State.InitialSnapshot.Identity
-			target.proof.DiscardedWork = discarded
+			target = &record
 		case errors.Is(loadErr, os.ErrNotExist) || !IsCompactAuthorityOperationalFailure(loadErr):
 			// Missing review-state.json (an interrupted START) or a record that
 			// cannot be read: quarantined whole without being interpreted.
 		default:
 			return compactAbandonPlan{}, fmt.Errorf("load abandon target: %w", loadErr)
 		}
-		var err2 error
-		if target.residue, err2 = compactAbandonResidue(dir); err2 != nil {
-			return compactAbandonPlan{}, err2
+		if err := plan.appendTarget(ctx, store, target); err != nil {
+			return compactAbandonPlan{}, err
 		}
-		plan.steps = append(plan.steps, target)
-		plan.revision, plan.snapshotIdentity, plan.discarded = target.proof.Revision, target.proof.SnapshotIdentity, target.proof.DiscardedWork
+		// guard:population pristine-scan-agreement fail-closed: An unreadable sibling could hide a successor, and a changed target invalidates the scan.
+		if len(scan.unreadable) != 0 || scan.records[lineage].Revision != record.Revision {
+			plan.pristine = nil
+		}
 		// The cascade removes every readable successor of the target, so the
 		// remaining graph can only have lost edges. Verify that invariant
 		// before anything moves instead of trusting it.
@@ -572,6 +583,11 @@ func abandonCompactStore(ctx context.Context, repo string, request CompactAbando
 		}
 	}
 
+	return commitCompactAbandon(ctx, base, request, plan)
+}
+
+// The caller holds the store lock and has authorized the exact plan.
+func commitCompactAbandon(ctx context.Context, base string, request CompactAbandonRequest, plan compactAbandonPlan) (CompactAbandonResult, error) {
 	if request.AbandonedAt.IsZero() {
 		request.AbandonedAt = time.Now().UTC()
 	}

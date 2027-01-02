@@ -1523,6 +1523,10 @@ func readCompactRecordPayload(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
+	return readCompactRecordHandle(file)
+}
+
+func readCompactRecordHandle(file *os.File) ([]byte, error) {
 	payload, err := io.ReadAll(io.LimitReader(file, compactRecordSizeLimit+1))
 	if err != nil {
 		return nil, err
