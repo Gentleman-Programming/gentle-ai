@@ -472,8 +472,8 @@ gentle-ai -v
 
 | Flag                          | Description                                                                                                       |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `--agent`, `--agents`         | Agents to configure (comma-separated)                                                                             |
-| `--component`, `--components` | Components to install (comma-separated)                                                                           |
+| `--agent`, `--agents`         | Agents to configure (comma-separated). [IDs](agents.md)                                                           |
+| `--component`, `--components` | Components to install (comma-separated). [IDs](components.md)                                                     |
 | `--skill`, `--skills`         | Skills to install (comma-separated)                                                                               |
 | `--persona`                   | Persona mode: `gentleman`, `neutral`, `custom` (`custom` keeps your existing persona unmanaged)                   |
 | `--preset`                    | Preset: `full-gentleman`, `ecosystem-only`, `minimal`, `custom` (`custom` means manual component/skill selection) |
