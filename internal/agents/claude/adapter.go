@@ -103,9 +103,13 @@ func MergeUserMCPServer(homeDir, serverID string, overlayJSON []byte, isManaged 
 
 func mergeUserConfig(homeDir string, overlayJSON []byte, preserveServer string, isManaged func(any) bool) (filemerge.WriteResult, string, error) {
 	configPath := UserConfigPath(homeDir)
+	target, err := filemerge.ResolveManagedPath(homeDir, configPath)
+	if err != nil {
+		return filemerge.WriteResult{}, configPath, err
+	}
 	const maxAttempts = 4
 	for attempt := 1; ; attempt++ {
-		raw, err := readUserConfigBase(configPath)
+		raw, err := readUserConfigBase(target)
 		if err != nil {
 			return filemerge.WriteResult{}, configPath, err
 		}
@@ -121,7 +125,7 @@ func mergeUserConfig(homeDir string, overlayJSON []byte, preserveServer string, 
 				return filemerge.WriteResult{}, configPath, err
 			}
 		}
-		current, err := readUserConfigBase(configPath)
+		current, err := readUserConfigBase(target)
 		if err != nil {
 			return filemerge.WriteResult{}, configPath, err
 		}
@@ -133,7 +137,7 @@ func mergeUserConfig(homeDir string, overlayJSON []byte, preserveServer string, 
 		}
 		// WriteFileAtomicMode enforces 0600 even on a byte-identical write; the
 		// OAuth-bearing file must end at 0600 regardless.
-		writeResult, err := filemerge.WriteFileAtomicMode(configPath, merged, 0o600)
+		writeResult, err := filemerge.WriteFileAtomicMode(target, merged, 0o600)
 		if err != nil {
 			return filemerge.WriteResult{}, configPath, err
 		}

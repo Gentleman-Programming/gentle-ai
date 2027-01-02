@@ -95,7 +95,11 @@ func installSkillRegistry(homeDir string, adapter agents.Adapter, platform strin
 		return Result{}, nil
 	}
 	var data []byte
-	info, err := os.Lstat(path)
+	target, err := filemerge.ResolveManagedPath(homeDir, path)
+	if err != nil {
+		return Result{}, err
+	}
+	info, err := os.Lstat(target)
 	if err != nil && !os.IsNotExist(err) {
 		return Result{}, err
 	}
@@ -103,7 +107,7 @@ func installSkillRegistry(homeDir string, adapter agents.Adapter, platform strin
 		if !info.Mode().IsRegular() {
 			return Result{}, fmt.Errorf("hook settings %q is not a regular file", path)
 		}
-		if data, err = os.ReadFile(path); err != nil {
+		if data, err = os.ReadFile(target); err != nil {
 			return Result{}, err
 		}
 	}
@@ -154,7 +158,7 @@ func installSkillRegistry(homeDir string, adapter agents.Adapter, platform strin
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return Result{}, err
 	}
-	wr, err := filemerge.WriteFileAtomic(path, out, 0o644)
+	wr, err := filemerge.WriteFileAtomic(target, out, 0o644)
 	if err != nil {
 		return Result{}, err
 	}

@@ -358,6 +358,10 @@ func inventoryLock(version AuthorityVersion, lineage, path string) (AuthorityLoc
 		return AuthorityLockEvidence{Version: version, LineageID: lineage, Path: path, Status: AuthorityLockAmbiguous, Problem: "open existing lock inode: " + err.Error()}, true
 	}
 	defer file.Close()
+	return inventoryOpenLock(version, lineage, path, file)
+}
+
+func inventoryOpenLock(version AuthorityVersion, lineage, path string, file *os.File) (AuthorityLockEvidence, bool) {
 	lock := AuthorityLockEvidence{Version: version, LineageID: lineage, Path: path, Status: AuthorityLockAmbiguous}
 	locked, err := probeExistingStoreLock(file)
 	if err != nil {

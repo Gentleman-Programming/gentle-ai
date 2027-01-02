@@ -92,7 +92,58 @@ flowchart TD
     X --> TT
 ```
 
-ODD adds shared agent guidance, not a new CLI, state engine, or mandatory planning phase. Instruction tests establish delivery, not autonomous compliance with every create/update/resume step. Existing risk-based functional checks and the user-owned RDD switch are unchanged; ODD never enables RDD.
+ODD adds shared agent guidance, not a mandatory planning phase. Instruction tests establish delivery, not autonomous compliance with every create/update/resume step. Existing risk-based functional checks and the user-owned RDD switch are unchanged; ODD never enables RDD.
+
+### Check a native delegation
+
+A global install or `gentle-ai sync` for a configured host registers `gentle-ai odd hook` in Claude Code’s `~/.claude/settings.json` or Antigravity’s independent `~/.gemini/config/plugins/gentle-ai-odd/hooks.json`. No Engram selection is required. Workspace installs and syncs do not register these hooks. If the command is not pinned to an absolute path, make sure `gentle-ai` is on the host’s PATH, including from the plugin directory.
+
+Pipe one PreToolUse event to the hook. This example returns a Claude Code denial because the worker has no edit scope:
+
+```sh
+printf '%s\n' '{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"odd-worker"}}' | gentle-ai odd hook --agent claude-code
+```
+
+Use `--agent antigravity` for `invoke_subagent` events and for Gentle Shell’s `run_agent`, which arrives as `call_mcp_tool`. The hook checks every entry in `toolCall.args.Subagents`, or the `task` of `run_agent`. Both hosts use the event’s absolute `cwd` as the project root. A denial applies to the whole call. Otherwise the hook returns `{}`, **not** permission. Unrelated calls, Claude child events, malformed input and events over 1 MiB get no decision.
+
+Identify the class by exact name (Claude `subagent_type`, Antigravity `TypeName` or `Role`) or start the prompt with `ODD role: odd-worker` or `ODD role: odd-verify`.
+
+- **Worker:** Name an existing regular file and task on one line, e.g. `Spec: odd/tasks/search.md, T2, S1-S3`. Under `## Allowed edit surfaces`, list one repository-relative path or narrow glob per line, e.g. `src/**/*.go`. Antigravity workers in one call must have disjoint literal path prefixes, even with specs. Only a batch consisting entirely of two or more such workers can omit the spec.
+- **Verifier:** Supply the same spec line or a declaration such as `Risk: item 3` (items 1–6). The hook checks explicit `Baseline:` and `Candidate:` commit IDs with local Git. It never runs probe commands.
+
+### Check an OpenCode adapter event
+
+Global install and `gentle-ai sync` manage `plugins/odd-runtime.ts` for OpenCode, independently of telemetry and native review. Keep `gentle-ai` on OpenCode’s PATH. The plugin checks root-session handoffs before dispatch and appends reminders under `[Gentle AI ODD]` to successful text results. It does not change tool permissions.
+
+The plugin passes marked `gentle-ai-worker` prompts and verifier prompts to the local CLI, not explorer, command-only or reviewer prompts. For reminders it sends metadata only. If the session or user request cannot be identified, the corresponding check is skipped. A missing executable, timeout or malformed response leaves the call unchanged. See [OpenCode compatibility](opencode-compatibility.md#odd-runtime) for host limits.
+
+Use `gentle-ai odd hook --agent opencode` with one normalized JSON event, not a raw plugin callback. This local example returns a denial because the worker has no edit scope:
+
+```sh
+printf '%s\n' '{"event":"before","cwd":"/","tool":"task","agent":"gentle-ai-worker","prompt":"ODD role: odd-worker\nImplement search"}' | gentle-ai odd hook --agent opencode
+```
+
+Send one V1 `task` or V2 `subagent` per `before` event with the absolute project `cwd`. The same role markers and admission rules apply, without a parallel exception. The name `gentle-ai-verify` identifies a verifier. For `gentle-ai-worker`, use the first-line worker marker for edits; the name alone also covers command-only work.
+
+For `after`, send only successful root calls with a trustworthy user message ID, for example `{"event":"after","sessionID":"s","requestID":"user-1","callID":"c","tool":"read","bytes":123}`. Send the UTF-8 byte count (integer, 0–2,147,483,647), not the output. IDs, tool and agent names must be nonblank and at most 512 bytes each. Only V1 `todowrite` can include a status snapshot such as `"todos":[{"status":"pending"}]`.
+
+The adapter receives `{}` (no decision), `{"decision":"deny","reason":"…"}` or `{"additionalContext":"…"}`, never permission. Malformed events and inputs over 1 MiB return `{}`.
+
+### Native exploration and todo reminders
+
+Gentle Shell GPUI sets `GENTLE_AI_TODO_HOST=gpui` only when generating its isolated agent configuration. Claude Code uses `TodoWrite`. GPUI's Antigravity plugin runs `gentle-ai odd hook --agent antigravity --gpui`: successful `update_steps` calls replace the plan, and only `done` closes a step. An empty list clears it. Reminders use that panel state, never `task.md`. The hook stores no step text and does not draw the panel. Standalone installs use the rules below.
+
+The hook adds context, never starts a worker or blocks Stop. For example, the fourth successful lookup in one request prompts the assistant to use one configured explorer. A plan with pending or active work gets one reminder after four **tool-active turns** without an update. Five calls in one turn still count as one. Updating the plan resets the reminder; finishing it silences it.
+
+| Host | Request and delivery | Observable work |
+|---|---|---|
+| Claude Code | Parent `UserPromptSubmit` starts a request and reports any stale plan from the preceding turn. Without a confirmed model-turn ID, each prompt interval counts at most once. `PostToolUse` can return exploration context immediately. | `Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, CodeGraph query/explore and Engram search/get_observation/context. Tracks `TodoWrite` and visible `TaskCreate` IDs and `TaskUpdate` statuses. |
+| Antigravity CLI 1.6.7 | `PreInvocation` number 0 starts a request. Increasing numbers delimit model turns. `PostToolUse` only records calls; the next `PreInvocation` injects context. A new request drops any undelivered exploration notice. | `view_file`, `view_file_outline`, `view_code_item`, `list_directory`, `grep_search`, `find`, `code_search`, `search_web`. Checks only a regular, non-symlink `task.md` up to 64 KiB in the host artifact directory. Changes reset the counter; `- [ ]` and `- [/]` are open, `- [x]` is done. |
+| OpenCode adapter | The first successful root call with a new user message ID starts a request and checks the previous turn. Further calls in that request do not advance the turn. The runtime ignores delayed calls from the last 128 closed requests per session, identified by hashed message IDs. | `read`, `grep`, `glob`, `webfetch`, `websearch`. V1 can report `todowrite` statuses; V2 has no todo signal here. |
+
+Discovery counts distinct successful call IDs once per request. Claude Code and OpenCode also trigger above 40,000 cumulative UTF-8 bytes of exposed text. Claude Code counts strings, text blocks, file content or result text. OpenCode supplies the count. Antigravity exposes no result bytes. The runtime does not inspect transcripts or infer shell commands.
+
+Tracking is best effort. The private `odd-runtime` folder under Gentle AI state stores counters, flags and hashes, not prompts, raw IDs, paths or tool content. It tracks up to 256 calls per request and 128 open task IDs per session. Missing events, lock contention or eviction from the 4,096 session slots can lose reminders.
 
 Gentle Shell (the `gentle-pi` package) owns its separate ODD prompt delivery. Updating Gentle AI's shared renderer does **not** establish Pi parity; parity requires observing the same file, memory, update, and resume behavior in Pi, not merely matching prompt text.
 
@@ -220,6 +271,17 @@ A missing provider is initialized only from a known agent mapping—never a Clau
 When no managed files change but manual actions remain, sync reports `No managed files changed; review the manual actions below.` The listed actions explain what was preserved or skipped; this summary does not imply a native agent was preserved.
 
 Managed reviewer and runtime assets are version-bound to the binary. Until sync succeeds, review lifecycle operations fail closed when managed writer provenance is missing or mismatched.
+
+#### Symlinked configuration files
+
+Install, sync, and uninstall support prompts and settings that are symlinks, as GNU Stow and dotfiles repositories create them. Gentle AI edits the file the link names, keeps the link and the file's permissions, and sync reports the real file it updated.
+
+- The link must resolve to an existing regular file inside your home directory, or inside the project for `--scope workspace`. Any other link is refused and its target is not changed.
+- The OpenCode and Kilocode settings file (`opencode.json` or `opencode.jsonc`) must still be a regular file.
+- Agents whose persona replaces the whole prompt file (for example Gemini CLI, Cursor, Qwen Code, and GitHub Copilot) still refuse a symlinked prompt, because writing through it could discard content other tools keep there.
+- Links to skill directories and to files Gentle AI owns entirely, such as output styles, visual themes, the Codex Engram instruction files and the GGA configuration, are not covered.
+- Use one prompt file per agent. If two agents link to the same file, each one rewrites the other's managed sections; sync prints a warning when it updates such a file.
+- When uninstall removes everything from a linked file, it leaves the file empty (`{}` for JSON) instead of breaking the link.
 
 > **Important:** `gentle-ai sync` updates the agents recorded as installed by Gentle AI™, not every AI agent config directory on your machine.
 >

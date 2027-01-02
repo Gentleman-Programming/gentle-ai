@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -37,15 +38,15 @@ func issue4772Journeys() []Journey {
 	return append(journeys, Journey{
 		ID:     "j6058-committed-correction-new-path-recovers",
 		Review: reviewOptedIn,
-		Title:  "Committed correction that adds a path recovers beside an unrelated untracked file",
-		Source: "#6058 frozen untracked exclusion after the correction commit",
+		Title:  "Committed correction adding a path recovers beside unrelated untracked dirt, pinned when supported",
+		Source: "#6058 frozen untracked exclusion; #6675 recovery target binding",
 		Steps: []Step{
 			{Name: "fixture: public Codex committed candidate", Fixture: issue4772Fixture},
 			{Name: "execute exact negotiated committed START", Requires: statusCapability, Composite: issue3748StartCodexReview},
 			{Name: "capture public provider blocker", Requires: issue3748CodexCaptureCapability, Composite: issue3748CaptureCodexBlocker},
 			{Name: "capture the plan beside an unrelated untracked file", Requires: captureCorrectionPlanCapability, Composite: issue4772Plan},
 			{Name: "fixture: correction commit adds a path outside the reviewed scope", Fixture: issue6058Commit},
-			{Name: "bound STATUS offers recovery for the same lineage and it runs", Requires: statusCapability, Composite: issue6058Recover},
+			{Name: "run same-lineage STATUS recovery; when supported reject stale pin and accept current target", Requires: statusCapability, Composite: issue6058Recover},
 		},
 	})
 }
@@ -73,12 +74,48 @@ func issue6058Recover(r *journeyRun) error {
 		return fmt.Errorf("post-commit bound STATUS = authority=%+v transition=%+v, want review.recover for the same lineage (#6058)",
 			status.Authority, status.NextTransition)
 	}
-	recovered, err := runPrintedTransition(r, status)
+	args, err := printedTransitionArguments(status)
 	if err != nil {
 		return err
 	}
+	// #6675: older binaries must still execute the original #6058 command.
+	pinned, _ := r.probe.supported(&Capability{Verb: []string{"review", "recover"}, Flags: []string{"-expected-target-identity"}})
+	if pinned {
+		if status.TargetIdentity == "" {
+			return fmt.Errorf("recovery STATUS missing target_identity")
+		}
+		const pin = "--expected-target-identity="
+		// The report retains this slice; appending the current pin below must not overwrite it.
+		stale := r.run(append(slices.Clip(args), pin+"sha256:"+strings.Repeat("0", 64)), false)
+		const refusal = "Error: --expected-target-identity does not match the recovery target; rerun gentle-ai review status with the same selectors and check the new target before retrying\n"
+		if stale.ExitCode != 1 || stale.Stdout != "" || stale.Stderr != refusal {
+			return fmt.Errorf("expected stale recovery pin refusal, got exit %d: %s %s", stale.ExitCode, stale.Stdout, stale.Stderr)
+		}
+		after, err := issue3748Status(r)
+		if err != nil {
+			return err
+		}
+		if after.Authority != status.Authority || after.TargetIdentity != status.TargetIdentity || after.NextTransition.Execute.Command != status.NextTransition.Execute.Command {
+			return fmt.Errorf("stale pin changed recovery authority or offer: %+v %+v", after.Authority, after.NextTransition)
+		}
+		args = append(args, pin+status.TargetIdentity)
+	}
+	recovered := r.run(args, false)
 	if recovered.ExitCode != 0 {
 		return fmt.Errorf("offered review.recover exit %d: %s", recovered.ExitCode, recovered.Stderr)
+	}
+	if pinned {
+		var successor struct {
+			LineageID      string `json:"lineage_id"`
+			TargetIdentity string `json:"target_identity"`
+			State          string `json:"state"`
+		}
+		if err := json.Unmarshal([]byte(recovered.Stdout), &successor); err != nil {
+			return err
+		}
+		if successor.LineageID != status.executeArgument("successor-lineage") || successor.TargetIdentity != status.TargetIdentity || successor.State != "reviewing" {
+			return fmt.Errorf("pinned recovery did not open the offered successor for the checked target: %+v", successor)
+		}
 	}
 	return nil
 }

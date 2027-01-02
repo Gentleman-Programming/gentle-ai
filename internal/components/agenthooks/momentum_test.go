@@ -11,6 +11,10 @@ import (
 
 const momentumTail = " momentum hook --agent claude-code"
 
+func installerCommand(agent model.AgentID, path string) string {
+	return hookCommand(path, managedPrefix, momentumSuffix(agent))
+}
+
 func TestMomentumKeepsPersonalMatcher(t *testing.T) {
 	personal := installerCommand(model.AgentClaudeCode, filepath.Join(t.TempDir(), "gentle-ai"))
 	handler := map[string]any{"command": personal, "type": "command"}

@@ -59,7 +59,8 @@ If abandoning the lineage also moves recovery successors, or its discarded work 
 }
 
 func RunReviewAbandon(args []string, stdout io.Writer) error {
-	flags := newReviewFlagSet("review abandon", stdout, "Declare one review lineage lost and move it to the audited quarantine, bound to the maintainer's exact authorization of what moves. Accepts every state: terminal (approved, escalated, invalidated) and unreadable or missing review-state.json. Recovery successors of the lineage are abandoned with it, deepest first, so no orphan recovery edge remains; ancestors and unrelated lineages are never touched. Nothing is deleted. The authorization binding names the lineage and every successor that moves with it. The v2 store lock is taken without waiting: a live holder fails the command with the lock-busy error and nothing moves. An exact replay of a committed abandonment converges idempotently. On partial failure the prepared audit record JSON is still emitted to stdout and the command exits non-zero.")
+	flags := newReviewFlagSet("review abandon", stdout, "By default, declare one review lineage lost and move it to the audited quarantine, bound to the maintainer's exact authorization of what moves. Accepts every state: terminal (approved, escalated, invalidated) and unreadable or missing review-state.json. Recovery successors of the lineage are abandoned with it, deepest first, so no orphan recovery edge remains; ancestors and unrelated lineages are never touched. Nothing is deleted. The authorization binding names the lineage and every successor that moves with it. The v2 store lock is taken without waiting: a live holder fails the command with the lock-busy error and nothing moves. An exact replay of a committed abandonment converges idempotently. On partial failure the prepared audit record JSON is still emitted to stdout and the command exits non-zero.")
+	technical := flags.Bool("technical", false, "with RDD enabled, quarantine only one stale, untouched review from its owning --cwd; requires --lineage and --expected-revision, without --reason, --actor or --maintainer-authorization")
 	cwd := flags.String("cwd", ".", "repository path")
 	lineage := flags.String("lineage", "", "compact store lineage to abandon")
 	expected := flags.String("expected-revision", "", "exact current authority revision")
@@ -75,19 +76,36 @@ func RunReviewAbandon(args []string, stdout io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected review abandon argument %q", flags.Arg(0))
 	}
-	for _, required := range []string{*lineage, *expected, *reason, *actor, *authorization} {
-		if strings.TrimSpace(required) == "" {
-			return reviewAbandonInputsRefusal(*cwd)
+	operation := reviewtransaction.RDDOperationAbandon
+	if *technical {
+		if reviewFlagWasProvided(flags, "reason") || reviewFlagWasProvided(flags, "actor") || reviewFlagWasProvided(flags, "maintainer-authorization") {
+			return fmt.Errorf("review abandon cannot combine --technical with --reason, --actor or --maintainer-authorization; see `gentle-ai review abandon --help` for the two forms")
+		}
+		if !reviewFlagWasProvided(flags, "cwd") || strings.TrimSpace(*cwd) == "" || strings.TrimSpace(*lineage) == "" || strings.TrimSpace(*expected) == "" {
+			return fmt.Errorf("review abandon --technical requires --cwd, --lineage and --expected-revision; run `gentle-ai review status` in the owning worktree for entries[].lineage_id and entries[].revision")
+		}
+		operation = reviewtransaction.RDDOperationMutate
+	} else {
+		for _, required := range []string{*lineage, *expected, *reason, *actor, *authorization} {
+			if strings.TrimSpace(required) == "" {
+				return reviewAbandonInputsRefusal(*cwd)
+			}
 		}
 	}
-	root, err := resolveReviewOperationRoot(context.Background(), *cwd, reviewtransaction.RDDOperationAbandon)
+	ctx := context.Background()
+	root, err := resolveReviewOperationRoot(ctx, *cwd, operation)
 	if err != nil {
 		return withPlainReviewContinuation(fmt.Errorf("resolve review repository root: %w", err))
 	}
-	result, err := reviewtransaction.AbandonCompactStore(context.Background(), root, reviewtransaction.CompactAbandonRequest{
-		LineageID: *lineage, ExpectedRevision: *expected,
-		Reason: *reason, Actor: *actor, MaintainerAuthorization: *authorization,
-	})
+	var result reviewtransaction.CompactAbandonResult
+	if *technical {
+		result, err = reviewtransaction.AbandonPristineCompactStore(ctx, root, *lineage, *expected)
+	} else {
+		result, err = reviewtransaction.AbandonCompactStore(ctx, root, reviewtransaction.CompactAbandonRequest{
+			LineageID: *lineage, ExpectedRevision: *expected,
+			Reason: *reason, Actor: *actor, MaintainerAuthorization: *authorization,
+		})
+	}
 	if err != nil {
 		// A partial abandonment persisted the prepared audit record and may have
 		// moved the entry; surface the quarantine location for reconciliation.

@@ -21,7 +21,11 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 	}
 	hooksPath := filepath.Join(adapter.GlobalConfigDir(homeDir), "hooks.json")
 	var data []byte
-	info, err := os.Lstat(hooksPath)
+	target, err := filemerge.ResolveManagedPath(homeDir, hooksPath)
+	if err != nil {
+		return Result{}, err
+	}
+	info, err := os.Lstat(target)
 	if err != nil && !os.IsNotExist(err) {
 		return Result{}, err
 	}
@@ -29,7 +33,7 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 		if !info.Mode().IsRegular() {
 			return Result{}, fmt.Errorf("Codex hooks %q is not a regular file", hooksPath)
 		}
-		if data, err = os.ReadFile(hooksPath); err != nil {
+		if data, err = os.ReadFile(target); err != nil {
 			return Result{}, err
 		}
 	}
@@ -72,7 +76,7 @@ func InstallCodexTelemetry(homeDir string, adapter agents.Adapter) (Result, erro
 	if err := os.MkdirAll(filepath.Dir(hooksPath), 0o755); err != nil {
 		return Result{}, err
 	}
-	wr, err := filemerge.WriteFileAtomic(hooksPath, out, 0o644)
+	wr, err := filemerge.WriteFileAtomic(target, out, 0o644)
 	if err != nil {
 		return Result{}, err
 	}
