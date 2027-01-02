@@ -11,6 +11,7 @@ func TestIsSupportedOS(t *testing.T) {
 		{name: "darwin is supported", goos: "darwin", want: true},
 		{name: "linux is supported", goos: "linux", want: true},
 		{name: "windows is supported", goos: "windows", want: true},
+		{name: "android (Termux) is supported", goos: "android", want: true},
 	}
 
 	for _, tc := range tests {
@@ -382,5 +383,27 @@ func TestDetectFromInputsProfileIsPopulatedInSystem(t *testing.T) {
 	// System.Supported should mirror profile
 	if result.System.Supported != result.System.Profile.Supported {
 		t.Fatalf("System.Supported (%v) != Profile.Supported (%v)", result.System.Supported, result.System.Profile.Supported)
+	}
+}
+
+func TestEffectiveGOOS(t *testing.T) {
+	tests := []struct {
+		name string
+		goos string
+		want string
+	}{
+		{name: "android maps to linux", goos: "android", want: "linux"},
+		{name: "linux passes through", goos: "linux", want: "linux"},
+		{name: "darwin passes through", goos: "darwin", want: "darwin"},
+		{name: "windows passes through", goos: "windows", want: "windows"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := effectiveGOOS(tc.goos)
+			if got != tc.want {
+				t.Fatalf("effectiveGOOS(%q) = %q, want %q", tc.goos, got, tc.want)
+			}
+		})
 	}
 }

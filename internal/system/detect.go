@@ -83,7 +83,15 @@ type DetectionResult struct {
 }
 
 func IsSupportedOS(goos string) bool {
-	return goos == "darwin" || goos == "linux" || goos == "windows"
+	return goos == "darwin" || goos == "linux" || goos == "windows" || goos == "android"
+}
+
+// effectiveGOOS maps android to linux so Termux builds behave like a Linux host.
+func effectiveGOOS(goos string) string {
+	if goos == "android" {
+		return "linux"
+	}
+	return goos
 }
 
 func Detect(ctx context.Context) (DetectionResult, error) {
@@ -92,11 +100,15 @@ func Detect(ctx context.Context) (DetectionResult, error) {
 		return DetectionResult{}, err
 	}
 
+	// Termux/Android patch: treat GOOS=android as linux so the
+	// supported-platform gate accepts the build.
+	goos := effectiveGOOS(runtime.GOOS)
+
 	tools := DetectTools(ctx, detectedToolNames())
 	configs := ScanConfigs(homeDir)
-	osReleaseContent, _ := osReleaseContent(runtime.GOOS)
+	osReleaseContent, _ := osReleaseContent(goos)
 
-	result := detectFromInputs(runtime.GOOS, runtime.GOARCH, os.Getenv("SHELL"), osReleaseContent, tools, configs)
+	result := detectFromInputs(goos, runtime.GOARCH, os.Getenv("SHELL"), osReleaseContent, tools, configs)
 	// On Windows, npm global prefix is user-writable by default (no sudo needed).
 	// A caller that supplies Engram skips the npm prefix probe: NpmWritable
 	// only shapes install advice for npm-based agents that is never executed.
