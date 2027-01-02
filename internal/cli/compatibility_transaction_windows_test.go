@@ -73,7 +73,7 @@ func TestRunSyncWithSelectionRefreshesCompatibilityAndOpenCodeAssetsOnWindows(t 
 	}
 	for _, path := range compatibilityFiles {
 		content, err := os.ReadFile(path)
-		if err != nil || string(content) == "stale" {
+		if err != nil || string(content) == staleSkill {
 			t.Fatalf("managed asset %q was not refreshed: content=%q error=%v", path, content, err)
 		}
 	}
@@ -159,7 +159,7 @@ func TestExecuteTUIInstallClosesWindowsCompatibilityTransactionAfterSuccess(t *t
 			t.Errorf("close compatibility transaction: %v", err)
 		}
 		content, readErr := os.ReadFile(path)
-		closedAfterApply = readErr == nil && string(content) != "stale"
+		closedAfterApply = readErr == nil && string(content) != staleSkill
 		closeCount++
 	})
 	selection, resolved, profile := windowsTUICompatibilityPlan()
@@ -187,7 +187,7 @@ func TestExecuteTUIInstallClosesWindowsCompatibilityTransactionAfterRollback(t *
 			t.Errorf("close compatibility transaction: %v", err)
 		}
 		content, readErr := os.ReadFile(path)
-		closedAfterRollback = readErr == nil && string(content) == "stale"
+		closedAfterRollback = readErr == nil && string(content) == staleSkill
 		closeCount++
 	})
 	installTUIInstallStagePlan(t, func(plan pipeline.StagePlan) pipeline.StagePlan {
@@ -275,7 +275,7 @@ func TestWindowsCompatibilityTransactionRefusesRootParentAndNestedJunctions(t *t
 				t.Fatalf("RunSyncWithSelection() error = %v, want physical-directory refusal", err)
 			}
 			assertWindowsCompatibilitySentinel(t, outsideSkill)
-			if content, readErr := os.ReadFile(pluginPath); readErr != nil || string(content) != "stale" {
+			if content, readErr := os.ReadFile(pluginPath); readErr != nil || string(content) != staleSkill {
 				t.Fatalf("plugin refresh ran after compatibility refusal: content=%q error=%v", content, readErr)
 			}
 			if _, statErr := os.Stat(filepath.Join(home, ".gentle-ai", "backups")); !os.IsNotExist(statErr) {
@@ -406,7 +406,7 @@ func TestWindowsCompatibilityTransactionRollbackCannotFollowJunctionSwap(t *test
 	}
 	originalExisting := filepath.Join(skillsDir+"-original", "go-testing", "SKILL.md")
 	originalCreated := filepath.Join(skillsDir+"-original", "go-testing", "references", "examples.md")
-	if content, readErr := os.ReadFile(originalExisting); readErr != nil || string(content) != "stale" {
+	if content, readErr := os.ReadFile(originalExisting); readErr != nil || string(content) != staleSkill {
 		t.Fatalf("rollback did not restore original bytes: content=%q error=%v", content, readErr)
 	}
 	if info, statErr := os.Stat(originalExisting); statErr != nil || info.Mode().Perm() != beforeInfo.Mode().Perm() {
@@ -446,7 +446,7 @@ func TestWindowsCompatibilityTransactionRollbackRemovesCreatedFilesAfterDuplicat
 	if result.Err == nil {
 		t.Fatal("pipeline unexpectedly succeeded")
 	}
-	if content, readErr := os.ReadFile(existing); readErr != nil || string(content) != "stale" {
+	if content, readErr := os.ReadFile(existing); readErr != nil || string(content) != staleSkill {
 		t.Fatalf("rollback did not restore existing file: content=%q error=%v", content, readErr)
 	}
 	if _, statErr := os.Stat(created); !os.IsNotExist(statErr) {

@@ -52,6 +52,7 @@ type windowsCompatibilityRefreshTransaction struct {
 	paths      []string
 	snapshots  map[string]windowsCompatibilitySnapshot
 	changed    []string
+	kept       []string
 	applied    bool
 }
 
@@ -129,13 +130,14 @@ func (t *windowsCompatibilityRefreshTransaction) Run() (runErr error) {
 	if slicesContainsComponent(t.components, model.ComponentSkills) {
 		skillIDs := selectedSkillIDs(t.selection)
 		if len(skillIDs) > 0 {
-			result, err := skills.InjectDirectoryWithWriter(t.writer.root, skillIDs, t.writer.Write, t.writer.Remove)
+			result, err := skills.InjectDirectoryWithWriter(t.writer.root, skillIDs, t.writer.Read, t.writer.Write, t.writer.Remove)
 			if err != nil {
 				return fmt.Errorf("refresh compatibility skills: %w", err)
 			}
 			if result.Changed {
 				t.changed = append(t.changed, result.Files...)
 			}
+			t.kept = result.Kept
 		}
 	}
 
@@ -168,6 +170,9 @@ func (t *windowsCompatibilityRefreshTransaction) Rollback() error {
 func (t *windowsCompatibilityRefreshTransaction) ChangedFiles() []string {
 	return append([]string(nil), t.changed...)
 }
+
+// KeptSkills lists the skill directories Run left to the user.
+func (t *windowsCompatibilityRefreshTransaction) KeptSkills() []string { return t.kept }
 
 func (t *windowsCompatibilityRefreshTransaction) Close() error {
 	if t.writer == nil {
@@ -244,6 +249,21 @@ func newCompatibilityDirectoryWriter(homeDir, skillDir string) (compatibilityDir
 
 func (w *windowsCompatibilityDirectoryWriter) Close() error {
 	return windows.CloseHandle(w.rootFD)
+}
+
+func (w *windowsCompatibilityDirectoryWriter) Read(path string) ([]byte, bool, error) {
+	parts, err := windowsCompatibilityPathParts(w.root, path)
+	if err != nil {
+		return nil, false, err
+	}
+	parentFD, exists, err := w.openExistingParent(parts[:len(parts)-1])
+	if err != nil || !exists {
+		return nil, false, err
+	}
+	if parentFD != w.rootFD {
+		defer windows.CloseHandle(parentFD)
+	}
+	return readWindowsCompatibilityFile(parentFD, parts[len(parts)-1])
 }
 
 func (w *windowsCompatibilityDirectoryWriter) Write(path string, content []byte, perm fs.FileMode) (filemerge.WriteResult, error) {

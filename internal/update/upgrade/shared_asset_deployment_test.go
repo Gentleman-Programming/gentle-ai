@@ -4,11 +4,13 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents/opencode"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/assets"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/skills"
 )
 
 // embeddedSharedFileNames returns the names of every file embedded under
@@ -54,6 +56,20 @@ func TestManagedSkillBackupPathsCoverEveryEmbeddedSharedFile(t *testing.T) {
 		want := filepath.Join(skillDir, "_shared", name)
 		if _, ok := got[want]; !ok {
 			t.Errorf("managedSkillBackupPaths missing embedded shared file %q (%s)", name, want)
+		}
+	}
+}
+
+// TestManagedSkillBackupPathsCoverOwnershipRecord covers #5600: restoring the
+// skills of an upgrade backup without their record would make them look edited.
+func TestManagedSkillBackupPathsCoverOwnershipRecord(t *testing.T) {
+	home := t.TempDir()
+	adapter := opencode.NewAdapter()
+
+	paths := managedSkillBackupPaths(home, adapter, io.Discard)
+	for _, id := range skills.AllSkillIDs() {
+		if want := filepath.Join(adapter.SkillsDir(home), string(id), skills.OwnershipLedgerFilename); !slices.Contains(paths, want) {
+			t.Errorf("managedSkillBackupPaths = %q, want it to include %q", paths, want)
 		}
 	}
 }
