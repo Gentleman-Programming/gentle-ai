@@ -4133,6 +4133,7 @@ func TestRealAgentOrganicJourneys(t *testing.T) {
 	requireOrganicExecutableVersion(t, "opencode", pinnedOpenCodeVersion)
 	sharedConfig := prepareOpenCodeConfig(t)
 	sharedCache := t.TempDir()
+	prepareOpenCodeRipgrep(t, sharedConfig, sharedCache)
 
 	tests := []struct {
 		name         string
@@ -4534,6 +4535,26 @@ func organicOpenCodeConfig(t *testing.T, serverURL string) string {
 		t.Fatal(err)
 	}
 	return string(encoded)
+}
+
+// prepareOpenCodeRipgrep makes OpenCode download and unpack its own ripgrep into
+// the shared cache. On Windows that takes minutes, and during the first journey
+// it could use up organicAgentTimeout (#6449).
+func prepareOpenCodeRipgrep(t *testing.T, config, cache string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), organicSetupTimeout)
+	defer cancel()
+	command := organicCommandContext(ctx, "opencode", "debug", "rg", "files", "--limit", "1", "--pure", "--print-logs")
+	command.Dir = t.TempDir()
+	command.Env = append(organicEnvironment(t.TempDir()),
+		"XDG_CONFIG_HOME="+config,
+		"XDG_CACHE_HOME="+cache,
+		"OPENCODE_DISABLE_AUTOUPDATE=1",
+		"OPENCODE_DISABLE_MODELS_FETCH=1",
+	)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("prepare OpenCode's ripgrep: %v\n%s", err, output)
+	}
 }
 
 func prepareOpenCodeConfig(t *testing.T) string {
