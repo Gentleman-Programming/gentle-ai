@@ -26,6 +26,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/geminimodules"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/gga"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/legacyassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencoderuntimeplugins"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
@@ -137,6 +138,9 @@ type operation struct {
 	// direct lists the files apply may change beyond path. Each must be as the
 	// backup recorded it.
 	direct []string
+	// linked are the prompts of direct that were links when the backup was
+	// planned. It may leave them out: apply edits only regular files.
+	linked []legacyassets.SDDPromptFile
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -808,6 +812,9 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	for _, op := range p.operations {
 		op.recorded = recorded[filepath.Clean(op.path)]
 		err := s.checkDirectEdits(recorded, op.direct...)
+		if err == nil {
+			err = op.checkLinked(recorded)
+		}
 		var changed, removed bool
 		if err == nil {
 			changed, removed, err = s.applyOperation(op)
@@ -1690,6 +1697,16 @@ func (s *Service) checkDirectEdits(recorded map[string]*backup.ManifestEntry, pa
 		op := operation{path: path, recorded: recorded[filepath.Clean(path)]}
 		if err := op.checkRecorded(target); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkLinked refuses a linked prompt the backup left out that a file replaced.
+func (op operation) checkLinked(recorded map[string]*backup.ManifestEntry) error {
+	for _, prompt := range op.linked {
+		if recorded[filepath.Clean(prompt.Path)] == nil && legacyassets.RetirablePromptFile(prompt.Root, prompt.Path) {
+			return fmt.Errorf("refusing to edit %q: it changed after the backup, which does not hold it; run uninstall again", prompt.Path)
 		}
 	}
 	return nil

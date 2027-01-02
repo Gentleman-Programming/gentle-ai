@@ -9,6 +9,7 @@ import (
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/agents"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/backup"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/legacyassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/state"
 )
@@ -388,5 +389,53 @@ func TestUninstallDirectCleanupsRefuseUnrecordedPrompt(t *testing.T) {
 				t.Fatal("module ledger changed although retirement was refused")
 			}
 		})
+	}
+}
+
+// A prompt that was a link when the backup was planned may have no entry in it.
+// Once a file replaced the link, the SDD cleanup refuses it.
+func TestUninstallRefusesSDDPromptWithoutBackup(t *testing.T) {
+	const block = "# mine\n\n<!-- gentle-ai:sdd-orchestrator -->\nretired\n<!-- /gentle-ai:sdd-orchestrator -->\n"
+	for _, change := range []bool{true, false} {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		prompt, target := filepath.Join(home, "app", "PROMPT.md"), filepath.Join(home, "dotfiles", "prompt.md")
+		linkedFile(t, target, prompt, block)
+		if change {
+			if err := os.Remove(prompt); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(prompt, []byte(block), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		op := operation{typeID: opRetireSDD, linked: []legacyassets.SDDPromptFile{{Root: filepath.Dir(prompt), Path: prompt}}}
+		err := op.checkLinked(map[string]*backup.ManifestEntry{})
+		if refused := err != nil && strings.Contains(err.Error(), "changed after the backup"); refused != change {
+			t.Errorf("changed %v: error = %v", change, err)
+		}
+	}
+}
+
+func TestSDDCleanupChecksKimiHub(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	hub := filepath.Join(home, ".kimi", "KIMI.md")
+	linkedFile(t, filepath.Join(home, "dotfiles", "KIMI.md"), hub, "# mine\n")
+	if err := os.MkdirAll(filepath.Join(home, ".kimi-code"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(home, t.TempDir(), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := agents.NewAdapter(model.AgentKimi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, targets, _ := svc.retiredSDDOperation(adapter)
+	checked := slices.ContainsFunc(op.linked, func(p legacyassets.SDDPromptFile) bool { return p.Path == hub })
+	if slices.Contains(targets, hub) || !slices.Contains(op.direct, hub) || !checked {
+		t.Fatalf("hub: targets %v, direct %v, linked %v", targets, op.direct, op.linked)
 	}
 }
