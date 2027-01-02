@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 golang@sha256:966278043a40889499db9b0cd196fc789c37c385d41bd9a10cb1e7764af60cdc
+FROM --platform=linux/amd64 golang@sha256:187ee4553ae5186379f8d809ee20c9d2936de4d3054a5deedc189ec6128be5f2
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs && apt-get clean && rm -rf /var/lib/apt/lists/*
 COPY source.tar /source.tar
 COPY source-commit.txt /source-commit.txt
