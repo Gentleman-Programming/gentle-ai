@@ -1,6 +1,9 @@
 package reviewtransaction
 
-import "context"
+import (
+	"bytes"
+	"context"
+)
 
 type ReviewerDispatch string
 
@@ -8,6 +11,16 @@ const (
 	ReviewerUnissued ReviewerDispatch = "unissued"
 	ReviewerIssued   ReviewerDispatch = "issued"
 )
+
+// Only the provider's original bytes prove that dispatch is still pending.
+// Decoding alone cannot distinguish conflicting duplicate fields.
+func canonicalUnissuedReview(payload []byte, state CompactState) bool {
+	if state.ReviewerDispatch != ReviewerUnissued {
+		return false
+	}
+	_, canonical, err := makeCompactRecord(state)
+	return err == nil && bytes.Equal(payload, canonical)
+}
 
 // RecordReviewerDispatch runs before releasing a task, never during a budget
 // probe. A nil subject denotes explicit export: another copy could issue a
@@ -22,7 +35,11 @@ func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed C
 		return err
 	}
 	defer lock.release()
-	current, err := store.loadCompactRecordLocked()
+	original, err := readCompactRecordPayload(store.StatePath())
+	if err != nil {
+		return err
+	}
+	current, err := parseCompactRecord(original, store.lineageID)
 	if err != nil {
 		return err
 	}
@@ -53,8 +70,9 @@ func (store CompactStore) RecordReviewerDispatch(ctx context.Context, observed C
 	if err != nil {
 		return err
 	}
-	// guard:population reviewer-dispatch-revision fail-closed: Only the original worktree at the exact observed store revision may consume unissued proof.
-	if state.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef || current.Revision != observed.Revision {
+	// guard:population reviewer-dispatch-revision fail-closed: Require the original worktree, exact observed revision and canonical unissued record bytes before first dispatch.
+	if state.InitialAtomicStart.WorktreeIdentity != lease.Identity().RepositoryRef || current.Revision != observed.Revision ||
+		!canonicalUnissuedReview(original, state) {
 		return ErrConcurrentUpdate
 	}
 	if state.State != StateReviewing {

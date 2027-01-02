@@ -383,9 +383,19 @@ They never allow, approve, block, commit, push, or open a pull request. Delivery
 
 Terminal review state is informational and never authorizes a commit. Commit, push, PR, release, and archive follow ordinary repository policy and require their own explicit authorization. For a selected repository B, any authorized delivery action runs in B only.
 
-## Mark an empty incomplete directory without moving it
+## Inspect technical maintenance
 
-Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only an isolated, empty compact directory without aliases or lock contention qualifies. On `none` or failure, stop without retry or fallback.
+Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, follow only the returned operation. On `none`, failure or uncertainty, stop without retry or manual fallback.
+
+### Abandon before first dispatch
+
+`review.abandon` requires a sole pristine Pi review with explicit unissued evidence and a changed high-risk workspace candidate in the original worktree, same base and paths. Historical or ambiguous work stays in place. Repeat once with `--binding EXACT` to quarantine the old review, not worktree files. This neither starts nor approves a review.
+
+Require exit zero, a committed pristine audit in `record` and the same `replacement` as offered. Match `predecessor_revision` and `predecessor_target_identity` to the audit. For one ordinary ASSESS → INSPECT → START, verify `lineage_id`, `target_identity`, `lenses`, `lenses_reason` and optional `escalate` (`item`, `reason`). Empty `lenses_reason` means use defaults, not an explicit selection. Stop on any mismatch.
+
+### Mark an empty incomplete directory without moving it
+
+Only an isolated, empty compact directory without aliases or lock contention qualifies.
 In `gentle-ai.review-maintenance/v1`, `review.reclaim` reports eligibility only. Its opaque `binding` identifies the directory and worktree. Inspection leaves the directory visible and occupied; it grants no execution, reuse or approval.
 
 For `operation: review.reclaim`, repeat once in the same worktree with `--binding EXACT`. Any file disqualifies the directory.

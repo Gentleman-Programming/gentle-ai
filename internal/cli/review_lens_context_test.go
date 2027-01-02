@@ -519,6 +519,12 @@ func TestReviewLensContextCarriesAggregateDeadline(t *testing.T) {
 	if err := recordReviewDispatch(expired, reviewtransaction.CompactStore{}, record, nil); err == nil || err.Error() != want {
 		t.Fatalf("dispatch deadline = %v, want %q", err, want)
 	}
+	if err := reviewDispatchRefusal(expired, context.DeadlineExceeded, context.DeadlineExceeded); err == nil || err.Error() != want {
+		t.Fatalf("authorization deadline = %v, want %q", err, want)
+	}
+	if err := reviewDispatchRefusal(expired, reviewtransaction.ErrRDDDisabled, reviewtransaction.ErrRDDDisabled); err != reviewtransaction.ErrRDDDisabled {
+		t.Fatalf("authorization refusal = %v, want the original", err)
+	}
 	if !strings.Contains(err.Error(), "execute the returned transition once") || !strings.Contains(err.Error(), "if the same lens slot reaches the same deadline again") ||
 		!strings.Contains(err.Error(), "split the candidate into a chained sequence of smaller reviewable commits") || !strings.Contains(err.Error(), reviewNextTransitionRefreshCommandV21) {
 		t.Fatalf("deadline guidance is not a single transition execution followed by a runnable reduced-scope exit: %q", err)

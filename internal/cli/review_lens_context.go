@@ -281,13 +281,22 @@ func recordReviewDispatch(ctx context.Context, store reviewtransaction.CompactSt
 		denied = authorizeReviewAuthorityMutation(ctx, root)
 		return denied
 	})
-	if err != nil && denied == nil {
-		if expired := reviewLensContextDeadline(ctx, err); expired != nil {
-			return expired
-		}
-		return reviewLensContextRefusal("lens_context_authority_unavailable", reviewLensContextRefreshAction)
+	return reviewDispatchRefusal(ctx, err, denied)
+}
+
+// reviewDispatchRefusal keeps an authorization refusal as it is, unless the
+// authorization itself ran out of time or was canceled.
+func reviewDispatchRefusal(ctx context.Context, err, denied error) error {
+	if err == nil {
+		return nil
 	}
-	return err
+	if denied != nil && !errors.Is(denied, context.DeadlineExceeded) && !errors.Is(denied, context.Canceled) {
+		return err
+	}
+	if expired := reviewLensContextDeadline(ctx, err); expired != nil {
+		return expired
+	}
+	return reviewLensContextRefusal("lens_context_authority_unavailable", reviewLensContextRefreshAction)
 }
 
 // reviewLensContextProbeOutcome is what a representability probe learned. The
