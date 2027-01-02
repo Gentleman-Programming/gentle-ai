@@ -1017,8 +1017,18 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		// current key. Fresh installs use the current default-on switch. The V2
 		// feature key, when present, is an explicit user choice and is untouched.
 		withAgents := migrateCodexMultiAgentConfig(existing)
-		withMaxThreads := upsertCodexTableKeyBeforeMCPServers(withAgents, "agents", "max_threads", "4")
-		withMaxDepth := upsertCodexTableKeyBeforeMCPServers(withMaxThreads, "agents", "max_depth", "2")
+		// Codex >=0.145.0 reads max_threads as an alias of
+		// max_concurrent_threads_per_session and rejects a table with both, so a
+		// user's current key replaces the managed one. The default stays on
+		// max_threads because Codex 0.144.0, still supported, knows only that name.
+		var withThreadLimit string
+		if codexTOMLTableHasKey(withAgents, "agents", "max_concurrent_threads_per_session") {
+			// RemoveTOMLTableKeys matches a key as spelled, so name its quoted forms.
+			withThreadLimit = filemerge.RemoveTOMLTableKeys(withAgents, "agents", []string{"max_threads", `"max_threads"`, `'max_threads'`})
+		} else {
+			withThreadLimit = upsertCodexTableKeyBeforeMCPServers(withAgents, "agents", "max_threads", "4")
+		}
+		withMaxDepth := upsertCodexTableKeyBeforeMCPServers(withThreadLimit, "agents", "max_depth", "2")
 
 		// Step 2 — top-level instruction-file keys (before the first section header).
 		withInstr := filemerge.UpsertTopLevelTOMLString(withMaxDepth, "model_instructions_file", instructionsPath)
@@ -1189,20 +1199,17 @@ func codexTOMLTableBool(content, section, key string) (bool, bool) {
 		}
 
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		if filemerge.IsTOMLTableHeader(trimmed) {
 			inSection = trimmed == header
 			continue
 		}
-		if !inSection || !(strings.HasPrefix(trimmed, key+" ") || strings.HasPrefix(trimmed, key+"=")) {
+		if !inSection || !filemerge.IsTOMLKeyAssignment(trimmed, key) {
 			continue
 		}
 		if found {
 			return false, false
 		}
 		assignment := strings.TrimSpace(strings.TrimPrefix(trimmed, key))
-		if !strings.HasPrefix(assignment, "=") {
-			return false, false
-		}
 		raw := strings.TrimSpace(strings.TrimPrefix(assignment, "="))
 		if comment := strings.IndexByte(raw, '#'); comment >= 0 {
 			raw = strings.TrimSpace(raw[:comment])

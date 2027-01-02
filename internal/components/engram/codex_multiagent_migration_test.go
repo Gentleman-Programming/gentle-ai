@@ -72,6 +72,26 @@ command = "user-mcp"
 	}
 }
 
+func TestCodexMultiAgentMigratesDisablementWrittenWithTabs(t *testing.T) {
+	got := injectCodexMultiAgentConfig(t, "[features]\nmulti_agent\t= false\n", InjectOptions{})
+	if strings.Contains(got, "multi_agent") || !strings.Contains(got, "enabled = false") {
+		t.Fatalf("config.toml did not migrate the legacy opt-out:\n%s", got)
+	}
+	if again := injectCodexMultiAgentConfig(t, got, InjectOptions{}); !strings.Contains(again, "enabled = false") {
+		t.Fatalf("second sync lost the opt-out:\n%s", again)
+	}
+}
+
+func TestCodexMultiAgentReadsOptOutOnlyFromItsTable(t *testing.T) {
+	for _, assignment := range []string{"multi_agent = true", "multi_agent\t= true"} {
+		other := "[profiles.review.features] # mine\n" + assignment + "\n"
+		got := injectCodexMultiAgentConfig(t, "[features]\nmulti_agent = false\n\n"+other, InjectOptions{})
+		if !strings.Contains(got, "enabled = false") || !strings.Contains(got, other) {
+			t.Fatalf("config.toml did not keep the opt-out and the profile:\n%s", got)
+		}
+	}
+}
+
 func TestCodexMultiAgentPreservesExplicitModernValue(t *testing.T) {
 	tests := []struct {
 		name string
@@ -214,5 +234,66 @@ func TestCodexMultiAgentMigrationIsIdempotent(t *testing.T) {
 	}
 	if string(secondContent) != string(firstContent) {
 		t.Fatalf("second injection changed config bytes:\nfirst:\n%s\nsecond:\n%s", firstContent, secondContent)
+	}
+}
+
+// Codex reads max_threads as an alias of max_concurrent_threads_per_session and
+// rejects a table holding both, so a user who set the current key must never get
+// the alias back.
+func TestCodexSyncNeverWritesBothThreadLimitKeys(t *testing.T) {
+	tests := []struct {
+		name string
+		seed string
+		want string
+	}{
+		{
+			name: "current key only",
+			seed: "[agents]\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\ndefault_subagent_model = \"mine\"\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\ndefault_subagent_model = \"mine\"\n",
+		},
+		{
+			name: "both keys left by an earlier sync",
+			seed: "[agents]\nmax_depth = 2\nmax_threads = 4\nenabled = true\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\n\n[other]\nmax_threads = 9\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\n# my limit\nmax_concurrent_threads_per_session = 8 # keep\n\n[other]\nmax_threads = 9\n",
+		},
+		{
+			name: "quoted current key",
+			seed: "[agents]\n\"max_concurrent_threads_per_session\" = 8\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\n\"max_concurrent_threads_per_session\" = 8\n",
+		},
+	}
+	for _, legacy := range []string{`"max_threads" = 4`, `'max_threads'=4`, "max_threads\t\t= 4", "\"max_threads\"\t= 4", "'max_threads' \t=4"} {
+		tests = append(tests, struct{ name, seed, want string }{
+			name: "legacy key written as " + legacy,
+			seed: "[agents]\nmax_concurrent_threads_per_session = 8\n" + legacy + "\n",
+			want: "[agents]\nmax_depth = 2\nenabled = true\nmax_concurrent_threads_per_session = 8\n\n",
+		})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			validCodexRuntime(t)
+			home := t.TempDir()
+			configPath := filepath.Join(home, ".codex", "config.toml")
+			writeFile(t, configPath, tt.seed)
+
+			if _, err := Inject(home, codexAdapter()); err != nil {
+				t.Fatalf("first Inject(codex) error = %v", err)
+			}
+			got, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(got), tt.want) {
+				t.Fatalf("config.toml missing:\n%s\ngot:\n%s", tt.want, got)
+			}
+
+			second, err := Inject(home, codexAdapter())
+			if err != nil {
+				t.Fatalf("second Inject(codex) error = %v", err)
+			}
+			if second.Changed {
+				t.Fatal("second Inject(codex) changed = true, want false")
+			}
+		})
 	}
 }

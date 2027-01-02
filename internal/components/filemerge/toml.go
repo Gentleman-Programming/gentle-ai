@@ -80,7 +80,7 @@ func replaceCodexMCPServerBlock(content, header, block string) string {
 			// Skip the old block header and all its key-value lines.
 			i++
 			for i < len(lines) {
-				if !inString[i] && isTOMLTableHeader(strings.TrimSpace(lines[i])) {
+				if !inString[i] && IsTOMLTableHeader(strings.TrimSpace(lines[i])) {
 					break
 				}
 				i++
@@ -142,7 +142,7 @@ func UpsertTOMLTableKey(content, section, key, rawValue string) string {
 		}
 		if inSection {
 			// A new [header] ends the current section.
-			if isTOMLTableHeader(trimmed) {
+			if IsTOMLTableHeader(trimmed) {
 				inSection = false
 				continue
 			}
@@ -234,13 +234,13 @@ func RemoveTOMLTableKeys(content, section string, keys []string) string {
 			out = append(out, line)
 			continue
 		}
-		if inSection && isTOMLTableHeader(trimmed) {
+		if inSection && IsTOMLTableHeader(trimmed) {
 			inSection = false
 		}
 		if inSection {
 			removeLine := false
 			for key := range removeKeys {
-				if strings.HasPrefix(trimmed, key+" ") || strings.HasPrefix(trimmed, key+"=") {
+				if IsTOMLKeyAssignment(trimmed, key) {
 					removeLine = true
 					break
 				}
@@ -278,7 +278,7 @@ func RemoveTOMLTable(content, tableName string) string {
 		if !inString[i] && trimmed == header {
 			i++
 			for i < len(lines) {
-				if !inString[i] && isTOMLTableHeader(strings.TrimSpace(lines[i])) {
+				if !inString[i] && IsTOMLTableHeader(strings.TrimSpace(lines[i])) {
 					break
 				}
 				i++
@@ -317,12 +317,12 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 			removingMultilineQuote = updateTOMLMultilineString(line, removingMultilineQuote, &removingArrayDepth)
 			continue
 		}
-		if inTopLevel && rootArrayDepth == 0 && multilineQuote == 0 && isTOMLKeyAssignment(trimmed, key) {
+		if inTopLevel && rootArrayDepth == 0 && multilineQuote == 0 && IsTOMLKeyAssignment(trimmed, key) {
 			removingMultilineQuote = updateTOMLMultilineString(line, 0, &removingArrayDepth)
 			continue
 		}
 		cleaned = append(cleaned, line)
-		if rootArrayDepth == 0 && multilineQuote == 0 && isTOMLTableHeader(trimmed) {
+		if rootArrayDepth == 0 && multilineQuote == 0 && IsTOMLTableHeader(trimmed) {
 			inTopLevel = false
 		}
 		multilineQuote = updateTOMLMultilineString(line, multilineQuote, &rootArrayDepth)
@@ -334,7 +334,7 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 	multilineQuote = 0
 	for i, line := range cleaned {
 		trimmed := strings.TrimSpace(line)
-		if rootArrayDepth == 0 && multilineQuote == 0 && isTOMLTableHeader(trimmed) {
+		if rootArrayDepth == 0 && multilineQuote == 0 && IsTOMLTableHeader(trimmed) {
 			insertAt = i
 			break
 		}
@@ -349,7 +349,9 @@ func UpsertTopLevelTOMLString(content, key, value string) string {
 	return strings.TrimSpace(strings.Join(out, "\n")) + "\n"
 }
 
-func isTOMLKeyAssignment(line, key string) bool {
+// IsTOMLKeyAssignment reports whether line, already trimmed, assigns key as
+// spelled, with any spaces or tabs before the equals sign.
+func IsTOMLKeyAssignment(line, key string) bool {
 	if !strings.HasPrefix(line, key) {
 		return false
 	}
@@ -442,7 +444,9 @@ func escapedTOMLCharacter(line string, index int) bool {
 	return backslashes%2 == 1
 }
 
-func isTOMLTableHeader(line string) bool {
+// IsTOMLTableHeader reports whether line, already trimmed, is a table header,
+// with or without a trailing comment.
+func IsTOMLTableHeader(line string) bool {
 	if !strings.HasPrefix(line, "[") {
 		return false
 	}
