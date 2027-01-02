@@ -553,7 +553,7 @@ func remoteRepositoryIdentity(ctx context.Context, repo, remote string) (string,
 		return "", errors.New("publication remote URL is not configured")
 	}
 	if !reviewRemoteURLAllowed(value) {
-		return "", fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote)
+		return "", fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote) // refusal:by-design world-action: the operator must point the remote at an allowed transport; no review command can rewrite the candidate repository's remote URL
 	}
 	return repositoryLocationIdentity(ctx, repo, value)
 }
@@ -616,7 +616,7 @@ func publicationRemote(ctx context.Context, repo string) (string, bool, error) {
 	}
 	urlOutput, urlErr := runGit(ctx, repo, nil, nil, "config", "--get", "remote."+remote+".url")
 	if urlErr == nil && strings.TrimSpace(string(urlOutput)) != "" && !reviewRemoteURLAllowed(strings.TrimSpace(string(urlOutput))) {
-		return "", false, fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote)
+		return "", false, fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote) // refusal:by-design world-action: the operator must point the remote at an allowed transport; no review command can rewrite the candidate repository's remote URL
 	}
 	return remote, true, nil
 }

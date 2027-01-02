@@ -279,10 +279,12 @@ func TestReviewGitInvocationsCarryConfigIsolation(t *testing.T) {
 // TestReviewRemoteQueriesPreserveUserCredentialConfig guards private HTTPS
 // and SSH remotes: the remote query must keep the user's own global
 // credential helper and core.sshCommand, which the local-command pins
-// (credential.helper=, core.sshCommand=ssh) would drop. A repository-local
-// credential.helper, URL-scoped credential.<url>.helper, core.sshCommand or
-// core.askPass must stop the query instead of running a repository-selected
-// command.
+// (credential.helper=, core.sshCommand=ssh) would drop. Those keys are left out
+// of the remote command line entirely so their values never appear in the
+// process list and URL-scoped keys containing '=' do not break -c parsing. A
+// repository-local credential.helper, URL-scoped credential.<url>.helper,
+// core.sshCommand or core.askPass must stop the query instead of running a
+// repository-selected command.
 func TestReviewRemoteQueriesPreserveUserCredentialConfig(t *testing.T) {
 	if testing.Short() {
 		t.Skip("uses real git commands")
@@ -301,7 +303,9 @@ func TestReviewRemoteQueriesPreserveUserCredentialConfig(t *testing.T) {
 	if err := os.WriteFile(helper, []byte(helperBody), 0o755); err != nil {
 		t.Fatalf("write credential helper: %v", err)
 	}
-	writeSnapshotFile(t, home, ".gitconfig", "[credential]\n\thelper = !"+helper+"\n[core]\n\tsshCommand = "+helper+"\n")
+	// The URL-scoped helper's URL contains '=', which a -c copy of this key
+	// would fail to parse.
+	writeSnapshotFile(t, home, ".gitconfig", "[credential]\n\thelper = !"+helper+"\n[credential \"https://example.com/?a=b\"]\n\thelper = !"+helper+"\n[core]\n\tsshCommand = "+helper+"\n")
 
 	newRepoWithOrigin := func(t *testing.T) string {
 		t.Helper()
@@ -341,19 +345,19 @@ func TestReviewRemoteQueriesPreserveUserCredentialConfig(t *testing.T) {
 		t.Fatalf("ls-remote argv %v has no -C repository selector", remoteInvocation)
 	}
 	globalArgs := remoteInvocation[:selector]
-	hasConfigPair := func(want string) bool {
-		for i := 0; i+1 < len(globalArgs); i++ {
-			if globalArgs[i] == "-c" && globalArgs[i+1] == want {
-				return true
-			}
+	// The remote query must not copy the user's identity values onto the
+	// command line: arguments are visible in the process list, and a
+	// URL-scoped key containing '=' would fail `-c` parsing. Git reads them
+	// from the user's own config instead, which the credential fill check
+	// below exercises.
+	for i := 0; i+1 < len(globalArgs); i++ {
+		if globalArgs[i] != "-c" {
+			continue
 		}
-		return false
-	}
-	if want := "credential.helper=!" + helper; !hasConfigPair(want) {
-		t.Errorf("ls-remote argv %v does not pass the user's global credential helper (%s)", remoteInvocation, want)
-	}
-	if want := "core.sshcommand=" + helper; !hasConfigPair(want) {
-		t.Errorf("ls-remote argv %v does not pass the user's global core.sshCommand (%s)", remoteInvocation, want)
+		key, _, _ := strings.Cut(globalArgs[i+1], "=")
+		if remoteIdentityConfigKey(key) {
+			t.Errorf("ls-remote argv %v passes identity config %q on the command line", remoteInvocation, globalArgs[i+1])
+		}
 	}
 	// The options passed to ls-remote must let `git credential fill` reach
 	// the user's global helper, which the old credential.helper= pin dropped.

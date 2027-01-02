@@ -2100,32 +2100,23 @@ func gitConfigEntries(ctx context.Context, repo string, extraEnv []string, isola
 // remoteGitConfigIsolationArgs returns the config isolation options for a
 // review Git command that talks to a remote (ls-remote). Remote queries must
 // keep the user's own system/global credential helper, SSH command and askpass
-// setting working so private remotes still authenticate: those values are
-// passed through as command-line -c entries after resetting each key, which
-// keeps repository-local values from taking effect. A repository whose local
-// (or worktree) config sets one of those keys stops the query instead of
-// running a repository-selected command or helper.
+// setting working so private remotes still authenticate. Those keys are left
+// out of the command-line options so Git reads the user's own config in its
+// normal order: copying them would expose their values in the process list and
+// a -c entry cannot carry a URL-scoped key whose URL contains '='. A repository
+// whose local (or worktree) config sets one of those keys stops the query
+// instead of running a repository-selected command or helper.
 func remoteGitConfigIsolationArgs(ctx context.Context, repo string, extraEnv []string, isolateConfig bool) ([]string, error) {
 	entries, err := gitConfigEntries(ctx, repo, extraEnv, isolateConfig)
 	if err != nil {
 		return nil, err
 	}
-	identity := []string{
-		"-c", "credential.helper=",
-		"-c", "core.sshCommand=ssh",
-		"-c", "core.askPass=",
-	}
 	for _, entry := range entries {
 		if (entry.scope == "local" || entry.scope == "worktree") && remoteIdentityConfigKey(entry.key) {
-			return nil, fmt.Errorf("repository local Git config sets %s, which review remote queries refuse", entry.key)
+			return nil, fmt.Errorf("repository local Git config sets %s, which review remote queries refuse", entry.key) // refusal:by-design world-action: the repository must remove its local credential or SSH command override; no review command can edit the candidate repository's local Git config
 		}
 	}
-	for _, entry := range entries {
-		if (entry.scope == "system" || entry.scope == "global") && remoteIdentityConfigKey(entry.key) {
-			identity = append(identity, "-c", entry.key+"="+entry.value)
-		}
-	}
-	return gitConfigIsolationArgs(identity...), nil
+	return gitConfigIsolationArgs(), nil
 }
 
 // runGitCapturedRangeWithTimeout is runGitCapturedRange with an optional
