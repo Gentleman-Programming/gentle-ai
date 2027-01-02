@@ -180,7 +180,7 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 	case deliveryJinjaModule:
 		return injectJinjaModule(targetDir, delivery, agent, merge)
 	case deliveryOrchestratorModules:
-		result, err := commitOrchestratorCoreAt(filepath.Dir(delivery.paths[0]), delivery.paths[0], merge, modules)
+		result, err := commitOrchestratorCoreAt(targetDir, filepath.Dir(delivery.paths[0]), delivery.paths[0], merge, modules)
 		if err == nil || result.Changed || !keepsFullTextWithoutModules(targetDir, agent) {
 			return result, err
 		}
@@ -195,7 +195,7 @@ func InjectRoutingWithOptions(targetDir string, agent model.AgentID, options Rou
 	if delivery.modulesBlocked != nil {
 		log.Printf("orchestrator modules not installed, keeping the full orchestrator in %s: %v", delivery.paths[0], delivery.modulesBlocked)
 	}
-	return injectPromptSection(delivery, merge)
+	return injectPromptSection(targetDir, delivery, merge)
 }
 
 // keepsFullTextWithoutModules reports whether agent keeps the full orchestrator
@@ -370,17 +370,21 @@ type guidanceMerge func(existing string) string
 
 // injectPromptSection is the default delivery: managed marker sections inside
 // the adapter's own system prompt file.
-func injectPromptSection(delivery routingDelivery, merge guidanceMerge) (Result, error) {
+func injectPromptSection(targetDir string, delivery routingDelivery, merge guidanceMerge) (Result, error) {
 	promptPath := delivery.paths[0]
 
-	existing, err := readFileOrEmpty(promptPath)
+	target, err := filemerge.ResolveManagedPath(targetDir, promptPath)
+	if err != nil {
+		return Result{}, err
+	}
+	existing, err := readFileOrEmpty(target)
 	if err != nil {
 		return Result{}, err
 	}
 
 	updated := merge(existing)
 
-	writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), filemerge.ExistingFileMode(promptPath, 0o644))
+	writeResult, err := filemerge.WriteFileAtomic(target, []byte(updated), filemerge.ExistingFileMode(target, 0o644))
 	if err != nil {
 		return Result{}, err
 	}

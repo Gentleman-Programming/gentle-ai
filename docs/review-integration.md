@@ -188,6 +188,12 @@ inventory digest. Native RECOVER derives actor, reason, and the exact audit
 binding; consumers must not manufacture an external authorization collection.
 This does not supply missing runtime consent or authorize delivery.
 
+To recover only the target you checked, pass `--expected-target-identity` to
+`review recover` with the exact top-level STATUS `target_identity` (`sha256:`
+plus 64 lowercase hex digits). A blank or mismatched value stops recovery before
+it creates a successor. Rerun STATUS with the same selectors and check the new
+target before retrying. Omitting the flag leaves the target unpinned.
+
 STATUS preserves an explicit `--recovery-successor-lineage`; otherwise it derives
 one name from the existing worktree-and-target identity. It never searches for
 an available suffix. An occupied name, the predecessor's own name, or an already
@@ -370,6 +376,28 @@ When the candidate cannot be built or classified (for example an unresolvable `-
 They never allow, approve, block, commit, push, or open a pull request. Delivery follows ordinary repository policy.
 
 Terminal review state is informational and never authorizes a commit. Commit, push, PR, release, and archive follow ordinary repository policy and require their own explicit authorization. For a selected repository B, any authorized delivery action runs in B only.
+
+## Mark an empty incomplete directory without moving it
+
+Run `gentle-ai review maintenance --cwd ROOT --lineage ID` (each flag once). With RDD enabled, only an isolated, empty compact directory without aliases or lock contention qualifies. On `none` or failure, stop without retry or fallback.
+In `gentle-ai.review-maintenance/v1`, `review.reclaim` reports eligibility only. Its opaque `binding` identifies the directory and worktree. Inspection leaves the directory visible and occupied; it grants no execution, reuse or approval.
+
+For `operation: review.reclaim`, repeat once in the same worktree with `--binding EXACT`. Any file disqualifies the directory.
+Only exit zero with a committed record matching `logical-committed.json` under `quarantine/` confirms marking. The source remains visible and occupied. No reuse or approval is authorized.
+
+Before final creation, a refusal can leave prepared evidence. Once creation is attempted, failure means publication is uncertain: even a complete file alone proves nothing. If evidence is missing, stop without retry or fallback.
+
+## Quarantine a stale, untouched review
+
+With RDD enabled, read `lineage_id` and `revision` from the same `entries[]` row of `gentle-ai review status --cwd <repo>`. From the owning worktree, run:
+
+```sh
+gentle-ai review abandon --technical --cwd <repo> --lineage <id> --expected-revision <revision>
+```
+
+The provider must verify the frozen evidence and rebuild a different live target. Only a single untouched reviewing lineage qualifies. A successful response records `pristine_maintenance` and the quarantine path, never approval. Repeating the exact request returns the committed audit only if there is one matching record. If multiple audits match, replay refuses without changing them.
+
+Do not supply an actor, reason or maintainer binding. On refusal, keep the review and report the reason; never automatically fall back to manual abandonment. Explicit maintainer disposition still uses the separate binding printed by `gentle-ai review abandon` without flags.
 
 ## Compatibility
 

@@ -4,6 +4,7 @@ package reviewtransaction
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -187,7 +188,7 @@ func TestAcquireLocalStoreLockRejectsSymlinkSwapAtOpenBoundary(t *testing.T) {
 }
 
 func TestAcquireLocalStoreLockRejectsNonRegularUnixObject(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "review-store", "LOCK")
+	path := filepath.Join(canonicalTempDir(t), "review-store", "LOCK")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +197,39 @@ func TestAcquireLocalStoreLockRejectsNonRegularUnixObject(t *testing.T) {
 	}
 	if _, err := acquireLocalStoreLock(path); err == nil {
 		t.Fatal("acquireLocalStoreLock(directory) succeeded")
+	}
+}
+
+func TestCompactMaintenanceRejectsLockSwappedToFIFO(t *testing.T) {
+	dir := canonicalTempDir(t)
+	path := filepath.Join(dir, "LOCK")
+	writeReclaimFixtureFile(t, path, "")
+	before := openedPathIdentity(t, path)
+	inspectNoError(t, unix.Mkfifo(path+".fifo", 0o600))
+	inspectNoError(t, os.Rename(path+".fifo", path))
+	for name, original := range map[string]os.FileInfo{path: before, dir: openedPathIdentity(t, dir)} {
+		file, err := openRARPathNoFollow(name, false)
+		inspectNoError(t, err)
+		defer file.Close()
+		flags, err := unix.FcntlInt(file.Fd(), unix.F_GETFL, 0)
+		if err != nil || flags&(unix.O_ACCMODE|unix.O_NONBLOCK) != unix.O_RDONLY|unix.O_NONBLOCK {
+			t.Fatalf("expected read-only nonblocking observation: flags=%#x err=%v", flags, err)
+		}
+		if sameMaintenanceLock(file, original) {
+			t.Fatalf("maintenance accepted a nonregular lock: %s", name)
+		}
+	}
+}
+
+func TestCompactMaintenanceRejectsSiblingFIFO(t *testing.T) {
+	store := compactAtomicStartStore(t, initSnapshotRepo(t), "interrupted")
+	sibling := filepath.Join(filepath.Dir(store.Dir), "sibling")
+	inspectNoError(t, os.MkdirAll(store.Dir, 0o755))
+	inspectNoError(t, os.Mkdir(sibling, 0o755))
+	inspectNoError(t, unix.Mkfifo(filepath.Join(sibling, "review-state.json"), 0o600))
+	got, err := CompactMaintenance(t.Context(), store.repo, "interrupted", "", func(context.Context, string) error { return nil })
+	if err != nil || got.Operation != "none" || got.Binding != "" {
+		t.Fatalf("result=%+v err=%v", got, err)
 	}
 }
 

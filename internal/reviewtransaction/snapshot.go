@@ -424,8 +424,20 @@ func (builder SnapshotBuilder) BuildCorrectedCandidate(ctx context.Context, init
 
 // ValidateLiveSnapshot proves that a frozen snapshot still describes its exact live target.
 func (builder SnapshotBuilder) ValidateLiveSnapshot(ctx context.Context, expected Snapshot) error {
+	live, changed, err := builder.compareLiveSnapshot(ctx, expected)
+	if err != nil {
+		return err
+	}
+	if changed {
+		return fmt.Errorf("live repository snapshot no longer matches frozen target: expected %s, got %s", expected.Identity, live.Identity)
+	}
+	return nil
+}
+
+// A failed validation or rebuild is never evidence of drift.
+func (builder SnapshotBuilder) compareLiveSnapshot(ctx context.Context, expected Snapshot) (Snapshot, bool, error) {
 	if err := builder.ValidateEvidence(ctx, expected); err != nil {
-		return fmt.Errorf("validate frozen snapshot Git evidence: %w", err)
+		return Snapshot{}, false, fmt.Errorf("validate frozen snapshot Git evidence: %w", err)
 	}
 	target := Target{
 		Kind: expected.Kind, Projection: expected.Projection,
@@ -437,21 +449,18 @@ func (builder SnapshotBuilder) ValidateLiveSnapshot(ctx context.Context, expecte
 	case TargetBaseDiff, TargetBaseWorkspaceOverlay, TargetFixDiff:
 		target.BaseRef = expected.BaseTree
 	default:
-		return fmt.Errorf("unsupported live snapshot target kind %q", expected.Kind)
+		return Snapshot{}, false, fmt.Errorf("unsupported live snapshot target kind %q", expected.Kind)
 	}
 	live, err := builder.BuildStoredSnapshot(ctx, target)
 	if err != nil {
-		return fmt.Errorf("rebuild live snapshot target: %w", err)
+		return Snapshot{}, false, fmt.Errorf("rebuild live snapshot target: %w", err)
 	}
 	// The live tree is freshly rebuilt, but reviewer representation is part of
 	// the frozen authority. Carry the validated expected interpretation across
 	// this content comparison instead of rejecting a legacy authority whose
 	// content still matches its live target exactly.
 	live.GeneratedPathInterpretation = expected.GeneratedPathInterpretation
-	if live.UnbornHead != expected.UnbornHead || !snapshotsEqual(live, expected) {
-		return fmt.Errorf("live repository snapshot no longer matches frozen target: expected %s, got %s", expected.Identity, live.Identity)
-	}
-	return nil
+	return live, live.UnbornHead != expected.UnbornHead || !snapshotsEqual(live, expected), nil
 }
 
 // CandidateLocationSupportsCausality reports whether a finding's location is

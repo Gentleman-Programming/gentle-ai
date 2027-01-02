@@ -180,7 +180,11 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 	switch adapter.SystemPromptStrategy() {
 	case model.StrategyMarkdownSections:
 		promptPath := adapter.SystemPromptFile(homeDir)
-		existing, err := readFileOrEmpty(promptPath)
+		writePath, err := filemerge.ResolveManagedPath(homeDir, promptPath)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		existing, err := readFileOrEmpty(writePath)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -198,7 +202,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 
 		updated := filemerge.InjectMarkdownSection(healed, "persona", content)
 
-		writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+		writeResult, err := filemerge.WriteFileAtomic(writePath, []byte(updated), 0o644)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -228,7 +232,11 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		}
 
 		if adapter.Agent() == model.AgentOpenCode {
-			existing, err := readFileOrEmpty(promptPath)
+			writePath, err := filemerge.ResolveManagedPath(homeDir, promptPath)
+			if err != nil {
+				return InjectionResult{}, err
+			}
+			existing, err := readFileOrEmpty(writePath)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -249,7 +257,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 			healed = filemerge.StripLegacyATLBlock(healed)
 			updated := filemerge.InjectMarkdownSection(healed, "persona", content)
 
-			writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+			writeResult, err := filemerge.WriteFileAtomic(writePath, []byte(updated), 0o644)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -265,7 +273,11 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		// uninstall can replace or remove exactly the managed persona content
 		// (issue #981). This mirrors the OpenCode handling above.
 		if adapter.Agent() == model.AgentCodex {
-			existing, err := readFileOrEmpty(promptPath)
+			writePath, err := filemerge.ResolveManagedPath(homeDir, promptPath)
+			if err != nil {
+				return InjectionResult{}, err
+			}
+			existing, err := readFileOrEmpty(writePath)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -274,7 +286,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 			healed = filemerge.StripLegacyATLBlock(healed)
 			updated := injectPersonaBeforeManagedSections(healed, content)
 
-			writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+			writeResult, err := filemerge.WriteFileAtomic(writePath, []byte(updated), 0o644)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -382,7 +394,11 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 	case model.StrategyAppendToFile:
 		promptPath := adapter.SystemPromptFile(homeDir)
 
-		existing, err := readFileOrEmpty(promptPath)
+		writePath, err := filemerge.ResolveManagedPath(homeDir, promptPath)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		existing, err := readFileOrEmpty(writePath)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -394,7 +410,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		healed = filemerge.StripLegacyATLBlock(healed)
 		updated := filemerge.InjectMarkdownSection(healed, "persona", content)
 
-		writeResult, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+		writeResult, err := filemerge.WriteFileAtomic(writePath, []byte(updated), 0o644)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -454,6 +470,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		if adapter.Agent() == model.AgentOpenCode && selectedSettingsPath != "" {
 			settingsPath = selectedSettingsPath
 		}
+		settingsTarget := managedSettingsTarget(homeDir, settingsPath, adapter.Agent())
 		if settingsPath != "" {
 			if isGentlemanConversationPersona(persona) {
 				if !syncManaged {
@@ -461,7 +478,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 					if adapter.Agent() == model.AgentKilocode {
 						overlay, managedAgentNames = kilocodeAgentOverlayJSON, nil
 					}
-					agentResult, err := mergeJSONFile(settingsPath, overlay, adapter.Agent() == model.AgentOpenCode, managedAgentNames...)
+					agentResult, err := mergeJSONFile(settingsPath, settingsTarget, overlay, adapter.Agent() == model.AgentOpenCode, managedAgentNames...)
 					if err != nil {
 						return InjectionResult{}, err
 					}
@@ -469,7 +486,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 					files = append(files, settingsPath)
 				}
 				if syncManaged && adapter.Agent() == model.AgentOpenCode {
-					cleanupResult, err := removeJSONAgentTools(settingsPath, "gentleman")
+					cleanupResult, err := removeJSONAgentTools(settingsTarget, "gentleman")
 					if err != nil {
 						return InjectionResult{}, fmt.Errorf("clean stale gentleman tools from settings: %w", err)
 					}
@@ -482,7 +499,7 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 				// Non-gentleman: remove any residual agent.gentleman key left by a
 				// previous gentleman install. Only the "gentleman" sub-key is removed
 				// from within "agent" — other user-defined agents are preserved.
-				removed, err := removeJSONNestedSubKey(settingsPath, "agent", "gentleman", adapter.Agent() == model.AgentOpenCode)
+				removed, err := removeJSONNestedSubKey(settingsTarget, "agent", "gentleman", adapter.Agent() == model.AgentOpenCode)
 				if err != nil {
 					return InjectionResult{}, fmt.Errorf("clean agent.gentleman from settings: %w", err)
 				}
@@ -514,15 +531,16 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 		if adapter.Agent() == model.AgentOpenCode && selectedSettingsPath != "" {
 			settingsPath = selectedSettingsPath
 		}
+		settingsTarget := managedSettingsTarget(homeDir, settingsPath, adapter.Agent())
 		if selectedStyle && settingsPath != "" {
-			settingsResult, err := mergeJSONFile(settingsPath, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
+			settingsResult, err := mergeJSONFile(settingsPath, settingsTarget, outputStyleOverlayJSON(style.Name), adapter.Agent() == model.AgentOpenCode)
 			if err != nil {
 				return InjectionResult{}, err
 			}
 			changed = changed || settingsResult.Changed
 			files = append(files, settingsPath)
 		} else if settingsPath != "" {
-			removed, err := removeJSONKeyIfValue(settingsPath, "outputStyle", "Gentleman")
+			removed, err := removeJSONKeyIfValue(settingsTarget, "outputStyle", "Gentleman")
 			if err != nil {
 				return InjectionResult{}, fmt.Errorf("clean outputStyle from settings: %w", err)
 			}
@@ -545,6 +563,15 @@ func injectInternal(homeDir string, adapter agents.Adapter, persona model.Person
 	}
 
 	return InjectionResult{Changed: changed, Files: files}, nil
+}
+
+// managedSettingsTarget follows a dotfiles-managed settings link. OpenCode
+// settings keep refusing links: their writers own that decision.
+func managedSettingsTarget(homeDir, settingsPath string, agent model.AgentID) string {
+	if settingsPath == "" || agent == model.AgentOpenCode {
+		return settingsPath
+	}
+	return filemerge.ManagedTarget(homeDir, settingsPath)
 }
 
 func validateOpenClawWorkspacePath(workspaceDir string, adapter agents.Adapter) error {
@@ -724,11 +751,12 @@ func gentlemanPersonaContent(agent model.AgentID) string {
 	}
 }
 
-// mergeJSONFile merges overlay into the settings at path. OpenCode settings
+// mergeJSONFile merges overlay into target, the file the configured settings
+// path resolves to; path alone selects the document format. OpenCode settings
 // keep comments outside touched values and refuse lossy rewrites; every other
 // agent keeps the shared merge, which normalizes the document to strict JSON.
-func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames ...string) (filemerge.WriteResult, error) {
-	baseJSON, err := osReadFile(path)
+func mergeJSONFile(path, target string, overlay []byte, openCode bool, managedAgentNames ...string) (filemerge.WriteResult, error) {
+	baseJSON, err := osReadFile(target)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -743,7 +771,7 @@ func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames
 		if err != nil {
 			return filemerge.WriteResult{}, err
 		}
-		return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+		return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 	}
 	if len(managedAgentNames) > 0 {
 		cleaned, cleanErr := filemerge.RemoveJSONAgentTools(baseJSON, managedAgentNames...)
@@ -770,7 +798,7 @@ func mergeJSONFile(path string, overlay []byte, openCode bool, managedAgentNames
 		return filemerge.WriteResult{}, err
 	}
 
-	return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+	return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 }
 
 func removeJSONAgentTools(path string, names ...string) (filemerge.WriteResult, error) {

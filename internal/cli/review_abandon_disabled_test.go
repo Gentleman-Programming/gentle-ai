@@ -40,6 +40,31 @@ func pristineReviewingCLIFixture(t *testing.T, repo string) (revision, snapshotI
 	return record.Revision, record.State.InitialSnapshot.Identity
 }
 
+func TestReviewAbandonTechnical(t *testing.T) {
+	reviewEnabledHome(t)
+	repo := initReviewCLIRepo(t)
+	revision, snapshot := pristineReviewingCLIFixture(t, repo)
+	const lineage = "abandon-stale-reviewing"
+	args := []string{"abandon", "--technical", "--cwd", repo, "--lineage", lineage, "--expected-revision", revision}
+	var out bytes.Buffer
+	for _, extra := range []string{"--reason=operator_disposition", "--actor=", "--maintainer-authorization=token"} {
+		if err := RunReview(append(args, extra), &out); err == nil || !strings.Contains(err.Error(), "cannot combine") || out.Len() != 0 {
+			t.Fatalf("mixed %s: %v, %s", extra, err, &out)
+		}
+	}
+	if err := RunReview(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	var result ReviewAbandonResult
+	decodeStrictReviewJSON(t, out.Bytes(), &result)
+	proof := result.Record.Abandonment
+	if result.Operation != "review/abandon" || result.Record.Status != reviewtransaction.CompactReclaimCommitted ||
+		proof == nil || proof.Schema != "gentle-ai.review-pristine-maintenance/v1" || proof.LineageID != lineage ||
+		proof.Revision != revision || proof.SnapshotIdentity != snapshot || proof.AuthorizationBinding != "" {
+		t.Fatalf("technical audit: %+v", result)
+	}
+}
+
 func abandonBindingFromInventory(t *testing.T, repo, lineage, revision, snapshotIdentity, actor, reason string) string {
 	t.Helper()
 	report, err := reviewtransaction.InventoryAuthority(context.Background(), repo)
@@ -82,6 +107,10 @@ func TestReviewAbandonSucceedsWhileKillSwitchDisabled(t *testing.T) {
 	disableReviewForClone(t, repo)
 
 	var output bytes.Buffer
+	var disabled *reviewtransaction.RDDDisabledError
+	if err := RunReview([]string{"abandon", "--technical", "--cwd", repo, "--lineage", "abandon-stale-reviewing", "--expected-revision", revision}, &output); !errors.As(err, &disabled) || output.Len() != 0 {
+		t.Fatalf("technical abandonment while disabled: %v, %s", err, &output)
+	}
 	if err := RunReview(staleReviewingAbandonArgs(repo, revision, staleReviewingAbandonBinding(t, repo, revision, snapshotIdentity)), &output); err != nil {
 		t.Fatalf("review abandon while the kill switch is off: %v\n%s", err, output.String())
 	}

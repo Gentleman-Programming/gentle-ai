@@ -29,7 +29,9 @@ Pi never reconstructs lineage, target, revision, repository context, lens, order
 
 ## Start without asking and forecast
 
-While review is enabled, never ask whether to review a candidate: call the offered START and the review starts, in child sessions and headless runs too. When the user leaves this candidate unreviewed, obey and do not start it. That is candidate-scoped and is not the kill switch. Destructive or maintenance authorizations (reset, recover, abandon) still ask.
+While review is enabled, never ask whether to review a candidate: call the offered START and the review starts, in child sessions and headless runs too. When the user leaves this candidate unreviewed, obey and do not start it. That is candidate-scoped and is not the kill switch.
+
+Without prompting, perform technical reset, recover or abandon only when the bound facade offers that exact operation. Only a stale, untouched review in its owning worktree qualifies for technical abandonment. On older hosts without that offer, stop; never substitute a shell command. Report the audit or refusal. Maintenance never approves a candidate or dismisses findings. Manual disposition and irreversible `review store-reset` require explicit user authorization.
 
 The first capture of a materialize slot or group runs no models. Relay its `cost_forecast` in the user's language, preserving all fields, including `transport`, `model_runs` and the selected `lenses`, then resubmit the same exact binding with `reviewerRunAcknowledged: true` without waiting for an answer. If issued, set `reviewerForecastId` to the current `cost_forecast.forecast_id`; omit `reviewerForecastId` when no ID is issued. Review any replacement forecast before accepting it and never reuse a previous ID.
 

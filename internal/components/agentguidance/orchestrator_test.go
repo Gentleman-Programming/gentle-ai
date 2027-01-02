@@ -491,6 +491,27 @@ func TestRenderOrchestratorKiloRoutesToNativeDelegation(t *testing.T) {
 	}
 }
 
+func TestOpenCodeODDHandoffGuidance(t *testing.T) {
+	t.Parallel()
+	opencode, err := RenderOrchestrator(model.AgentOpenCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kilo, err := RenderOrchestrator(model.AgentKilocode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hint := range []string{
+		"first line `ODD role: odd-worker`", "including parallel writers", "`Spec: odd/tasks/search.md, T2, S1-S3`",
+		"one per line under `## Allowed edit surfaces`", "Do not mark command-only workers or explorers",
+		"`gentle-ai-verify`, provide the spec line or a high-risk item such as `Risk: item 3`",
+	} {
+		if !strings.Contains(opencode, hint) || strings.Contains(kilo, hint) {
+			t.Errorf("expected handoff guidance only in OpenCode: %q", hint)
+		}
+	}
+}
+
 func TestReplaceKiloNativeDelegationRouteFailsClosed(t *testing.T) {
 	t.Parallel()
 

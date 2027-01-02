@@ -311,7 +311,7 @@ func TestUnquotableHomeIsRefusedForCodexAndWithALedger(t *testing.T) {
 
 func TestOrchestratorCoreTransactionReportsRetiredModule(t *testing.T) {
 	f := newCoreTransactionFixture(t)
-	result, err := commitOrchestratorCoreAt(f.configDir, f.corePath, f.merge, f.bundle.modules)
+	result, err := commitOrchestratorCoreAt(f.configDir, f.configDir, f.corePath, f.merge, f.bundle.modules)
 	if err != nil || !slices.Contains(result.Files, f.unusedPath) {
 		t.Fatalf("commit = %+v, %v; want the retired %s reported", result, err, f.unusedPath)
 	}
@@ -351,7 +351,7 @@ func TestReviewModuleUpgradesInstallationWithoutIt(t *testing.T) {
 					t.Fatal(err)
 				}
 				older := func(existing string) string { return injectOrchestratorSection(existing, monolith) }
-				if _, err := commitOrchestratorCoreAt(filepath.Dir(corePath), corePath, older, buildTestModules(t, model.AgentCodex).modules[1:]); err != nil {
+				if _, err := commitOrchestratorCoreAt(filepath.Dir(corePath), filepath.Dir(corePath), corePath, older, buildTestModules(t, model.AgentCodex).modules[1:]); err != nil {
 					t.Fatal(err)
 				}
 				review := filepath.Join(moduleDir, "orchestrator-verification.md")

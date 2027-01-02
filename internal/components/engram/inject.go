@@ -872,7 +872,14 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		if settingsPath == "" {
 			break
 		}
-		overlay := engramOverlayJSON(adapter.Agent(), stableEngramCommandForMergedConfig(settingsPath, adapter.Agent()))
+		settingsTarget := settingsPath
+		if adapter.Agent() != model.AgentOpenCode {
+			var err error
+			if settingsTarget, err = filemerge.ResolveManagedPath(configHomeDir, settingsPath); err != nil {
+				return InjectionResult{}, err
+			}
+		}
+		overlay := engramOverlayJSON(adapter.Agent(), stableEngramCommandForMergedConfig(settingsTarget, adapter.Agent()))
 		if adapter.Agent() == model.AgentOpenCode {
 			var err error
 			overlay, err = openCodeEngramOverlay(settingsPath)
@@ -880,7 +887,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 				return InjectionResult{}, err
 			}
 		}
-		settingsWrite, err := mergeJSONFile(settingsPath, overlay)
+		settingsWrite, err := mergeJSONFile(settingsPath, settingsTarget, overlay)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -892,7 +899,6 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		if mcpPath == "" {
 			break
 		}
-		engramCommand := stableEngramCommandForMergedConfig(mcpPath, adapter.Agent())
 		if adapter.Agent() == model.AgentAntigravity {
 			// #797: Engram registration for Antigravity is plugin-owned only.
 			// The global ~/.gemini/config/mcp_config.json is shared with
@@ -912,6 +918,11 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			break
 		}
 
+		mcpTarget, err := filemerge.ResolveManagedPath(configHomeDir, mcpPath)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		engramCommand := stableEngramCommandForMergedConfig(mcpTarget, adapter.Agent())
 		var overlay []byte
 		if adapter.Agent() == model.AgentVSCodeCopilot {
 			overlay = vsCodeEngramOverlayJSON(engramCommand)
@@ -919,7 +930,7 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			overlay = engramOverlayJSON(adapter.Agent(), engramCommand)
 		}
 
-		mcpWrite, err := mergeJSONFile(mcpPath, overlay)
+		mcpWrite, err := mergeJSONFile(mcpPath, mcpTarget, overlay)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -930,13 +941,17 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		// Hermes: upsert the engram MCP server block under mcp_servers: in
 		// ~/.hermes/config.yaml via the comment-preserving YAML string helpers.
 		configPath := adapter.MCPConfigPath(configHomeDir, "engram")
-		existing, readErr := readFileOrEmpty(configPath)
+		configTarget, err := filemerge.ResolveManagedPath(configHomeDir, configPath)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		existing, readErr := readFileOrEmpty(configTarget)
 		if readErr != nil {
 			return InjectionResult{}, readErr
 		}
-		engramCmd := stableEngramCommandForMergedConfig(configPath, adapter.Agent())
+		engramCmd := stableEngramCommandForMergedConfig(configTarget, adapter.Agent())
 		updated := filemerge.UpsertHermesEngramBlock(existing, engramCmd)
-		yamlWrite, writeErr := filemerge.WriteFileAtomic(configPath, []byte(updated), 0o644)
+		yamlWrite, writeErr := filemerge.WriteFileAtomic(configTarget, []byte(updated), 0o644)
 		if writeErr != nil {
 			return InjectionResult{}, fmt.Errorf("write Hermes engram YAML %q: %w", configPath, writeErr)
 		}
@@ -987,7 +1002,11 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		//        model_instructions_file / experimental_compact_prompt_file
 		//        [features] / [agents]
 		//        [mcp_servers.engram]
-		existing, err := readFileOrEmpty(configPath)
+		configTarget, err := filemerge.ResolveManagedPath(configHomeDir, configPath)
+		if err != nil {
+			return InjectionResult{}, err
+		}
+		existing, err := readFileOrEmpty(configTarget)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -1033,10 +1052,10 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 		}
 
 		// Step 3 — [mcp_servers.engram] block (always last; strip+re-append at EOF).
-		engramCmd := stableEngramCommandForMergedConfig(configPath, adapter.Agent())
+		engramCmd := stableEngramCommandForMergedConfig(configTarget, adapter.Agent())
 		withMCP := filemerge.UpsertCodexEngramBlock(withCompact, engramCmd)
 
-		tomlWrite, err := filemerge.WriteFileAtomic(configPath, []byte(withMCP), 0o644)
+		tomlWrite, err := filemerge.WriteFileAtomic(configTarget, []byte(withMCP), 0o644)
 		if err != nil {
 			return InjectionResult{}, err
 		}
@@ -1055,14 +1074,18 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			promptPath := adapter.SystemPromptFile(promptDir)
 			protocolContent := protocolFor(adapter.Agent(), opts)
 
-			existing, err := readFileOrEmpty(promptPath)
+			promptTarget, err := filemerge.ResolveManagedPath(promptDir, promptPath)
+			if err != nil {
+				return InjectionResult{}, err
+			}
+			existing, err := readFileOrEmpty(promptTarget)
 			if err != nil {
 				return InjectionResult{}, err
 			}
 
 			updated := filemerge.InjectMarkdownSection(existing, "engram-protocol", protocolContent)
 
-			mdWrite, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+			mdWrite, err := filemerge.WriteFileAtomic(promptTarget, []byte(updated), 0o644)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -1093,14 +1116,18 @@ func injectWithOptions(configHomeDir, promptDir string, adapter agents.Adapter, 
 			promptPath := adapter.SystemPromptFile(promptDir)
 			protocolContent := protocolFor(adapter.Agent(), opts)
 
-			existing, err := readFileOrEmpty(promptPath)
+			promptTarget, err := filemerge.ResolveManagedPath(promptDir, promptPath)
+			if err != nil {
+				return InjectionResult{}, err
+			}
+			existing, err := readFileOrEmpty(promptTarget)
 			if err != nil {
 				return InjectionResult{}, err
 			}
 
 			updated := filemerge.InjectMarkdownSection(existing, "engram-protocol", protocolContent)
 
-			mdWrite, err := filemerge.WriteFileAtomic(promptPath, []byte(updated), 0o644)
+			mdWrite, err := filemerge.WriteFileAtomic(promptTarget, []byte(updated), 0o644)
 			if err != nil {
 				return InjectionResult{}, err
 			}
@@ -1332,8 +1359,10 @@ func writeCodexInstructionFiles(homeDir string) (instructionsPath, compactPath s
 	return instructionsPath, compactPath, changed, files, nil
 }
 
-func mergeJSONFile(path string, overlay []byte) (filemerge.WriteResult, error) {
-	baseJSON, err := osReadFile(path)
+// mergeJSONFile merges overlay into target, the file path resolves to. The
+// configured path, not the link target, selects the document format.
+func mergeJSONFile(path, target string, overlay []byte) (filemerge.WriteResult, error) {
+	baseJSON, err := osReadFile(target)
 	if err != nil {
 		return filemerge.WriteResult{}, err
 	}
@@ -1343,7 +1372,7 @@ func mergeJSONFile(path string, overlay []byte) (filemerge.WriteResult, error) {
 		return filemerge.WriteResult{}, err
 	}
 
-	return filemerge.WriteFileAtomic(path, merged, filemerge.ExistingFileMode(path, 0o644))
+	return filemerge.WriteFileAtomic(target, merged, filemerge.ExistingFileMode(target, 0o644))
 }
 
 var osReadFile = func(path string) ([]byte, error) {
