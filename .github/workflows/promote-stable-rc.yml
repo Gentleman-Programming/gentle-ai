@@ -80,7 +80,7 @@ jobs:
       - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
         with:
-          version: v2.15.2
+          version: v2.20.7
           install-only: true
       # The provenance hook binds its manifest to GITHUB_REF_NAME and GITHUB_SHA.
       # Under workflow_dispatch those name this run on main, not the promoted
@@ -222,7 +222,7 @@ jobs:
         if: steps.tag.outputs.publish == 'true'
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
         with:
-          version: v2.15.2
+          version: v2.20.7
           install-only: true
       # Same identity shadowing as the preflight plan: the provenance manifest
       # must name the stable tag and the promoted source commit.
