@@ -5,8 +5,11 @@ package shellinstaller
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -291,5 +294,240 @@ func TestUserPostNativeReadbackVerifiesReusedMainSelection(t *testing.T) {
 	want := userMainSDKSelectedAction + "|/stage|/final|/stage/prefix|/stage/agent|main-sha"
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("reused Main SDK readback = %q, want [%q]", calls, want)
+	}
+}
+
+// A reused-SDK update verifies the recorded settings against the current
+// two-element npmCommand. Installations recorded before #6528 still carry the
+// four-element command with the managed prefix; just before the readback the
+// flow migrates exactly that value: the staged agent for Separate and the
+// selected live Shared agent for Agent and Shared, after the fresh selection
+// confirmation and any agent preimage and rollback image were recorded. Every
+// other value stays untouched so the provisioner verify keeps refusing it.
+func TestUserMigrateReusedSDKNpmCommand(t *testing.T) {
+	settingsJSON := func(finalPrefix string, command []string) string {
+		encoded, err := json.MarshalIndent(map[string]any{
+			"packages":   []string{filepath.Join(finalPrefix, "lib/node_modules/gentle-pi")},
+			"npmCommand": command,
+		}, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(append(encoded, '\n'))
+	}
+	assertMigrated := func(name, path, finalPrefix string, current []string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: settings missing after migration: %v", name, err)
+		}
+		var got struct {
+			Packages   []string `json:"packages"`
+			NpmCommand []string `json:"npmCommand"`
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatalf("%s: settings are not valid JSON: %v", name, err)
+		}
+		if len(got.NpmCommand) != 2 || got.NpmCommand[0] != current[0] || got.NpmCommand[1] != current[1] {
+			t.Fatalf("%s: legacy npmCommand was not migrated: %v", name, got.NpmCommand)
+		}
+		if len(got.Packages) != 1 || got.Packages[0] != filepath.Join(finalPrefix, "lib/node_modules/gentle-pi") {
+			t.Fatalf("%s: migration changed packages: %v", name, got.Packages)
+		}
+	}
+	scope := userReuseSDKScope(t)
+	parent := userUnixTempRoot(t)
+	destination := filepath.Join(parent, "install")
+	sharedAgent, sharedPrefix := filepath.Join(parent, "shared", "agent"), filepath.Join(parent, "shared", "prefix")
+	separatePrefix := filepath.Join(destination, "prefix")
+	// Separate: the staged agent is the file the readback verifies; the
+	// published destination keeps its recorded bytes until publication.
+	current, legacy := userUnixNpmCommands(destination, separatePrefix)
+	recorded := settingsJSON(separatePrefix, legacy)
+	staged := filepath.Join(parent, "stage", "installed", "agent", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(staged), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte(recorded), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := userMigrateReusedSDKNpmCommand(filepath.Dir(staged), separatePrefix, destination, scope); err != nil {
+		t.Fatalf("separate: migration failed: %v", err)
+	}
+	assertMigrated("separate", staged, separatePrefix, current)
+	if _, err := os.Lstat(filepath.Join(destination, "agent", "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("separate: migration must only rewrite the staged agent, destination changed: %v", err)
+	}
+	// Agent: the selected live Shared agent is the verified file.
+	if err := os.MkdirAll(sharedAgent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	currentAgent, legacyAgent := userUnixNpmCommands(destination, separatePrefix)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(settingsJSON(separatePrefix, legacyAgent)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, separatePrefix, destination, scope); err != nil {
+		t.Fatalf("agent: migration failed: %v", err)
+	}
+	assertMigrated("agent", filepath.Join(sharedAgent, "settings.json"), separatePrefix, currentAgent)
+	// Shared: the live Shared agent uses the Shared prefix.
+	currentShared, legacyShared := userUnixNpmCommands(destination, sharedPrefix)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(settingsJSON(sharedPrefix, legacyShared)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
+		t.Fatalf("shared: migration failed: %v", err)
+	}
+	assertMigrated("shared", filepath.Join(sharedAgent, "settings.json"), sharedPrefix, currentShared)
+
+	// Shared records the restore closure; a failed Shared update restores the
+	// original bytes before publication commits.
+	legacyBytes := settingsJSON(sharedPrefix, legacyShared)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(legacyBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope)
+	if err != nil || restore == nil {
+		t.Fatalf("shared: migration must return a restore closure: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(data) == legacyBytes {
+		t.Fatalf("shared: settings were not migrated before restore: %v", err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("shared: restore failed: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(data) != legacyBytes {
+		t.Fatalf("shared: restore did not return the recorded bytes: %v", err)
+	}
+	// A foreign prefix and a scope that rebuilds the SDK stay untouched.
+	foreign := []string{legacyShared[0], legacyShared[1], "--prefix", filepath.Join(parent, "foreign")}
+	foreignBytes := settingsJSON(sharedPrefix, foreign)
+	if err := os.WriteFile(filepath.Join(sharedAgent, "settings.json"), []byte(foreignBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, scope); err != nil {
+		t.Fatalf("foreign prefix: migration failed: %v", err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {
+		t.Fatalf("foreign prefix settings must stay untouched: %v", err)
+	}
+	rebuild, err := userInstallScopeOf(UserInstallRequest{Scope: UserComponentSDK})
+	if err != nil || rebuild.reused[UserComponentSDK] {
+		t.Fatalf("requested SDK must not be reused: %+v %v", rebuild, err)
+	}
+	if _, err := userMigrateReusedSDKNpmCommand(sharedAgent, sharedPrefix, destination, rebuild); err != nil {
+		t.Fatalf("rebuild scope: migration failed: %v", err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(sharedAgent, "settings.json")); err != nil || string(kept) != foreignBytes {
+		t.Fatalf("non-reused SDK settings must stay untouched: %v", err)
+	}
+}
+
+// An interrupted migration that left its own sibling is recovered: the
+// sibling is recognized as this migration's output and replaced, while an
+// unrecognized entry is refused with its path and left untouched.
+func TestUserMigrateLegacyNpmCommandRecoversInterruptedSibling(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userUnixNpmCommands(root, filepath.Join(root, "prefix"))
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	migrated, ok := userMigratedSettings(original, current, legacy)
+	if !ok {
+		t.Fatal("fixture did not migrate")
+	}
+	sibling := settings + ".gentle-npm-command"
+	if err := os.WriteFile(sibling, migrated, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err != nil || restore == nil {
+		t.Fatalf("recognized interrupted sibling must be recovered: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("recovered sibling was left behind: %v", err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || !bytes.Equal(data, migrated) {
+		t.Fatalf("settings were not migrated after recovery: %v", err)
+	}
+}
+
+func TestUserMigrateLegacyNpmCommandRefusesUnrecognizedSibling(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userUnixNpmCommands(root, filepath.Join(root, "prefix"))
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sibling := settings + ".gentle-npm-command"
+	foreign := []byte("another writer\n")
+	if err := os.WriteFile(sibling, foreign, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err == nil || restore != nil || !strings.Contains(err.Error(), sibling) {
+		t.Fatalf("unrecognized sibling must be refused with its path: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("settings changed despite refusal: %v", err)
+	}
+	if data, err := os.ReadFile(sibling); err != nil || !bytes.Equal(data, foreign) {
+		t.Fatalf("unrecognized sibling was modified: %v", err)
+	}
+}
+
+// A committed replacement whose directory sync fails still hands its restore
+// closure to the caller so a Shared update can undo it before publication.
+func TestUserMigrateLegacyNpmCommandKeepsRestoreAfterCommittedSyncFailure(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	current, legacy := userUnixNpmCommands(root, filepath.Join(root, "prefix"))
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	original, err := json.Marshal(map[string]any{
+		"packages":   []string{"npm:gentle-pi"},
+		"npmCommand": legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = append(original, '\n')
+	if err := os.WriteFile(settings, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := userMigrateDirectorySync
+	t.Cleanup(func() { userMigrateDirectorySync = previous })
+	failures := 1
+	userMigrateDirectorySync = func(path string) error {
+		if failures > 0 {
+			failures--
+			return errors.New("injected directory sync failure")
+		}
+		return previous(path)
+	}
+	restore, err := userMigrateLegacyNpmCommand(settings, current, legacy)
+	if err == nil || restore == nil {
+		t.Fatalf("committed replacement with sync failure must keep restoration: restorePresent=%v err=%v", restore != nil, err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("restore after committed sync failure: %v", err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("restore did not return the recorded bytes: %v", err)
 	}
 }

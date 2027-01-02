@@ -159,7 +159,7 @@ func TestShellInstallReviewSharedPreviewReachable(t *testing.T) {
 		t.Fatalf("review changed the actual shared preview: %v", err)
 	}
 	for _, disclosure := range []string{"settings.json", "packages before:", "packages after:", "npmCommand after:",
-		"runtime/node/bin/node", "npm-cli.js", "--prefix", "preimages can overwrite later changes", "not uninstall or target deletion"} {
+		"runtime/node/bin/node", "npm-cli.js", "preimages can overwrite later changes", "not uninstall or target deletion"} {
 		if !strings.Contains(preview, disclosure) {
 			t.Fatalf("fixture lacks disclosure %q", disclosure)
 		}

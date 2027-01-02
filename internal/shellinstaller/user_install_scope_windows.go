@@ -129,6 +129,15 @@ func userWindowsReuseComponents(ctx context.Context, stage, backup string, insta
 				return fmt.Errorf("SDK Main archive reuse: %w", err)
 			}
 		}
+		// Pre-#6528 installations record the managed prefix inside
+		// settings.npmCommand, and the published verify of a reused SDK expects
+		// the current two-element command. The staged agent settings migrate
+		// exactly that legacy value before publication; any other value stays
+		// untouched so verify keeps refusing it.
+		current, legacy := userWindowsNpmCommands(req.Destination)
+		if _, err := userMigrateLegacyNpmCommand(filepath.Join(stage, "agent", "settings.json"), current, legacy); err != nil {
+			return fmt.Errorf("legacy npmCommand migration: %w", err)
+		}
 	}
 	return userWindowsReuseRetainedArchives(backup, stage, scope, goReuse)
 }

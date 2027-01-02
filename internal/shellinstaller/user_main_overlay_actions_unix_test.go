@@ -43,7 +43,6 @@ func userUnixOverlayFixture(t *testing.T) (string, userManifest) {
 		"npmCommand": []string{
 			filepath.Join(root, "runtime/node/bin/node"),
 			filepath.Join(root, "runtime/node/lib/node_modules/npm/bin/npm-cli.js"),
-			"--prefix", filepath.Join(root, "prefix"),
 		},
 	}
 	encoded, err := json.MarshalIndent(settings, "", "  ")

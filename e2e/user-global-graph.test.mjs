@@ -14,15 +14,15 @@ import { projectGlobalGraph } from '../scripts/user-global-graph.mjs';
 const helperSource = fs.readFileSync(new URL('../scripts/provision-gentle-shell-private-global.mjs', import.meta.url), 'utf8');
 const comparison = helperSource.slice(helperSource.indexOf('    const selectedPackageRoot ='),
   helperSource.lastIndexOf('\n  }\n  if (!read(lockPath)'));
-async function compareGraph(observed, expected, lock, retainedPaths) {
+async function compareGraph(observed, expected, lock, retainedPaths, npmCommand) {
   const root = fileURLToPath(new URL('../scripts/', import.meta.url));
   const finalPrefix = '/fixture/prefix', finalRoot = '/fixture/root', packageRoot = '/fixture/prefix/lib/node_modules/gentle-pi';
   const witness = Buffer.from(`${JSON.stringify(expected)}\n`);
   const context = vm.createContext({
     root, finalPrefix, finalRoot, packageRoot, path, pathToFileURL, Buffer, verifyingSelectedSDK: false,
     observed, lock, retained: { paths: retainedPaths }, preparing: false,
-    settings: { packages: [packageRoot], npmCommand: [path.join(finalRoot, 'runtime/node/bin/node'),
-      path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js'), '--prefix', finalPrefix] },
+    settings: { packages: [packageRoot], npmCommand: npmCommand ?? [path.join(finalRoot, 'runtime/node/bin/node'),
+      path.join(finalRoot, 'runtime/node/lib/node_modules/npm/bin/npm-cli.js')] },
     graphPath: '/fixture/graph.json',
     read: name => { assert.equal(name, '/fixture/graph.json'); return witness; },
     writeExclusive: () => { assert.fail('verification must not rewrite the graph witness'); },
@@ -66,6 +66,13 @@ for (const profile of ['modern', 'prior']) {
     await compareGraph(actual, expected, lock, retained);
     assert.equal(JSON.stringify({ actual, expected, lock, retained }), preimage);
     await compareGraph(expected, expected, lock, retained);
+    // Pre-#6528 installations record the managed prefix inside npmCommand.
+    // Read-only verification still accepts exactly that legacy value, and any
+    // other command stays refused.
+    const command = [path.join('/fixture/root', 'runtime/node/bin/node'), path.join('/fixture/root', 'runtime/node/lib/node_modules/npm/bin/npm-cli.js')];
+    await compareGraph(actual, expected, lock, retained, [...command, '--prefix', '/fixture/prefix']);
+    await assert.rejects(compareGraph(actual, expected, lock, retained, [...command, '--prefix', '/fixture/foreign']), /selected settings bindings changed/);
+    await assert.rejects(compareGraph(actual, expected, lock, retained, [...command, '--prefix', '/fixture/prefix', '--global']), /selected settings bindings changed/);
     await assert.rejects(compareGraph(actual.slice(1), expected, lock, retained), /global graph changed/);
     const mutated = structuredClone(actual);
     mutated.at(-1).integrity = `sha512-${Buffer.alloc(64).toString('base64')}`;

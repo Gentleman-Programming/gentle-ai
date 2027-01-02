@@ -54,7 +54,7 @@ func PreviewUserInstall(req UserInstallRequest, inspected string) (string, error
 	rootJSON, _ := json.Marshal(packageRoot)
 	after, _ := json.Marshal(append(packages, rootJSON))
 	command, _ := json.Marshal([]string{filepath.Join(req.Destination, "runtime/node/bin/node"),
-		filepath.Join(req.Destination, "runtime/node/lib/node_modules/npm/bin/npm-cli.js"), "--prefix", req.SharedPrefix})
+		filepath.Join(req.Destination, "runtime/node/lib/node_modules/npm/bin/npm-cli.js")})
 	tools := fmt.Sprintf("Agent tools: new files %s and %s (pinned fd 10.5.0, ripgrep 15.2.0); existing fd/rg or an agent bin that is not an owned 0700/0755 directory refuse before changes.\n",
 		filepath.Join(req.SharedAgent, "bin/fd"), filepath.Join(req.SharedAgent, "bin/rg"))
 	return fmt.Sprintf("Shared settings: %s\npackages before: %s\npackages after: %s\nnpmCommand before: (absent)\nnpmCommand after: %s\n%s%s",

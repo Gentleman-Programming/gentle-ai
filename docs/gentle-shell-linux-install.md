@@ -98,9 +98,9 @@ Inspect prints the selected agent's `settings.json` path and **only** its `packa
 | Key | Before | After |
 | --- | --- | --- |
 | `packages` | Existing array, or absent | Existing entries plus `PREFIX/lib/node_modules/gentle-pi` |
-| `npmCommand` | Absent | `["TARGET/runtime/node/bin/node", "TARGET/runtime/node/lib/node_modules/npm/bin/npm-cli.js", "--prefix", "PREFIX"]` |
+| `npmCommand` | Absent | `["TARGET/runtime/node/bin/node", "TARGET/runtime/node/lib/node_modules/npm/bin/npm-cli.js"]` |
 
-`TARGET` and `PREFIX` above stand for your selected absolute paths, not literal settings values. The command uses pinned Node/npm. Other settings keys and existing package entries are preserved; foreign npm overrides or Gentle declarations refuse. Preview is disclosure, not authority or a backup; confirm only the exact fresh inspected selection.
+`TARGET` and `PREFIX` above stand for your selected absolute paths, not literal settings values. The command uses pinned Node/npm. Other settings keys and existing package entries are preserved; foreign npm overrides or Gentle declarations refuse. Existing installations that recorded the legacy four-element `npmCommand` with `--prefix` are accepted by read-only verification and migrated to the two-element command by the next reused-SDK update; any other command value refuses. Preview is disclosure, not authority or a backup; confirm only the exact fresh inspected selection.
 
 Shared also writes **two new files** into the selected agent: `AGENT/bin/fd` (fd 10.5.0) and `AGENT/bin/rg` (ripgrep 15.2.0), which stock Pi prefers over PATH. Personal tools are never replaced: an existing `fd` or `rg` (including links), or an `AGENT/bin` that is not an owned physical `0700`/`0755` directory, refuses at inspect and confirmation before any change. Both pinned archives are downloaded and verified in the private stage before the prefix or settings change.
 
