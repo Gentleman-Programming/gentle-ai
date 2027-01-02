@@ -1974,8 +1974,8 @@ func TestSnapshotIntendedQueriesUseConstantGitInvocations(t *testing.T) {
 	counts := map[string]int{}
 	originalCommand := gitCommandContext
 	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if len(args) > 3 {
-			counts[args[3]]++
+		if sub := gitSubcommandFromArgs(args); len(sub) > 0 {
+			counts[sub[0]]++
 		}
 		return originalCommand(ctx, name, args...)
 	}

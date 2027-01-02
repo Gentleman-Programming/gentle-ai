@@ -322,7 +322,7 @@ func resolveAuthoritativePublicationBase(ctx context.Context, repo string) (stri
 	if err != nil || !configured {
 		return "", "", "", baseRefTargetResolutionError("publication target remote is not configured; pass --base-ref <remote>/<branch>")
 	}
-	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--symref", remote, "HEAD")
+	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--upload-pack=git-upload-pack", "--symref", remote, "HEAD")
 	if err != nil {
 		return "", "", "", fmt.Errorf("query publication target default branch: %w", err)
 	}
@@ -435,7 +435,7 @@ func resolveAdvertisedSelector(ctx context.Context, repo, selector string, sourc
 			operationalErrors = append(operationalErrors, identityErr)
 			continue
 		}
-		remoteOutput, queryErr := runGit(ctx, repo, nil, nil, "ls-remote", "--heads", remote, branch)
+		remoteOutput, queryErr := runGit(ctx, repo, nil, nil, "ls-remote", "--upload-pack=git-upload-pack", "--heads", remote, branch)
 		if queryErr != nil {
 			if strings.Contains(selector, "/") {
 				return PrePRBoundarySelection{}, queryErr
@@ -473,7 +473,7 @@ func advertisedRemoteRef(ctx context.Context, repo, remote, ref, selector string
 	if err != nil {
 		return PrePRBoundarySelection{}, err
 	}
-	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--heads", remote, ref)
+	output, err := runGit(ctx, repo, nil, nil, "ls-remote", "--upload-pack=git-upload-pack", "--heads", remote, ref)
 	if err != nil {
 		return PrePRBoundarySelection{}, fmt.Errorf("query base remote %q: %w", remote, err)
 	}
@@ -497,15 +497,65 @@ func advertisedRemoteRef(ctx context.Context, repo, remote, ref, selector string
 	return PrePRBoundarySelection{Source: source, Selector: selector, Commit: fields[0], Remote: remote, RemoteRef: ref, RemoteIdentity: identity}, nil
 }
 
+// reviewRemoteURLAllowed reports whether a remote URL uses a transport that
+// cannot start a candidate-configured command during review remote queries.
+// The git:// transport runs core.gitProxy, and a helper transport (ext:: or
+// any <name>:: form) runs an external program, so neither is allowed. Plain
+// paths, file://, http(s)://, ssh:// and the scp-like [user@]host:path form
+// stay allowed; the user's SSH command is passed through by
+// remoteGitConfigIsolationArgs.
+func reviewRemoteURLAllowed(raw string) bool {
+	value := strings.TrimSpace(raw)
+	if value == "" || isGitRemoteHelperURL(value) {
+		return false
+	}
+	if strings.Contains(value, "://") {
+		parsed, err := url.Parse(value)
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(parsed.Scheme) {
+		case "http", "https", "ssh", "file":
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+// isGitRemoteHelperURL reports whether Git parses value as a helper transport
+// of the form <name>::<address>. Git scans a leading run of ASCII
+// alphanumerics plus '+', '-' and '.' (the first character must be
+// alphanumeric) and treats the URL as a helper only when that run is
+// immediately followed by "::". That rejects ext:: and arbitrary helper::
+// prefixes, while an IPv6 scp-like URL such as git@[2001:db8::1]:project.git
+// is not a helper: the run stops at '@' or '[' before the "::".
+func isGitRemoteHelperURL(value string) bool {
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		alphanumeric := ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
+		special := i > 0 && (ch == '+' || ch == '-' || ch == '.')
+		if alphanumeric || special {
+			continue
+		}
+		return strings.HasPrefix(value[i:], "::")
+	}
+	return false
+}
+
 func remoteRepositoryIdentity(ctx context.Context, repo, remote string) (string, error) {
 	output, err := runGit(ctx, repo, nil, nil, "config", "--get", "remote."+remote+".url")
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(string(output)) == "" {
+	value := strings.TrimSpace(string(output))
+	if value == "" {
 		return "", errors.New("publication remote URL is not configured")
 	}
-	return repositoryLocationIdentity(ctx, repo, strings.TrimSpace(string(output)))
+	if !reviewRemoteURLAllowed(value) {
+		return "", fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote) // refusal:by-design world-action: the operator must point the remote at an allowed transport; no review command can rewrite the candidate repository's remote URL
+	}
+	return repositoryLocationIdentity(ctx, repo, value)
 }
 
 func pushRepositoryIdentity(ctx context.Context, repo, remote string) (string, error) {
@@ -549,17 +599,26 @@ func publicationRemote(ctx context.Context, repo string) (string, bool, error) {
 	if branch != "" {
 		keys = append(keys, "branch."+branch+".remote")
 	}
+	remote := ""
 	for _, key := range keys {
 		output, err := runGit(ctx, repo, nil, nil, "config", "--get", key)
 		if err == nil && strings.TrimSpace(string(output)) != "" {
-			return strings.TrimSpace(string(output)), true, nil
+			remote = strings.TrimSpace(string(output))
+			break
 		}
 	}
-	output, err := runGit(ctx, repo, nil, nil, "config", "--get", "remote.origin.url")
-	if err == nil && strings.TrimSpace(string(output)) != "" {
-		return "origin", true, nil
+	if remote == "" {
+		output, err := runGit(ctx, repo, nil, nil, "config", "--get", "remote.origin.url")
+		if err != nil || strings.TrimSpace(string(output)) == "" {
+			return "", false, nil
+		}
+		remote = "origin"
 	}
-	return "", false, nil
+	urlOutput, urlErr := runGit(ctx, repo, nil, nil, "config", "--get", "remote."+remote+".url")
+	if urlErr == nil && strings.TrimSpace(string(urlOutput)) != "" && !reviewRemoteURLAllowed(strings.TrimSpace(string(urlOutput))) {
+		return "", false, fmt.Errorf("publication remote %q uses a transport that review remote queries do not allow", remote) // refusal:by-design world-action: the operator must point the remote at an allowed transport; no review command can rewrite the candidate repository's remote URL
+	}
+	return remote, true, nil
 }
 
 // ErrReviewedDeliveryNotOneCommit reports the deterministic pre-push delivery

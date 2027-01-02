@@ -2004,6 +2004,130 @@ func runGitCapturedRange(ctx context.Context, repo string, extraEnv []string, st
 	return runGitCapturedRangeWithTimeout(ctx, repo, extraEnv, stdin, outputOffset, outputLimit, isolateConfig, rejectStderr, rejectOverflow, 0, args...)
 }
 
+// GitConfigIsolationArgs returns Git global options that pin configuration
+// keys able to name a command (fsmonitor, hooks, credential helpers, the SSH
+// command, and the askpass program) and disable transports that run one
+// (ext:: helpers and git://, whose core.gitProxy names a command). The
+// protocol allowlist denies every transport name not explicitly listed, so a
+// candidate's remote.<name>.vcs or a url.<helper>::... insteadOf rewrite
+// cannot reach an arbitrary git-remote-<name> helper. Command-line -c entries
+// take precedence over a candidate repository's local .git/config, so those
+// keys cannot run code during review Git invocations (issue #6053).
+// Callers that invoke Git directly against a candidate repository prepend
+// these options before the subcommand. Patch-producing diff calls already pass
+// --no-ext-diff, so a repo-local diff.external driver cannot run there either.
+//
+// This variant serves local review commands. Review commands that talk to a
+// remote (ls-remote) use remoteGitConfigIsolationArgs instead so the user's
+// own credential helper and SSH command keep working for private remotes.
+func GitConfigIsolationArgs() []string {
+	return gitConfigIsolationArgs(
+		"-c", "credential.helper=",
+		"-c", "core.sshCommand=ssh",
+		"-c", "core.askPass=",
+	)
+}
+
+// GitConfigIsolationPrefixArgs returns the global Git options every review
+// invocation against a candidate repository starts with: --no-replace-objects
+// followed by the config isolation pins. Callers append -C <repo> and the
+// subcommand instead of assembling the prefix by hand.
+func GitConfigIsolationPrefixArgs() []string {
+	return append([]string{"--no-replace-objects"}, GitConfigIsolationArgs()...)
+}
+
+// gitConfigIsolationArgs merges the shared config isolation pins (fsmonitor,
+// hooks and protocol allowlist) with the identity options for the keys that
+// name credential and SSH commands. Command-line -c entries are applied after
+// every config file, so the identity options win over repository config.
+func gitConfigIsolationArgs(identity ...string) []string {
+	args := []string{
+		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=" + os.DevNull,
+	}
+	args = append(args, identity...)
+	args = append(args,
+		"-c", "protocol.ext.allow=never",
+		"-c", "protocol.git.allow=never",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.http.allow=always",
+		"-c", "protocol.https.allow=always",
+		"-c", "protocol.ssh.allow=always",
+		"-c", "protocol.file.allow=always",
+	)
+	return args
+}
+
+// remoteIdentityConfigKey reports whether a Git config key names a credential
+// helper or another command a remote query could run: credential.helper, the
+// URL-scoped credential.<url>.helper form, core.sshCommand and core.askPass.
+func remoteIdentityConfigKey(key string) bool {
+	lower := strings.ToLower(key)
+	if lower == "core.sshcommand" || lower == "core.askpass" || lower == "credential.helper" {
+		return true
+	}
+	return strings.HasPrefix(lower, "credential.") && strings.HasSuffix(lower, ".helper")
+}
+
+type gitConfigEntry struct {
+	scope string
+	key   string
+	value string
+}
+
+// gitConfigEntries lists every Git config entry with its scope so review
+// remote queries can tell the user's own system/global configuration from a
+// candidate repository's local configuration. `config --show-scope --list -z`
+// emits the scope and the key/value record as alternating NUL-terminated
+// fields, with the key and value separated by a newline. It runs as a direct
+// Git child with its own local timeout bound so the remote command it
+// precedes keeps its remote command setup and timeout budget intact.
+func gitConfigEntries(ctx context.Context, repo string, extraEnv []string, isolateConfig bool) ([]gitConfigEntry, error) {
+	commandContext, cancel := context.WithTimeout(ctx, LocalGitCommandTimeout)
+	defer cancel()
+	command := exec.CommandContext(commandContext, "git", "--no-replace-objects", "-C", repo, "config", "--show-scope", "--list", "-z")
+	command.WaitDelay = gitCommandWaitDelay
+	command.Env = sanitizedGitEnvironmentForRun(os.Environ(), extraEnv, isolateConfig)
+	output, err := command.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("read Git config scopes: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return nil, fmt.Errorf("read Git config scopes: %w", err)
+	}
+	fields := bytes.Split(output, []byte{0})
+	entries := make([]gitConfigEntry, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		scope := string(fields[i])
+		key, value, _ := strings.Cut(string(fields[i+1]), "\n")
+		entries = append(entries, gitConfigEntry{scope: scope, key: key, value: value})
+	}
+	return entries, nil
+}
+
+// remoteGitConfigIsolationArgs returns the config isolation options for a
+// review Git command that talks to a remote (ls-remote). Remote queries must
+// keep the user's own system/global credential helper, SSH command and askpass
+// setting working so private remotes still authenticate. Those keys are left
+// out of the command-line options so Git reads the user's own config in its
+// normal order: copying them would expose their values in the process list and
+// a -c entry cannot carry a URL-scoped key whose URL contains '='. A repository
+// whose local (or worktree) config sets one of those keys stops the query
+// instead of running a repository-selected command or helper.
+func remoteGitConfigIsolationArgs(ctx context.Context, repo string, extraEnv []string, isolateConfig bool) ([]string, error) {
+	entries, err := gitConfigEntries(ctx, repo, extraEnv, isolateConfig)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if (entry.scope == "local" || entry.scope == "worktree") && remoteIdentityConfigKey(entry.key) {
+			return nil, fmt.Errorf("repository local Git config sets %s, which review remote queries refuse", entry.key) // refusal:by-design world-action: the repository must remove its local credential or SSH command override; no review command can edit the candidate repository's local Git config
+		}
+	}
+	return gitConfigIsolationArgs(), nil
+}
+
 // runGitCapturedRangeWithTimeout is runGitCapturedRange with an optional
 // override for the standard local/remote timeout selection (#3993): a
 // positive timeout replaces it, zero keeps the existing selection unchanged
@@ -2016,9 +2140,18 @@ func runGitCapturedRangeWithTimeout(ctx context.Context, repo string, extraEnv [
 	} else if remote {
 		timeout = RemoteGitCommandTimeout
 	}
+	prefix := GitConfigIsolationPrefixArgs()
+	if remote {
+		remoteArgs, prefixErr := remoteGitConfigIsolationArgs(ctx, repo, extraEnv, isolateConfig)
+		if prefixErr != nil {
+			return nil, 0, prefixErr
+		}
+		prefix = append([]string{"--no-replace-objects"}, remoteArgs...)
+	}
 	commandContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	command := gitCommandContext(commandContext, "git", append([]string{"--no-replace-objects", "-C", repo}, args...)...)
+	prefix = append(prefix, "-C", repo)
+	command := gitCommandContext(commandContext, "git", append(prefix, args...)...)
 	command.Cancel = nil
 	command.WaitDelay = gitCommandWaitDelay
 	command.Env = sanitizedGitEnvironmentForRun(os.Environ(), extraEnv, isolateConfig)
@@ -2164,6 +2297,7 @@ func sanitizedGitEnvironment(environment, extra []string) []string {
 
 func sanitizedGitEnvironmentForRun(environment, extra []string, isolateConfig bool) []string {
 	unsafe := map[string]struct{}{
+		"GIT_ALLOW_PROTOCOL":               {},
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES": {},
 		"GIT_CEILING_DIRECTORIES":          {},
 		"GIT_COMMON_DIR":                   {},
@@ -2208,6 +2342,10 @@ func sanitizedGitEnvironmentForRun(environment, extra []string, isolateConfig bo
 		}
 	}
 	result = append(result, "LC_ALL=C")
+	// GIT_ALLOW_PROTOCOL overrides any protocol.<name>.allow in the candidate's
+	// .git/config, so a remote.<name>.vcs helper cannot allow itself back in
+	// past the protocol.allow=never default in GitConfigIsolationArgs.
+	result = append(result, "GIT_ALLOW_PROTOCOL=https:http:ssh:file")
 	result = append(result, extra...)
 	return result
 }

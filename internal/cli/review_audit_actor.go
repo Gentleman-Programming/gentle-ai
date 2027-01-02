@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/gentleman-programming/gentle-ai/v5/internal/reviewtransaction"
 )
 
 // reviewSelfRecoveryFallbackActor is the actor recorded in the CAS audit
@@ -45,7 +47,9 @@ func reviewAuditActor(ctx context.Context, root string) string {
 // error (missing key, non-repository root, git unavailable): the fallback
 // chain above is the only place absence is meaningful.
 func reviewGitConfigValue(ctx context.Context, root, key string) string {
-	output, err := exec.CommandContext(ctx, "git", "-C", root, "config", "--get", key).Output()
+	args := append([]string{}, reviewtransaction.GitConfigIsolationPrefixArgs()...)
+	args = append(args, "-C", root, "config", "--get", key)
+	output, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		return ""
 	}
