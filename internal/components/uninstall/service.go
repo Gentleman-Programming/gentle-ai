@@ -26,6 +26,7 @@ import (
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/geminimodules"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/gga"
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/legacyassets"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencodedefault"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/opencoderuntimeplugins"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/reviewassets"
@@ -132,6 +133,14 @@ type operation struct {
 	// keepLinks leaves a symlink at path to apply, which skips it: the backup
 	// plan excluded its target.
 	keepLinks bool
+	// recorded is the backup entry for path, set once the backup is taken.
+	recorded *backup.ManifestEntry
+	// direct lists the files apply may change beyond path. Each must be as the
+	// backup recorded it.
+	direct []string
+	// linked are the prompts of direct that were links when the backup was
+	// planned. It may leave them out: apply edits only regular files.
+	linked []legacyassets.SDDPromptFile
 	// agents records which agents' cleanup contributed this operation. It is
 	// what turns a flat operation list into a per-agent commit boundary: an
 	// operation that fails only blocks the agents that own it. An operation
@@ -740,6 +749,10 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	// agents that own them, and only agents with no failed operation commit
 	// their state removal.
 	failures := make([]operationFailure, 0)
+	recorded := make(map[string]*backup.ManifestEntry, len(manifest.Entries))
+	for i := range manifest.Entries {
+		recorded[manifest.Entries[i].OriginalPath] = &manifest.Entries[i]
+	}
 
 	// Pi ownership hashes include the shared MCP file. Remove its managed entry
 	// before other component cleanup (notably Engram) mutates that file, otherwise
@@ -763,7 +776,11 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 		// by the generic persona rewrite ops above. Retire it directly.
 		if piAdapter, ok := s.registry.Get(model.AgentPi); ok {
 			promptPath := piAdapter.SystemPromptFile(s.homeDir)
-			retireResult, retireErr := agentguidance.RetirePiSystemPromptBlocks(s.homeDir, piAdapter)
+			var retireResult agentguidance.Result
+			retireErr := s.checkDirectEdits(recorded, promptPath)
+			if retireErr == nil {
+				retireResult, retireErr = agentguidance.RetirePiSystemPromptBlocks(s.homeDir, piAdapter)
+			}
 			if retireErr != nil {
 				failures = append(failures, operationFailure{
 					path:   promptPath,
@@ -793,7 +810,15 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	}
 
 	for _, op := range p.operations {
-		changed, removed, err := s.applyOperation(op)
+		op.recorded = recorded[filepath.Clean(op.path)]
+		err := s.checkDirectEdits(recorded, op.direct...)
+		if err == nil {
+			err = op.checkLinked(recorded)
+		}
+		var changed, removed bool
+		if err == nil {
+			changed, removed, err = s.applyOperation(op)
+		}
 		if op.report != nil {
 			op.report(&result)
 		}
@@ -845,7 +870,7 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 	}
 
 	if slices.Contains(agentsToRemove, model.AgentClaudeCode) {
-		if err := s.retireClaudeGlobalModules(&result); err != nil {
+		if err := s.retireClaudeGlobalModules(&result, recorded); err != nil {
 			failures = append(failures, operationFailure{
 				path:   claude.NewAdapter().GlobalConfigDir(s.homeDir),
 				agents: []model.AgentID{model.AgentClaudeCode},
@@ -854,7 +879,7 @@ func (s *Service) executePlan(p plan, agentsToRemove []model.AgentID) (Result, e
 		}
 	}
 	if slices.Contains(agentsToRemove, model.AgentCodex) {
-		if err := s.retireCodexGlobalModules(&result); err != nil {
+		if err := s.retireCodexGlobalModules(&result, recorded); err != nil {
 			adapter, _ := s.registry.Get(model.AgentCodex)
 			failures = append(failures, operationFailure{
 				path:   adapter.GlobalConfigDir(s.homeDir),
@@ -983,18 +1008,24 @@ func reportPublishedFiles(result *Result, files []string) {
 // ledger. Each known path is reported as it is on disk afterwards: removed or
 // changed when retirement touched it, and kept for manual review otherwise.
 // Nothing else in the module directory is enumerated.
-func (s *Service) retireClaudeGlobalModules(result *Result) error {
+func (s *Service) retireClaudeGlobalModules(result *Result, recorded map[string]*backup.ManifestEntry) error {
 	paths, err := agentguidance.ClaudeGlobalModulePaths(s.homeDir)
 	if err != nil || paths == nil {
+		return err
+	}
+	if err := s.checkDirectEdits(recorded, paths...); err != nil {
 		return err
 	}
 	retired, err := agentguidance.RetireClaudeGlobalModules(s.homeDir, reviewassets.ReviewExecutionContractFor)
 	return reportClaudeModuleRetirement(result, paths, retired, err)
 }
 
-func (s *Service) retireCodexGlobalModules(result *Result) error {
+func (s *Service) retireCodexGlobalModules(result *Result, recorded map[string]*backup.ManifestEntry) error {
 	paths, err := agentguidance.CodexGlobalModulePaths(s.homeDir)
 	if err != nil || paths == nil {
+		return err
+	}
+	if err := s.checkDirectEdits(recorded, paths...); err != nil {
 		return err
 	}
 	retired, err := agentguidance.RetireCodexGlobalModules(s.homeDir, reviewassets.ReviewExecutionContractFor)
@@ -1649,7 +1680,67 @@ func (s *Service) applyOperation(op operation) (changed, removed bool, err error
 		}
 		return changed, removed, err
 	}
+	if err := op.checkRecorded(target); err != nil {
+		return false, false, err
+	}
 	return op.apply(target)
+}
+
+// checkDirectEdits applies checkRecorded to the paths of a cleanup that writes
+// outside applyOperation, before it writes any of them.
+func (s *Service) checkDirectEdits(recorded map[string]*backup.ManifestEntry, paths ...string) error {
+	for _, path := range paths {
+		target, err := filemerge.ResolveManagedPath(s.homeDir, path)
+		if err != nil {
+			continue // the cleanup refuses this link itself
+		}
+		op := operation{path: path, recorded: recorded[filepath.Clean(path)]}
+		if err := op.checkRecorded(target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkLinked refuses a linked prompt the backup left out that a file replaced.
+func (op operation) checkLinked(recorded map[string]*backup.ManifestEntry) error {
+	for _, prompt := range op.linked {
+		if recorded[filepath.Clean(prompt.Path)] == nil && legacyassets.RetirablePromptFile(prompt.Root, prompt.Path) {
+			return fmt.Errorf("refusing to edit %q: it changed after the backup, which does not hold it; run uninstall again", prompt.Path)
+		}
+	}
+	return nil
+}
+
+// checkRecorded refuses a target whose content the backup does not hold, so an
+// edit could not be undone: the path was a link to another file when the backup
+// was taken, even if the link is gone now, or it was a link to nothing or to a
+// directory.
+func (op operation) checkRecorded(target string) error {
+	if op.recorded == nil {
+		return nil
+	}
+	info, err := os.Lstat(target)
+	if os.IsNotExist(err) && op.recorded.ResolvedPath == "" {
+		return nil // nothing to edit
+	}
+	if op.recorded.Kind != backup.PathKindRegularFile {
+		if err != nil || info.IsDir() {
+			return nil // the edit itself reports what it cannot read
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to edit %q: it is not a regular file", target) // reading a FIFO waits
+		}
+		return fmt.Errorf("refusing to edit %q: %q changed after the backup, which recorded no content for it; run uninstall again", target, op.path)
+	}
+	want := op.path
+	if op.recorded.ResolvedPath != "" {
+		want = op.recorded.ResolvedPath
+	}
+	if target != want {
+		return fmt.Errorf("refusing to edit %q: %q changed after the backup, which recorded %q; run uninstall again", target, op.path, want)
+	}
+	return nil
 }
 
 // removeEmptied handles a config file that held only managed content. The file

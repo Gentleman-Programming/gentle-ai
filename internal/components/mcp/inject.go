@@ -314,7 +314,7 @@ func injectClaudeUserConfig(homeDir string, adapter agents.Adapter) (InjectionRe
 	// Best-effort: the block is inert, so a settings.json that cannot be
 	// rewritten must not fail the injection that already succeeded above.
 	settingsPath := adapter.SettingsPath(homeDir)
-	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(homeDir, settingsPath); cleanupErr == nil && settingsChanged {
+	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(homeDir, settingsPath, configPath); cleanupErr == nil && settingsChanged {
 		changed = true
 		files = append(files, settingsPath)
 	}
@@ -344,7 +344,7 @@ func injectClaudeWorkspaceMCPJSON(workspaceDir string, adapter agents.Adapter) (
 	files := []string{mcpPath}
 	// Best-effort cleanup of the inert settings.json block the legacy path wrote.
 	settingsPath := adapter.SettingsPath(workspaceDir)
-	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(workspaceDir, settingsPath); cleanupErr == nil && settingsChanged {
+	if settingsChanged, cleanupErr := removeInertSettingsMCPServers(workspaceDir, settingsPath, mcpPath); cleanupErr == nil && settingsChanged {
 		changed = true
 		files = append(files, settingsPath)
 	}
@@ -369,9 +369,10 @@ func isManagedContext7Entry(entry any) bool {
 }
 
 // removeInertSettingsMCPServers removes an inert, managed-only settings block.
-// Unparsable settings and customized entries are left untouched.
-func removeInertSettingsMCPServers(root, settingsPath string) (bool, error) {
-	if settingsPath == "" {
+// Unparsable settings and customized entries are left untouched, and so is a
+// settings file linked to registryPath: there the block is the active one.
+func removeInertSettingsMCPServers(root, settingsPath, registryPath string) (bool, error) {
+	if settingsPath == "" || sameFile(settingsPath, registryPath) {
 		return false, nil
 	}
 	target := filemerge.ManagedTarget(root, settingsPath)
@@ -404,6 +405,13 @@ func removeInertSettingsMCPServers(root, settingsPath string) (bool, error) {
 	}
 
 	return writeResult.Changed, nil
+}
+
+// sameFile reports whether both paths lead to one existing file.
+func sameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // injectMCPConfigFile writes to a dedicated mcp.json config file (Cursor pattern).

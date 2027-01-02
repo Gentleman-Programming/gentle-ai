@@ -1722,3 +1722,50 @@ func TestKilocodeSymlinkedContext7SettingsRefuseLink(t *testing.T) {
 		t.Fatalf("settings target changed: %q, %v", got, err)
 	}
 }
+
+// A settings file linked to the registry Claude Code reads is not a legacy
+// block: cleaning it would remove the registration that was just written.
+func TestClaudeCleanupKeepsRegistrySharedWithSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, registry string
+		workspace      bool
+		registryIsLink bool
+	}{
+		{"user scope", ".claude.json", false, false},
+		{"workspace scope", ".mcp.json", true, false},
+		{"registry links to settings", ".claude.json", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			root := home
+			if tc.workspace {
+				root = t.TempDir()
+			}
+			adapter := claudeAdapter()
+			settings, registry := adapter.SettingsPath(root), filepath.Join(root, tc.registry)
+			if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			file, link := registry, settings
+			if tc.registryIsLink {
+				file, link = settings, registry
+			}
+			if err := os.WriteFile(file, []byte(`{"mine":true}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(file, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			for run := 1; run <= 2; run++ {
+				result, err := Inject(home, root, adapter)
+				if err != nil || result.Changed != (run == 1) {
+					t.Fatalf("run %d: Inject() = %+v, %v; want changed only on the first run", run, result, err)
+				}
+				got, err := os.ReadFile(registry)
+				if err != nil || !strings.Contains(string(got), "context7") || !strings.Contains(string(got), "mine") {
+					t.Fatalf("run %d: registry = %s, %v; want Context7 and the user's key", run, got, err)
+				}
+			}
+		})
+	}
+}

@@ -336,3 +336,42 @@ func TestChecksumDistinguishesLinkDestinations(t *testing.T) {
 		seen[got] = next
 	}
 }
+
+// The probe must not collide with a file that already has its name, even when
+// that file is the one the link names.
+func TestRestoreRecreatesLinkToFileNamedLikeTheProbe(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "config.md")
+	target := link + ".gentle-ai-probe"
+	if err := os.WriteFile(target, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	manifest, err := NewSnapshotter().Create(filepath.Join(home, "backup"), []string{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("after"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (RestoreService{Roots: []string{home}}).Restore(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Fatalf("link = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "before" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+	if left, _ := filepath.Glob(link + ".gentle-ai-probe-*"); len(left) != 0 {
+		t.Fatalf("probe left behind: %v", left)
+	}
+}

@@ -607,7 +607,13 @@ func recreateFileLink(entry ManifestEntry, roots []string) error {
 	// Only the operating system knows where the text leads (".." after another
 	// link, for example), so a probe link beside the original answers it.
 	probe := entry.OriginalPath + ".gentle-ai-probe"
-	if err := os.Symlink(entry.LinkTarget, probe); err != nil {
+	err := os.Symlink(entry.LinkTarget, probe)
+	for i := 1; errors.Is(err, os.ErrExist) && i <= 100; i++ {
+		// The name is taken, possibly by the recorded file itself.
+		probe = fmt.Sprintf("%s.gentle-ai-probe-%d", entry.OriginalPath, i)
+		err = os.Symlink(entry.LinkTarget, probe)
+	}
+	if err != nil {
 		return fmt.Errorf("restore symlink %q -> %q: %w", entry.OriginalPath, entry.LinkTarget, err)
 	}
 	resolved, resolveErr := filepath.EvalSymlinks(probe)
