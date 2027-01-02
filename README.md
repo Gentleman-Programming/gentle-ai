@@ -285,8 +285,8 @@ brew install gentleman-programming/tap/gentle-ai
 # macOS / Linux (curl)
 curl -fsSL https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.sh | bash
 
-# Windows (PowerShell) — source install of v5.6.0, needs Go 1.25.10+
-go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.6.0
+# Windows (PowerShell) — source install of v5.7.0, needs Go 1.25.10+
+go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.7.0
 ```
 
 Official Windows binaries and Scoop are temporarily unavailable until publicly trusted Authenticode signing is enforced, so Windows installs and upgrades from source with Go.
