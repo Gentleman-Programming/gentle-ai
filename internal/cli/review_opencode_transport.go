@@ -288,6 +288,12 @@ func runReviewOpenCodeTransportFrames(args []string, stdin io.Reader, stdout io.
 	if err != nil {
 		return err
 	}
+	// guard:population reviewer-dispatch-opencode too-loose: Only lens sessions count as reviewer dispatch, including pass-through sessions; named provider roles do not.
+	if session.binding.Role == "" {
+		if err := session.store.RecordReviewerDispatch(ctx, session.record, &session.lensRequest.Subject, authorizeReviewAuthorityMutation); err != nil {
+			return openCodeTransportAuthorityUnavailable(err)
+		}
+	}
 	if openCodeRelayDeclaresV2() && session.binding.Role == "" && !session.passThrough {
 		switch err := session.store.ReserveOpenCodeLensDispatch(ctx, session.lensRequest.Subject); {
 		case errors.Is(err, reviewtransaction.ErrOpenCodeLensDispatchReserved):

@@ -153,7 +153,7 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 	runtimeAgent := flags.String("agent", "", "compiled reviewer runtime that invokes the provider-owned request; may be combined with --input only for compiled host-relay submissions and remains mutually exclusive with --preflight")
 	input := flags.String("input", "", "raw reviewer result JSON file or - for stdin; `gentle-ai review schema reviewer` emits the schema and a working example")
 	preflight := flags.Bool("preflight", false, "validate the capture binding and, when --input is supplied, the result admission without persisting anything")
-	materialize := flags.Bool("materialize", false, "print the exact Go-materialized opaque provider task for a host-relay --agent runtime without capturing anything; mutually exclusive with --input and --preflight")
+	materialize := flags.Bool("materialize", false, "print the exact Go-materialized opaque provider task for a host-relay --agent runtime without capturing a result; records first dispatch on new Pi reviews; mutually exclusive with --input and --preflight")
 	if err := parseReviewFlags(flags, args); err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 	hostRelaySubmission := providerRuntimeSupplied && rawInputSupplied
 	if *materialize {
 		if *preflight || strings.TrimSpace(*input) != "" {
-			return reviewPreflightError(errors.New("review capture-result --materialize only prints the Go-materialized provider task and cannot be combined with --input or --preflight")) // refusal:by-design world-action: materialization is read-only and never authors or admits reviewer output
+			return reviewPreflightError(errors.New("review capture-result --materialize only prints the Go-materialized provider task and cannot be combined with --input or --preflight")) // refusal:by-design world-action: materialization never authors or admits reviewer output
 		}
 		if !providerExecution {
 			return reviewPreflightError(errors.New("review capture-result --materialize requires --agent naming the host-relay runtime")) // refusal:by-design operator-knowledge: only a compiled host-relay runtime identity selects the materialize form
@@ -241,10 +241,7 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 			return fmt.Errorf("resolve review repository root: %w", err)
 		}
 	}
-	// --preflight verifies the capture binding without reading or persisting
-	// any result, and --materialize only prints the Go-materialized provider
-	// task, so both stay reachable under a frozen switch. Everything else
-	// here publishes a reviewer result into the store.
+	// Materialization authorizes its first dispatch after validating the task.
 	if !*preflight && !*materialize {
 		if err := authorizeReviewAuthorityMutation(ctx, root); err != nil {
 			return err
@@ -319,10 +316,15 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 			if subjectHashProvided && *subjectHash != subject.SubjectHash {
 				return reviewPreflightRefusal(reviewPreflightCaptureBindingMismatchReason, errors.New("materialize subject hash does not match the provider-owned authority; refresh the binding with gentle-ai review status --cwd <repo> --contract <same-contract> --next-transition"))
 			}
+		}
+		if err := recordReviewDispatch(ctx, store, record, &currentSubject); err != nil {
+			return err
+		}
+		if *materialize {
 			// The host relay pipes these exact bytes verbatim into its fresh
 			// locked-down reviewer subprocess, so they leave here raw: no JSON
-			// envelope, no trailing newline, and nothing captured, consumed, or
-			// mutated. Submission returns through the existing --input path
+			// envelope, no trailing newline, and no captured result.
+			// Submission returns through the existing --input path
 			// with this same binding.
 			if _, err := stdout.Write(request.Invocation.Prompt()); err != nil {
 				return fmt.Errorf("write materialized provider task: %w", err)
@@ -372,6 +374,12 @@ func RunReviewCaptureResult(args []string, stdout io.Writer) error {
 			AdmissionDecision: admitted.Admission.Decision, DowngradedCausalFindings: admitted.Admission.DowngradedCausalFindings,
 			Note: reviewFullyDegradedCausalAdmissionNote(admitted.Admission),
 		})
+	}
+	// guard:population reviewer-dispatch-input too-loose: Admitted raw input must consume an unissued mark before capture; preflight and rejected input do not count.
+	if !providerExecution && state.ReviewerDispatch == reviewtransaction.ReviewerUnissued {
+		if err := recordReviewDispatch(ctx, store, record, &currentSubject); err != nil {
+			return err
+		}
 	}
 	captured, err := store.CaptureAdmittedReviewerResult(ctx, reviewtransaction.CompactAdmittedReviewerResultRequest{
 		ExpectedRevision: state.CapturePhaseRevision, TargetIdentity: *target, FrozenContext: frozen,

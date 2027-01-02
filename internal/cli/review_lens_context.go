@@ -173,10 +173,7 @@ const (
 // is recovered from the lens. There is nothing left for a caller to assemble,
 // and therefore nothing for it to author incorrectly.
 //
-// The command consumes no correction budget, no reviewer invocation, and no
-// authority revision. Its only write is an append-only audit note recording
-// that the provider produced this lens context and by which mechanism, so
-// running it again with the same mechanism converges rather than conflicting.
+// First dispatch on a tracked Pi review changes the store revision only.
 func RunReviewLensContext(args []string, stdout io.Writer) error {
 	payload, err := runReviewLensContext(args, stdout, reviewLensContextDependencies())
 	if err != nil {
@@ -227,7 +224,7 @@ func runReviewLensContext(args []string, help io.Writer, deps reviewLensContextD
 	ctx, cancel := context.WithTimeout(context.Background(), deps.timeout)
 	defer cancel()
 	flags := newReviewFlagSet("review lens-context", help,
-		"Emit the finished reviewer lens context for one selected lens.\n\nForm: --cwd <repo> --repository-context <handle> --lineage <id> --target <sha256> --expected-revision <sha256> --lens <lens> [--delivery provider_command|runtime_interception]\n\nEvery token is carried verbatim by the collect transition; nothing else is accepted, and nothing is left for the caller to assemble.")
+		"Emit the finished reviewer lens context for one selected lens. Records first dispatch on new Pi reviews.\n\nForm: --cwd <repo> --repository-context <handle> --lineage <id> --target <sha256> --expected-revision <sha256> --lens <lens> [--delivery provider_command|runtime_interception]\n\nEvery token is carried verbatim by the collect transition; nothing else is accepted, and nothing is left for the caller to assemble.")
 	cwd := flags.String("cwd", ".", "repository path the provider-issued context is verified against")
 	repositoryContext := flags.String("repository-context", "", "opaque provider-issued repository context")
 	lineage := flags.String("lineage", "", "exact review lineage identifier")
@@ -272,8 +269,25 @@ func runReviewLensContext(args []string, help io.Writer, deps reviewLensContextD
 	if expired := reviewLensContextDeadline(ctx, ctx.Err()); expired != nil {
 		return nil, expired
 	}
-	// Materialization is ephemeral and read-only: no context, readiness, or delivery record is persisted.
+	if err := recordReviewDispatch(ctx, authority.Store, authority.Record, &authority.Subject); err != nil {
+		return nil, err
+	}
 	return block, nil
+}
+
+func recordReviewDispatch(ctx context.Context, store reviewtransaction.CompactStore, record reviewtransaction.CompactRecord, subject *reviewtransaction.ArtifactSubject) error {
+	var denied error
+	err := store.RecordReviewerDispatch(ctx, record, subject, func(ctx context.Context, root string) error {
+		denied = authorizeReviewAuthorityMutation(ctx, root)
+		return denied
+	})
+	if err != nil && denied == nil {
+		if expired := reviewLensContextDeadline(ctx, err); expired != nil {
+			return expired
+		}
+		return reviewLensContextRefusal("lens_context_authority_unavailable", reviewLensContextRefreshAction)
+	}
+	return err
 }
 
 // reviewLensContextProbeOutcome is what a representability probe learned. The
@@ -518,6 +532,7 @@ var reviewLensContextStartRequestBudgetReason = reviewPreflightReason{
 // resolveReviewLensAuthority is the only place that turns an opaque repository
 // context and a lens name into native authority.
 type reviewLensAuthority struct {
+	Record       reviewtransaction.CompactRecord
 	Store        reviewtransaction.CompactStore
 	Binding      reviewLensContextBinding
 	Subject      reviewtransaction.ArtifactSubject
@@ -579,7 +594,7 @@ func resolveReviewLensAuthority(ctx context.Context, deps reviewLensContextDeps,
 	}
 
 	return reviewLensAuthority{
-		Store: store,
+		Record: record, Store: store,
 		Binding: reviewLensContextBinding{
 			Lineage: binding.LineageID, Target: binding.TargetIdentity, Lens: state.SelectedLenses[order], Order: order,
 			Revision: binding.Revision, RepositoryContext: repositoryContext, SubjectHash: subject.SubjectHash,
