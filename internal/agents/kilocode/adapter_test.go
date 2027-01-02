@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/model"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/system"
 )
@@ -132,10 +134,73 @@ func TestSkillsDir(t *testing.T) {
 
 func TestSettingsPath(t *testing.T) {
 	a := NewAdapter()
-	want := filepath.Join("/home/user", ".config", "kilo", "opencode.json")
+	want := filepath.Join("/home/user", ".config", "kilo", "kilo.jsonc")
 	if got := a.SettingsPath("/home/user"); got != want {
 		t.Fatalf("SettingsPath() = %q, want %q", got, want)
 	}
+}
+
+func TestSettingsPathResolution(t *testing.T) {
+	order := []string{"kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json", "config.json"}
+	a := NewAdapter()
+
+	for i, candidate := range order {
+		t.Run("existing "+candidate, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".config", "kilo")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, candidate), []byte("{}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			want := filepath.Join(dir, candidate)
+			if got := a.SettingsPath(home); got != want {
+				t.Fatalf("SettingsPath() = %q, want %q", got, want)
+			}
+			if got := a.MCPConfigPath(home, "engram"); got != want {
+				t.Fatalf("MCPConfigPath() = %q, want %q", got, want)
+			}
+		})
+
+		t.Run("precedence from "+candidate, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".config", "kilo")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range order[i:] {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := filepath.Join(dir, candidate)
+			if got := a.SettingsPath(home); got != want {
+				t.Fatalf("SettingsPath() = %q, want %q", got, want)
+			}
+			if got := a.MCPConfigPath(home, "engram"); got != want {
+				t.Fatalf("MCPConfigPath() = %q, want %q", got, want)
+			}
+		})
+	}
+
+	t.Run("directory candidate is not a regular file", func(t *testing.T) {
+		home := t.TempDir()
+		dir := filepath.Join(home, ".config", "kilo")
+		if err := os.MkdirAll(filepath.Join(dir, "kilo.jsonc"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "opencode.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(dir, "opencode.json")
+		if got := a.SettingsPath(home); got != want {
+			t.Fatalf("SettingsPath() = %q, want %q", got, want)
+		}
+		if got := a.MCPConfigPath(home, "engram"); got != want {
+			t.Fatalf("MCPConfigPath() = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestCapabilities(t *testing.T) {
@@ -184,9 +249,36 @@ func TestCommandsDir(t *testing.T) {
 
 func TestMCPConfigPath(t *testing.T) {
 	a := NewAdapter()
-	want := filepath.Join("/home/user", ".config", "kilo", "opencode.json")
+	want := filepath.Join("/home/user", ".config", "kilo", "kilo.jsonc")
 	if got := a.MCPConfigPath("/home/user", "test-server"); got != want {
 		t.Fatalf("MCPConfigPath() = %q, want %q", got, want)
+	}
+}
+
+func TestKilocodeJSONCMergePreservesCommentsAndExistingEntries(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "kilo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "kilo.jsonc")
+	base := "{\n  // keep top comment\n  \"agent\": {\n    \"custom\": {\"mode\": \"subagent\"}\n  },\n  \"mcp\": {\n    \"existing\": {\"type\": \"remote\", \"url\": \"https://example.test/mcp\"}\n  }\n}\n"
+	if err := os.WriteFile(path, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := NewAdapter()
+	if got := a.SettingsPath(home); got != path {
+		t.Fatalf("SettingsPath() = %q, want %q", got, path)
+	}
+	overlay := []byte(`{"mcp":{"context7":{"type":"remote","url":"https://mcp.context7.com/mcp"}}}`)
+	merged, err := filemerge.MergeJSONObjectsForPath(a.MCPConfigPath(home, "context7"), []byte(base), overlay)
+	if err != nil {
+		t.Fatalf("MergeJSONObjectsForPath() error = %v", err)
+	}
+	for _, want := range []string{"// keep top comment", `"custom"`, `"existing"`, `"context7"`} {
+		if !strings.Contains(string(merged), want) {
+			t.Fatalf("merged JSONC missing %s:\n%s", want, merged)
+		}
 	}
 }
 

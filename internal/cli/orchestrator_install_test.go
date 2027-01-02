@@ -56,7 +56,7 @@ func installedGuidance(t *testing.T, home string, agent model.AgentID) (string, 
 		t.Fatalf("RoutingPathsWithOptions(%q) = %v, %v", agent, paths, err)
 	}
 	raw := readTextFile(t, paths[0])
-	if !strings.HasSuffix(paths[0], ".json") {
+	if !strings.HasSuffix(paths[0], ".json") && !strings.HasSuffix(paths[0], ".jsonc") {
 		return paths[0], raw
 	}
 	var settings struct {

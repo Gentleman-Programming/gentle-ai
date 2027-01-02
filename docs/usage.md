@@ -277,7 +277,7 @@ Managed reviewer and runtime assets are version-bound to the binary. Until sync 
 Install, sync, and uninstall support prompts and settings that are symlinks, as GNU Stow and dotfiles repositories create them. Gentle AI edits the file the link names, keeps the link and the file's permissions, and sync reports the real file it updated.
 
 - The link must resolve to an existing regular file inside your home directory, or inside the project for `--scope workspace`. Any other link is refused and its target is not changed.
-- The OpenCode and Kilocode settings file (`opencode.json` or `opencode.jsonc`) must still be a regular file.
+- The OpenCode (`opencode.json` or `opencode.jsonc`) and Kilocode (`kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json`, or `config.json`) settings file must still be a regular file.
 - Agents whose persona replaces the whole prompt file (for example Gemini CLI, Cursor, Qwen Code, and GitHub Copilot) still refuse a symlinked prompt, because writing through it could discard content other tools keep there.
 - Links to skill directories and to files Gentle AI owns entirely, such as output styles, visual themes, the Codex Engram instruction files and the GGA configuration, are not covered.
 - Use one prompt file per agent. If two agents link to the same file, each one rewrites the other's managed sections; sync prints a warning when it updates such a file.

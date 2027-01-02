@@ -32,7 +32,7 @@ var kiloRetiredReviewAgentNames = []string{
 }
 
 func kiloSettingsPath(home string) string {
-	return filepath.Join(home, ".config", "kilo", "opencode.json")
+	return filepath.Join(home, ".config", "kilo", "kilo.jsonc")
 }
 
 func kiloAgents(t *testing.T, raw []byte) map[string]any {

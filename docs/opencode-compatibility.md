@@ -212,7 +212,9 @@ both runtime majors. Before any file changes, install and sync refuse a document
 those writers cannot edit that way: malformed JSONC, duplicate keys, or an
 escaped key spelling or a comment inside a value a selected writer touches. Move
 the comment outside that value, or spell the key plainly, and retry. Kilocode
-goes through the same writers, but its `opencode.json` is strict JSON.
+goes through the same writers on its selected settings file: `.jsonc` files
+(`kilo.jsonc` by default) get the JSONC-preserving checks above, while `.json`
+files such as `opencode.json` remain strict JSON.
 
 Stable OpenCode **2.x hosts from 2.0.25 onward**, including 2.3.0, provide
 `@opencode/plugin` through their runtime. Install and sync therefore do not require

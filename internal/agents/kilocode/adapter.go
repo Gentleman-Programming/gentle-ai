@@ -96,7 +96,14 @@ func (a *Adapter) SkillsDir(homeDir string) string {
 }
 
 func (a *Adapter) SettingsPath(homeDir string) string {
-	return filepath.Join(homeDir, ".config", "kilo", "opencode.json")
+	configDir := filepath.Join(homeDir, ".config", "kilo")
+	for _, name := range []string{"kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json", "config.json"} {
+		candidate := filepath.Join(configDir, name)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate
+		}
+	}
+	return filepath.Join(configDir, "kilo.jsonc")
 }
 
 // --- Config strategies ---
@@ -111,10 +118,8 @@ func (a *Adapter) MCPStrategy() model.MCPStrategy {
 
 // --- MCP ---
 
-func (a *Adapter) MCPConfigPath(homeDir string, serverName string) string {
-	// Kilocode merges into opencode.json, but this provides the path
-	// for components that use the separate-file strategy fallback.
-	return filepath.Join(homeDir, ".config", "kilo", "opencode.json")
+func (a *Adapter) MCPConfigPath(homeDir string, _ string) string {
+	return a.SettingsPath(homeDir)
 }
 
 // --- Optional capabilities ---

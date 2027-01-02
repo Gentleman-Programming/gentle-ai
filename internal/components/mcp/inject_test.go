@@ -1693,6 +1693,52 @@ func TestMergeJSONFilePreservesExistingModeOnRewrite(t *testing.T) {
 	}
 }
 
+func TestKilocodeContext7InjectUsesExistingKiloJSONC(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".config", "kilo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "kilo.jsonc")
+	seed := "{\n  // user config stays\n  \"mcp\": {\n    \"existing\": {\"type\": \"remote\", \"url\": \"https://example.test/mcp\"}\n  }\n}\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	adapter := kilocode.NewAdapter()
+
+	first, err := Inject(home, home, adapter)
+	if err != nil {
+		t.Fatalf("first Inject() error = %v", err)
+	}
+	if !first.Changed {
+		t.Fatal("first Inject() reported no change")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "opencode.json")); !os.IsNotExist(err) {
+		t.Fatalf("parallel opencode.json was created (stat err = %v)", err)
+	}
+	afterFirst, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"// user config stays", `"existing"`, `"context7"`} {
+		if !strings.Contains(string(afterFirst), want) {
+			t.Fatalf("kilo.jsonc missing %s:\n%s", want, afterFirst)
+		}
+	}
+
+	second, err := Inject(home, home, adapter)
+	if err != nil {
+		t.Fatalf("second Inject() error = %v", err)
+	}
+	afterSecond, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Changed || !bytes.Equal(afterFirst, afterSecond) {
+		t.Fatalf("second Inject() was not idempotent: changed=%v", second.Changed)
+	}
+}
+
 func TestKilocodeSymlinkedContext7SettingsRefuseLink(t *testing.T) {
 	home := t.TempDir()
 	adapter := kilocodeAdapter()
