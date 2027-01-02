@@ -62,8 +62,8 @@ when Homebrew is outside PATH.
   [restoration gate](release-signing.md#windows-distribution-restoration-gate).
 
 ```powershell
-# Stable channel: v5.2.0
-go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.2.0
+# Stable channel: v5.6.0
+go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.6.0
 ```
 
 Go requires the major-version suffix in the module path for major version 2
@@ -76,7 +76,7 @@ For stable installs, use an exact tag from the [release page](https://github.com
 ### Install the stable channel
 
 ```bash
-go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.2.0
+go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.6.0
 gentle-ai version
 ```
 

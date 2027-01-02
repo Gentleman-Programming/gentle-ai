@@ -110,9 +110,10 @@ https://github.com/user-attachments/assets/6d2bc422-a4dd-4ecf-a04b-fcd3bea7fea9
 <strong><a href="docs/agents.md#windsurf">Windsurf</a></strong> ·
 <strong><a href="docs/agents.md#openclaw">OpenClaw</a></strong> ·
 <strong><a href="docs/agents.md#trae">Trae</a></strong> ·
+<strong><a href="docs/agents.md#github-copilot-cli">GitHub Copilot CLI</a></strong> ·
 <strong><a href="docs/agents.md#conductor">Conductor</a></strong>
 
-<sub>17 integrations · native configuration · <a href="docs/agents.md">compare capabilities →</a></sub>
+<sub>18 integrations · native configuration · <a href="docs/agents.md">compare capabilities →</a></sub>
 
 </div>
 
@@ -245,11 +246,11 @@ On a clean machine, the [Gentle Shell installers](https://github.com/Gentleman-P
 
 ---
 
-### 17 agents — Keep the agent you already use
+### 18 agents — Keep the agent you already use
 
 <img width="100%" src="docs/assets/features/agents.png" alt="The installer configuring multiple agents" />
 
-Gentle-AI brings its shared workflow to Pi, OpenCode, Claude Code, Codex, and thirteen more agents. Each integration uses that agent's native capabilities, so available features such as delegation and RDD review can differ.
+Gentle-AI brings its shared workflow to Pi, OpenCode, Claude Code, Codex, and fourteen more agents. Each integration uses that agent's native capabilities, so available features such as delegation and RDD review can differ.
 
 **[Docs →](docs/agents.md)**
 
@@ -284,8 +285,8 @@ brew install gentleman-programming/tap/gentle-ai
 # macOS / Linux (curl)
 curl -fsSL https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.sh | bash
 
-# Windows (PowerShell) — source install of v5.2.0, needs Go 1.25.10+
-go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.2.0
+# Windows (PowerShell) — source install of v5.6.0, needs Go 1.25.10+
+go install github.com/gentleman-programming/gentle-ai/v5/cmd/gentle-ai@v5.6.0
 ```
 
 Official Windows binaries and Scoop are temporarily unavailable until publicly trusted Authenticode signing is enforced, so Windows installs and upgrades from source with Go.
@@ -325,7 +326,7 @@ Then use your agent normally. Your configs are snapshotted before every write, a
 | :--- | :--- |
 | **[Intended Usage](docs/intended-usage.md)** | The mental model. If you read one page, read this one. |
 | **[Quickstart](docs/quickstart.md)** · **[Usage](docs/usage.md)** | Install, prerequisites, every CLI command and flag |
-| **[Agents](docs/agents.md)** | Feature matrix and per-agent notes for all 17 |
+| **[Agents](docs/agents.md)** | Feature matrix and per-agent notes for all 18 |
 | **[ODD](docs/usage.md#organic-driven-development-odd)** · **[Routing](docs/trigger-rules.md)** | Everyday direct and delegated work |
 | **[Review](docs/review-integration.md)** · **[Architecture](docs/architecture/organic-rdd.md)** | The RDD contract, lifecycle and threat model |
 | **[Engram](docs/engram.md)** · **[Components](docs/components.md)** | Memory commands, skills, presets and personas |
