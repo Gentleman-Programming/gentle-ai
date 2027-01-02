@@ -246,7 +246,8 @@ func PrintSyncHelp(w io.Writer) {
   gentle-ai sync [flags]
 
 FLAGS
-  --agent, --agents <list>           Agents to sync
+  --agent, --agents <list>           Agents to sync, comma-separated (default: every installed one):
+`+helpAgents()+`
   --skill, --skills <list>           Skills to sync
   --strict-tdd                       Retired (rejected); applicable test-first ODD is default
   --include-permissions              Include permissions component

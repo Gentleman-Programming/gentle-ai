@@ -4,8 +4,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
+	"github.com/gentleman-programming/gentle-ai/v5/internal/catalog"
 	"github.com/gentleman-programming/gentle-ai/v5/internal/telemetry"
 )
 
@@ -37,16 +39,58 @@ type InstallFlags struct {
 
 const installChannelHelp = "Gentle AI channel: stable (default), beta, or nightly (alias for beta) — env: GENTLE_AI_CHANNEL"
 
+// helpAgents and helpComponents list the values the flags accept, from the same
+// catalog that validates them.
+func helpAgents() string {
+	names := []string{}
+	for _, agent := range catalog.AllAgents() {
+		names = append(names, string(agent.ID))
+	}
+	return helpValues(names)
+}
+
+func helpComponents() string {
+	names := []string{}
+	for _, component := range catalog.MVPComponents() {
+		names = append(names, string(component.ID))
+	}
+	return helpValues(names)
+}
+
+// helpValues sorts names and wraps them under the flag descriptions.
+func helpValues(names []string) string {
+	const indent = "                                     "
+	sort.Strings(names)
+	var text strings.Builder
+	line := indent
+	for i, name := range names {
+		if i < len(names)-1 {
+			name += ","
+		}
+		if line != indent && len(line)+len(name) > 100 {
+			text.WriteString(strings.TrimRight(line, " ") + "\n")
+			line = indent
+		}
+		line += name + " "
+	}
+	text.WriteString(strings.TrimRight(line, " "))
+	return text.String()
+}
+
 func PrintInstallHelp(w io.Writer) {
 	fmt.Fprint(w, `USAGE
   gentle-ai install [flags]
 
 FLAGS
-  --agent, --agents <list>           Agents to install
-  --component, --components <list>   Components to install
+  --agent, --agents <list>           Agents to install, comma-separated:
+`+helpAgents()+`
+  --component, --components <list>   Components to install, comma-separated:
+`+helpComponents()+`
   --skill, --skills <list>           Skills to install (requires skills in the resolved plan)
-  --persona <name>                   Persona to apply (requires persona in the resolved plan, except custom)
-  --preset <name>                    Preset to apply
+  --persona gentleman|neutral|custom
+                                     Persona to apply (requires persona in the resolved plan, except custom)
+  --preset full-gentleman|ecosystem-only|minimal|custom
+                                     Preset to apply
   --scope global|workspace           Install scope (env: GENTLE_AI_INSTALL_SCOPE)
   --channel stable|beta|nightly      Release channel; nightly is an alias for beta (env: GENTLE_AI_CHANNEL)
   --opencode-background-subagents=auto|on|off
