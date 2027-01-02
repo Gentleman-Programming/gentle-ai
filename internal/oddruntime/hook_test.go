@@ -92,6 +92,24 @@ func TestAdmission(t *testing.T) {
 			check(t, "antigravity", event, tt.want)
 		})
 	}
+	// As agy 1.6.7 sends the run_agent tool of Gentle Shell.
+	const oddWorker, agyRiskDeny = worker + spec, `{"decision":"deny","reason":"Verify inline unless the task names an existing Spec or declares Risk: item 1-6."}`
+	const agyScopeDeny = `{"decision":"deny","reason":"List narrow repository-relative paths or globs under ## Allowed edit surfaces, one per line."}`
+	for _, tt := range []struct{ name, server, tool, args, want string }{
+		{"run_agent worker", "gentle_f752aaed", "run_agent", fmt.Sprintf(`{"role":"gentle-ai-worker","task":%q}`, oddWorker+scoped), neutral},
+		{"run_agent unscoped", "gentle_f752aaed", "run_agent", fmt.Sprintf(`{"role":"gentle-ai-worker","task":%q}`, oddWorker), agyScopeDeny},
+		{"run_agent without task", "gentle", "run_agent", fmt.Sprintf(`{"task":%q}`, worker+scoped), `{"decision":"deny","reason":"Work inline or name an existing task: Spec: odd/tasks/feature.md, T1."}`},
+		{"run_agent verify", "gentle", "run_agent", fmt.Sprintf(`{"task":%q}`, verify), agyRiskDeny},
+		{"run_agent command", "gentle", "run_agent", `{"role":"gentle-ai-worker","task":"run tests"}`, neutral},
+		{"run_agent malformed", "gentle", "run_agent", `{"role":"odd-worker","task":1}`, neutral},
+		{"another tool", "gentle", "wait_agent", fmt.Sprintf(`{"task":%q}`, worker), neutral},
+		{"another server", "gentleman", "run_agent", fmt.Sprintf(`{"task":%q}`, worker), neutral},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			event := fmt.Sprintf(`{"hookEventName":"PreToolUse","cwd":%q,"toolCall":{"name":"call_mcp_tool","args":{"ServerName":%q,"ToolName":%q,"Arguments":%s}}}`, root, tt.server, tt.tool, tt.args)
+			check(t, "antigravity", event, tt.want)
+		})
+	}
 	for _, tt := range []struct{ name, tool, agent, prompt, want string }{
 		{"V1 scoped", "task", "gentle-ai-worker", worker + spec + scoped, neutral},
 		{"V1 unscoped", "task", "gentle-ai-worker", worker + spec, `{"decision":"deny","reason":"List narrow repository-relative paths or globs under ## Allowed edit surfaces, one per line."}`},

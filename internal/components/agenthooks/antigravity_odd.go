@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gentleman-programming/gentle-ai/v5/internal/components/filemerge"
@@ -24,12 +25,19 @@ func AntigravityODDPaths(home string) []string {
 	return []string{filepath.Join(dir, "hooks.json"), filepath.Join(dir, "plugin.json")}
 }
 
-func oddHooksJSON(cmd string) []byte {
+// The tools that start an agent: Antigravity's own, and the run_agent of
+// Gentle Shell, which is an MCP tool.
+const oddLaunchers = "invoke_subagent|call_mcp_tool"
+
+// Every matcher we have installed, to recognize our own file on an update.
+var oddLauncherMatchers = []string{oddLaunchers, "invoke_subagent"}
+
+func oddHooksJSON(cmd, launchers string) []byte {
 	handlers := []any{oddHandler(cmd)}
 	grouped := func(matcher string) []any { return []any{map[string]any{"matcher": matcher, "hooks": handlers}} }
 	data, _ := json.MarshalIndent(map[string]any{"gentle-ai-odd": map[string]any{
 		"PreInvocation": handlers,
-		"PreToolUse":    grouped("invoke_subagent"),
+		"PreToolUse":    grouped(launchers),
 		"PostToolUse":   grouped("*"),
 	}}, "", "  ")
 	return append(data, '\n')
@@ -50,7 +58,10 @@ func managedODDAsset(path string, data []byte) bool {
 			return false
 		}
 		cmd := handlers[0].Command
-		return ownsODDCommand(model.AgentAntigravity, strings.TrimSuffix(cmd, " --gpui")) && bytes.Equal(data, oddHooksJSON(cmd))
+		return ownsODDCommand(model.AgentAntigravity, strings.TrimSuffix(cmd, " --gpui")) &&
+			slices.ContainsFunc(oddLauncherMatchers, func(launchers string) bool {
+				return bytes.Equal(data, oddHooksJSON(cmd, launchers))
+			})
 	}
 	return false
 }
@@ -102,7 +113,7 @@ func InstallAntigravityODD(home string) (Result, error) {
 		cmd += " --gpui"
 	}
 	var result Result
-	for i, data := range [][]byte{oddHooksJSON(cmd), []byte(oddManifest)} {
+	for i, data := range [][]byte{oddHooksJSON(cmd, oddLaunchers), []byte(oddManifest)} {
 		wr, err := filemerge.WriteFileAtomic(paths[i], data, 0644)
 		if err != nil {
 			return result, err

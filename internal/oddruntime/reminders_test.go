@@ -202,3 +202,35 @@ func TestAntigravityReminders(t *testing.T) {
 		pre(i+1, map[int]string{4: budgetMsg}[i+1])
 	}
 }
+
+// agy sends an empty error string on successful calls.
+func TestAntigravityEmptyErrorCounts(t *testing.T) {
+	const notice = `{"injectSteps":[{"systemMessage":{"systemMessage":"` + budgetMsg + `"}}]}`
+	for _, tt := range []struct{ name, error, want string }{
+		{"empty string", `""`, notice},
+		{"message", `"failed"`, `{}`},
+		{"blank string", `" "`, `{}`},
+		{"other value", `false`, `{}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolated(t)
+			event := func(fields, want string) {
+				t.Helper()
+				check(t, "antigravity", `{"conversationId":"private-session",`+fields+`}`, want)
+			}
+			event(`"hookEventName":"PreInvocation","invocationNum":0`, `{}`)
+			for i := range 4 {
+				event(fmt.Sprintf(`"hookEventName":"PostToolUse","error":%s,"toolCall":{"id":"private-%d","name":"view_file"}`, tt.error, i), `{}`)
+			}
+			event(`"hookEventName":"PreInvocation","invocationNum":1`, tt.want)
+		})
+	}
+}
+
+func TestClaudeEmptyErrorStillDropped(t *testing.T) {
+	isolated(t)
+	claudeEvent(t, prompt, `{}`)
+	for i := range 5 {
+		claudeEvent(t, fmt.Sprintf(post, i, "Read")+`"error":"","tool_response":"ok"`, `{}`)
+	}
+}

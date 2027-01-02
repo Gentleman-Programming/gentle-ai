@@ -45,6 +45,8 @@ Task Size selects **direct inline** or **delegated direct**, never by file count
 
 Use Claude Code's native Agent/Task mechanism. `odd-explorer`, `odd-worker`, and `odd-verify` are worker classes, not installed named agents. Follow Claude ODD worker assignments for Agent tool `model` and `effort`, including when to omit `effort`.
 
+Launch delegated agents in the background by default with the native Agent tool, leaving `run_in_background` at its default or `true`, so the user can keep talking. End the turn when no independent work is left and resume on completion. Set `run_in_background: false` only when your very next action needs the result and nothing else is useful. Never claim a result before it arrives.
+
 Use role markers only for ODD implementation writers and independent verifiers. Do not mark read-only explorers or command-only workers. Start the general-purpose Agent/Task prompt with the marker alone on line 1:
 
 - `ODD role: odd-worker`: provide a real spec line such as `Spec: odd/tasks/feature.md, T1, S1-S2`. List one authorized repo-relative path or narrow glob per line under `## Allowed edit surfaces`.
