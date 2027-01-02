@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // gitSubcommandFromArgs returns the subcommand and its trailing arguments from
@@ -275,6 +276,126 @@ func TestReviewGitInvocationsCarryConfigIsolation(t *testing.T) {
 	}
 }
 
+// TestReviewRemoteQueriesPreserveUserCredentialConfig guards private HTTPS
+// and SSH remotes: the remote query must keep the user's own global
+// credential helper and core.sshCommand, which the local-command pins
+// (credential.helper=, core.sshCommand=ssh) would drop. A repository-local
+// credential.helper, URL-scoped credential.<url>.helper, core.sshCommand or
+// core.askPass must stop the query instead of running a repository-selected
+// command.
+func TestReviewRemoteQueriesPreserveUserCredentialConfig(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real git commands")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatal(err)
+	}
+	scratch := t.TempDir()
+	marker := filepath.Join(scratch, "credential.marker")
+	helper := filepath.Join(scratch, "credential-helper.sh")
+	helperBody := "#!/bin/sh\n: > '" + strings.ReplaceAll(marker, "'", `'\''`) + "'\nprintf 'username=user\\npassword=secret\\n'\n"
+	if err := os.WriteFile(helper, []byte(helperBody), 0o755); err != nil {
+		t.Fatalf("write credential helper: %v", err)
+	}
+	writeSnapshotFile(t, home, ".gitconfig", "[credential]\n\thelper = !"+helper+"\n[core]\n\tsshCommand = "+helper+"\n")
+
+	newRepoWithOrigin := func(t *testing.T) string {
+		t.Helper()
+		repo := initSnapshotRepo(t)
+		origin := t.TempDir()
+		gitSnapshot(t, origin, "init", "--bare")
+		gitSnapshot(t, repo, "remote", "add", "origin", origin)
+		gitSnapshot(t, repo, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+		gitSnapshot(t, origin, "symbolic-ref", "HEAD", "refs/heads/main")
+		return repo
+	}
+
+	repo := newRepoWithOrigin(t)
+	originalCommand := gitCommandContext
+	var remoteInvocation []string
+	gitCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if sub := gitSubcommandFromArgs(args); len(sub) > 0 && sub[0] == "ls-remote" {
+			remoteInvocation = append([]string{}, args...)
+		}
+		return originalCommand(ctx, name, args...)
+	}
+	t.Cleanup(func() { gitCommandContext = originalCommand })
+	if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), repo); err != nil {
+		t.Fatalf("resolveAuthoritativePublicationBase() error = %v", err)
+	}
+	if len(remoteInvocation) == 0 {
+		t.Fatal("no ls-remote invocation captured")
+	}
+	selector := -1
+	for i, arg := range remoteInvocation {
+		if arg == "-C" {
+			selector = i
+			break
+		}
+	}
+	if selector < 0 {
+		t.Fatalf("ls-remote argv %v has no -C repository selector", remoteInvocation)
+	}
+	globalArgs := remoteInvocation[:selector]
+	hasConfigPair := func(want string) bool {
+		for i := 0; i+1 < len(globalArgs); i++ {
+			if globalArgs[i] == "-c" && globalArgs[i+1] == want {
+				return true
+			}
+		}
+		return false
+	}
+	if want := "credential.helper=!" + helper; !hasConfigPair(want) {
+		t.Errorf("ls-remote argv %v does not pass the user's global credential helper (%s)", remoteInvocation, want)
+	}
+	if want := "core.sshcommand=" + helper; !hasConfigPair(want) {
+		t.Errorf("ls-remote argv %v does not pass the user's global core.sshCommand (%s)", remoteInvocation, want)
+	}
+	// The options passed to ls-remote must let `git credential fill` reach
+	// the user's global helper, which the old credential.helper= pin dropped.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	fillArgs := append(append([]string{}, globalArgs...), "-C", repo, "credential", "fill")
+	fill := exec.CommandContext(ctx, "git", fillArgs...)
+	fill.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	fill.Stdin = strings.NewReader("protocol=https\nhost=example.com\n\n")
+	fillOutput, err := fill.Output()
+	if err != nil {
+		t.Fatalf("git credential fill with ls-remote isolation options error = %v", err)
+	}
+	if !strings.Contains(string(fillOutput), "username=user") || !strings.Contains(string(fillOutput), "password=secret") {
+		t.Fatalf("git credential fill = %q, want credentials from the user's global helper", fillOutput)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("user global credential helper was not called: %v", err)
+	}
+
+	for _, tc := range []struct{ name, key string }{
+		{name: "credential_helper", key: "credential.helper"},
+		{name: "scoped_credential_helper", key: "credential.https://example.com.helper"},
+		{name: "ssh_command", key: "core.sshCommand"},
+		{name: "ask_pass", key: "core.askPass"},
+	} {
+		t.Run("local_"+tc.name+"_stops_query", func(t *testing.T) {
+			localRepo := newRepoWithOrigin(t)
+			localMarker := filepath.Join(scratch, tc.name+".marker")
+			command := writeCandidateConfigCommandScript(t, scratch, tc.name+".sh", localMarker, "0")
+			quoted := "'" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+			gitSnapshot(t, localRepo, "config", "--local", tc.key, quoted)
+			if _, _, _, err := resolveAuthoritativePublicationBase(context.Background(), localRepo); err == nil {
+				t.Fatalf("resolveAuthoritativePublicationBase() succeeded with repository-local %s", tc.key)
+			}
+			if _, err := os.Stat(localMarker); err == nil {
+				t.Fatalf("candidate repository %s ran during review remote query", tc.key)
+			}
+		})
+	}
+}
+
 // TestReviewRemoteURLAllowedIPv6Hosts checks the helper:: transport check does
 // not reject valid IPv6 remote URLs, while helper prefixes before `://` stay
 // rejected.
@@ -282,6 +403,9 @@ func TestReviewRemoteURLAllowedIPv6Hosts(t *testing.T) {
 	for _, raw := range []string{
 		"ssh://git@[::1]/repo.git",
 		"https://[2001:db8::1]/repo.git",
+		"git@[2001:db8::1]:project.git",
+		"[2001:db8::1]:project.git",
+		"git@example.com:project::name.git",
 	} {
 		if !reviewRemoteURLAllowed(raw) {
 			t.Errorf("reviewRemoteURLAllowed(%q) = false, want true", raw)
@@ -290,6 +414,10 @@ func TestReviewRemoteURLAllowedIPv6Hosts(t *testing.T) {
 	for _, raw := range []string{
 		"ext::ssh://git@example.com/repo.git",
 		"reviewprobe::any",
+		"1foo::any",
+		"a+b::any",
+		"a.b::any",
+		"a-b::any",
 		"git://example.com/repo.git",
 	} {
 		if reviewRemoteURLAllowed(raw) {

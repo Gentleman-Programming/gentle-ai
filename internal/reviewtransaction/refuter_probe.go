@@ -84,8 +84,7 @@ func writeRefuterProbeBlobs(ctx context.Context, repo, dir string, entries []ref
 	for _, entry := range entries {
 		request.WriteString(entry.oid + "\n")
 	}
-	gitArgs := append([]string{"--no-replace-objects"}, GitConfigIsolationArgs()...)
-	gitArgs = append(gitArgs, "-C", repo, "cat-file", "--batch")
+	gitArgs := append(GitConfigIsolationPrefixArgs(), "-C", repo, "cat-file", "--batch")
 	command := gitCommandContext(ctx, "git", gitArgs...)
 	command.Env = sanitizedGitEnvironment(os.Environ(), nil)
 	command.WaitDelay = gitCommandWaitDelay

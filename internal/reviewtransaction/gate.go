@@ -499,22 +499,14 @@ func advertisedRemoteRef(ctx context.Context, repo, remote, ref, selector string
 
 // reviewRemoteURLAllowed reports whether a remote URL uses a transport that
 // cannot start a candidate-configured command during review remote queries.
-// The git:// transport runs core.gitProxy, and ext:: (or any helper::) form
-// runs an external program, so neither is allowed. Plain paths, file://,
-// http(s)://, ssh:// and the scp-like [user@]host:path form stay allowed; the
-// SSH command is pinned by GitConfigIsolationArgs.
+// The git:// transport runs core.gitProxy, and a helper transport (ext:: or
+// any <name>:: form) runs an external program, so neither is allowed. Plain
+// paths, file://, http(s)://, ssh:// and the scp-like [user@]host:path form
+// stay allowed; the user's SSH command is passed through by
+// remoteGitConfigIsolationArgs.
 func reviewRemoteURLAllowed(raw string) bool {
 	value := strings.TrimSpace(raw)
-	if value == "" {
-		return false
-	}
-	// A helper transport is `name::address` and has no `://` before the `::`;
-	// a `::` inside an IPv6 host after `scheme://` is not a helper form.
-	if schemeEnd := strings.Index(value, "://"); schemeEnd >= 0 {
-		if strings.Contains(value[:schemeEnd], "::") {
-			return false
-		}
-	} else if strings.Contains(value, "::") {
+	if value == "" || isGitRemoteHelperURL(value) {
 		return false
 	}
 	if strings.Contains(value, "://") {
@@ -529,6 +521,26 @@ func reviewRemoteURLAllowed(raw string) bool {
 		return false
 	}
 	return true
+}
+
+// isGitRemoteHelperURL reports whether Git parses value as a helper transport
+// of the form <name>::<address>. Git scans a leading run of ASCII
+// alphanumerics plus '+', '-' and '.' (the first character must be
+// alphanumeric) and treats the URL as a helper only when that run is
+// immediately followed by "::". That rejects ext:: and arbitrary helper::
+// prefixes, while an IPv6 scp-like URL such as git@[2001:db8::1]:project.git
+// is not a helper: the run stops at '@' or '[' before the "::".
+func isGitRemoteHelperURL(value string) bool {
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		alphanumeric := ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
+		special := i > 0 && (ch == '+' || ch == '-' || ch == '.')
+		if alphanumeric || special {
+			continue
+		}
+		return strings.HasPrefix(value[i:], "::")
+	}
+	return false
 }
 
 func remoteRepositoryIdentity(ctx context.Context, repo, remote string) (string, error) {
